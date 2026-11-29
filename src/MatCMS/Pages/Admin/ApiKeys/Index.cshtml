@@ -37,7 +37,7 @@
         @foreach (var k in Model.Items)
         {
             <tr>
-                <td><strong>@k.Name</strong><div class="muted" style="font-size:12px;">@T["apikeys.created", k.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy")]</div></td>
+                <td><strong>@k.Name</strong>@if (k.CloudKeyId is not null) { <span class="badge" title="@T["apikeys.cloudKeyHelp"]">@T["apikeys.cloudKey"]</span> }<div class="muted" style="font-size:12px;">@T["apikeys.created", k.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy")]</div></td>
                 <td class="mono">@(k.Prefix)…</td>
                 <td>
                     @foreach (var r in k.Rights.Split(',', StringSplitOptions.RemoveEmptyEntries))
@@ -72,9 +72,12 @@
                                 <button type="submit" class="btn btn-sm btn-ghost">@T["apikeys.revoke"]</button>
                             </form>
                         }
-                        <form class="inline-form" method="post" asp-page-handler="Delete" asp-route-id="@k.Id" data-confirm="@T["apikeys.confirmDelete", k.Name]">
-                            <button type="submit" class="btn btn-sm btn-danger btn-icon" title="@T["action.delete"]" aria-label="@T["action.delete"]"><partial name="_IconTrash" /></button>
-                        </form>
+                        @if (k.CloudKeyId is null)
+                        {
+                            <form class="inline-form" method="post" asp-page-handler="Delete" asp-route-id="@k.Id" data-confirm="@T["apikeys.confirmDelete", k.Name]">
+                                <button type="submit" class="btn btn-sm btn-danger btn-icon" title="@T["action.delete"]" aria-label="@T["action.delete"]"><partial name="_IconTrash" /></button>
+                            </form>
+                        }
                     </div>
                 </td>
             </tr>

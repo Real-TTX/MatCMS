@@ -112,6 +112,9 @@ public class Instance
     /// <summary>Overrides the profile's <see cref="Profile.MatcmsStore"/> for THIS site: "allow", "deny", or null = what the profile says.</summary>
     public string? MatcmsStore { get; set; }
 
+    /// <summary>Overrides the profile's <see cref="Profile.SiteMcp"/> for THIS site: "allow", "deny", or null = what the profile says.</summary>
+    public string? SiteMcp { get; set; }
+
     /// <summary>Public URL of the site, for the "open" link. Reported by the instance, editable.</summary>
     public string? Url { get; set; }
 

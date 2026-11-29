@@ -236,6 +236,18 @@
                 </select>
                 <div class="help">@T["profiles.matcmsStore.hint"]</div>
             </div>
+
+            @* The sites' own MCP server: like native plugins a decision with a wire field of its own, never a free settings row. *@
+            <div class="form-field" style="margin-top:14px;">
+                <label for="siteMcp">@T["profiles.siteMcp"]</label>
+                <select id="siteMcp" name="siteMcp">
+                    @foreach (var option in new[] { "", "allow", "deny" })
+                    {
+                        <option value="@option" selected="@(Model.Item.SiteMcp == option ? "selected" : null)">@T[$"profiles.siteMcp.{(option.Length == 0 ? "keep" : option)}"]</option>
+                    }
+                </select>
+                <div class="help">@T["profiles.siteMcp.hint"]</div>
+            </div>
         </div>
 
         <div class="list-actions">

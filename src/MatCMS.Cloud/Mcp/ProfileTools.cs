@@ -73,10 +73,11 @@ public class ProfileTools
         [Description("Compiled (native) plugins on the profile's sites: allow | deny | empty string = leave each site's own switch alone.")] string? nativePlugins = null,
         string? settingsMode = null, string? usersMode = null, string? pluginsMode = null, string? componentsMode = null, string? templatesMode = null, string? mailTemplatesMode = null,
         [Description("Whether the profile's sites may install plugins from the MatCMS Store (matcms.de) themselves: allow | deny | empty string = no word (sites with a cloud then install only from this cloud's store).")] string? matcmsStore = null,
-        [Description("The profile this one INHERITS from: everything the parent rolls out reaches this profile's sites too, this profile adds and overrides (never removes). 0 = inherit from nothing. A loop or more than 5 levels is refused.")] int? parentId = null) =>
+        [Description("The profile this one INHERITS from: everything the parent rolls out reaches this profile's sites too, this profile adds and overrides (never removes). 0 = inherit from nothing. A loop or more than 5 levels is refused.")] int? parentId = null,
+        [Description("The sites' own MCP server (/mcp, where an AI client works on a site directly): allow | deny | empty string = leave each site's own switch alone. On alone lets nobody in — a client also needs a site key (create_instance_site_key).")] string? siteMcp = null) =>
         WriteAsync(me, () => ops.PatchAsync(profileId, new ProfileOpsService.Patch(name, description, autoApprove, autoUpdateLocal,
             notifyOffline, notifyUpdate, notifyRecipients, activateTemplateName, syncSettings, syncUsers, syncPlugins, syncComponents,
-            syncTemplates, syncMailTemplates, removeDefaultAdmin, settingsMode, usersMode, pluginsMode, componentsMode, templatesMode, mailTemplatesMode, nativePlugins, parentId, matcmsStore)));
+            syncTemplates, syncMailTemplates, removeDefaultAdmin, settingsMode, usersMode, pluginsMode, componentsMode, templatesMode, mailTemplatesMode, nativePlugins, parentId, matcmsStore, siteMcp)));
 
     [McpServerTool(Name = "set_profile_ai"), Description("AI settings of a profile: whether its sites may use the cloud's AI, a monthly token budget per site (0 = unlimited), an instruction added to every request, and whether a site takes a backup before an AI change." + Rollout)]
     public static Task<object> SetProfileAi(McpContext me, ProfileOpsService ops, int profileId,
@@ -213,6 +214,45 @@ public class ProfileTools
     {
         RequireManage(me);
         return Unwrap(await ops.SetMatcmsStoreAsync(await InstanceAsync(instances, me, instanceId, ct), matcmsStore));
+    }
+
+    [McpServerTool(Name = "set_instance_site_mcp"), Description("Switch the site's OWN MCP server (https://<site>/mcp) on or off for ONE site, over its profile: allow | deny | empty string = follow the profile. With it on, an AI client works on that site directly and at once (pages, blocks, media, forms, design, plugin operations — with undo), instead of the queued content ops of this cloud. Nobody gets in without a site key: create one with create_instance_site_key. Confirm with the user first. The site applies it on its next heartbeat.")]
+    public static async Task<object> SetInstanceSiteMcp(McpContext me, InstanceService instances, ProfileOpsService ops, string instanceId, string siteMcp, CancellationToken ct)
+    {
+        RequireManage(me);
+        return Unwrap(await ops.SetSiteMcpAsync(await InstanceAsync(instances, me, instanceId, ct), siteMcp));
+    }
+
+    [McpServerTool(Name = "list_instance_site_keys"), Description("The site API keys this cloud made for ONE site (name, prefix, rights, expiry, who made it, revoked or not). Never the keys themselves — they exist in clear only once, when made.")]
+    public static async Task<object> ListInstanceSiteKeys(McpContext me, InstanceService instances, SiteKeyService keys, string instanceId, CancellationToken ct)
+    {
+        RequireManage(me);
+        var inst = await InstanceAsync(instances, me, instanceId, ct);
+        return new { keys = (await keys.ListAsync(inst, ct)).Select(SiteKeyService.Describe) };
+    }
+
+    [McpServerTool(Name = "create_instance_site_key"), Description("Make a site API key for ONE site — for its own MCP server (/mcp) and its /api/v1. Rights, comma-separated: core.pages|core.media|core.forms|core.design :read|write, core.settings:write, and per plugin {plugin}:read|write|personal (personal = customers' data). The answer carries the key IN CLEAR, once — it is not stored anywhere; hand it to the client that needs it (Authorization: Bearer msk_…) and do not repeat it in a chat. The site accepts it after its next heartbeat (about a minute). Needs the profile AND the restore right: the key can change the site's content.")]
+    public static async Task<object> CreateInstanceSiteKey(McpContext me, InstanceService instances, SiteKeyService keys, string instanceId,
+        [Description("What the key is for, e.g. Claude Code.")] string name,
+        [Description("Comma-separated rights, e.g. core.pages:write,core.media:write,core.design:read.")] string rights,
+        [Description("Optional expiry, ISO date (UTC).")] DateTime? expiresAt = null, CancellationToken ct = default)
+    {
+        RequireManage(me);
+        if (!me.Key.CanRestore) throw new McpException("Dieser Schlüssel darf keine Site-Schlüssel anlegen (Wiederherstellen-Recht fehlt).");
+        var inst = await InstanceAsync(instances, me, instanceId, ct);
+        var (made, error) = await keys.CreateAsync(inst, name, rights.Split(','), expiresAt, me.Actor, ct);
+        if (made is null) throw new McpException(error ?? "Fehlgeschlagen.");
+        return new { key = made.Key, mcp = (inst.Url ?? "").TrimEnd('/') + "/mcp", details = SiteKeyService.Describe(made.Row),
+            message = "Der Schlüssel wird nur jetzt angezeigt. Die Site übernimmt ihn beim nächsten Kontakt (etwa eine Minute)." };
+    }
+
+    [McpServerTool(Name = "revoke_instance_site_key"), Description("Revoke a site API key this cloud made for ONE site (id from list_instance_site_keys). The site revokes its copy on its next heartbeat.")]
+    public static async Task<object> RevokeInstanceSiteKey(McpContext me, InstanceService instances, SiteKeyService keys, string instanceId, int keyId, CancellationToken ct)
+    {
+        RequireManage(me);
+        var inst = await InstanceAsync(instances, me, instanceId, ct);
+        if (!await keys.RevokeAsync(inst, keyId, ct)) throw new McpException("Schlüssel nicht gefunden oder schon widerrufen.");
+        return new { ok = true, message = "Widerrufen. Die Site übernimmt das beim nächsten Kontakt." };
     }
 
     [McpServerTool(Name = "set_instance_mail_sender"), Description("The sender NAME of ONE site's mails (e.g. the club's name for its forum and member mails), over its profile; empty string = the profile's choice. Only the name — the address stays the profile's or the cloud's. Applies to the cloud relay and to SMTP the profile rolls out.")]

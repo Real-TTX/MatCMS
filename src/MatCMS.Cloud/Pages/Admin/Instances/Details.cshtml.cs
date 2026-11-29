@@ -111,7 +111,8 @@ public class DetailsModel : PageModel, IAsyncPageFilter
     /// <summary>Admin-only, even on one's own instance: enrollment decisions, profile assignment and
     /// token rotation are fleet/operator-config matters, not day-to-day instance management.</summary>
     private static readonly string[] AdminOnlyHandlers =
-        { "OnPostApproveAsync", "OnPostRejectAsync", "OnPostAssignProfileAsync", "OnPostResyncAsync", "OnPostRotateAsync", "OnPostNativePluginsAsync", "OnPostMatcmsStoreAsync" };
+        { "OnPostApproveAsync", "OnPostRejectAsync", "OnPostAssignProfileAsync", "OnPostResyncAsync", "OnPostRotateAsync", "OnPostNativePluginsAsync", "OnPostMatcmsStoreAsync",
+          "OnPostSiteMcpAsync", "OnPostCreateSiteKeyAsync", "OnPostRevokeSiteKeyAsync" };
 
     /// <summary>Single security choke point for THIS page: every handler (GET and each POST) takes the
     /// instance <c>id</c>, so one filter can enforce both the per-instance access scope (an Operator
@@ -170,6 +171,9 @@ public class DetailsModel : PageModel, IAsyncPageFilter
     /// every message body through memory to show none of them would be pure waste.</summary>
     public List<SpooledMail> Spool { get; private set; } = new();
 
+    /// <summary>The site keys this cloud made for the instance (admins only — a list of who may write to the site).</summary>
+    public List<InstanceSiteKey> SiteKeys { get; private set; } = new();
+
     /// <summary>True when this instance's profile actually routes mail through the cloud — the tab
     /// then explains itself instead of showing an empty table nobody asked for.</summary>
     public bool UsesRelay => EffectiveProfile is { SyncSmtp: true } p
@@ -203,6 +207,7 @@ public class DetailsModel : PageModel, IAsyncPageFilter
     {
         if (!await LoadAsync(id)) return RedirectToPage("Index");
         StatsDays = StatsService.NormalisePeriod(days);
+        if (IsAdmin) SiteKeys = await _db.InstanceSiteKeys.AsNoTracking().Where(k => k.InstanceId == id).OrderByDescending(k => k.Id).ToListAsync();
         Stats = await _stats.SummaryAsync(id, StatsDays, HttpContext.RequestAborted);
 
         // Refresh hosting + container state LIVE from the daemon so the shown status and the
@@ -481,6 +486,44 @@ public class DetailsModel : PageModel, IAsyncPageFilter
         TempData["Flash"] = (item.MatcmsStore switch { "allow" => "MatCMS Store erlaubt", "deny" => "MatCMS Store verboten", _ => "MatCMS Store wie im Profil" })
             + (item.ProfileId is null ? " — die Instanz hat noch kein Profil und bekommt den Wert erst mit einem." : " — die Instanz übernimmt das beim nächsten Kontakt.");
         return Redirect(Url.Page("Details", new { id }) + "?tab=config");
+    }
+
+    /// <summary>This site's own MCP server on or off (over its profile); the work is ProfileOpsService's, shared with REST/MCP.</summary>
+    public async Task<IActionResult> OnPostSiteMcpAsync(int id, string? siteMcp, [FromServices] Services.ProfileOpsService ops)
+    {
+        var item = await _db.Instances.FindAsync(id);
+        if (item is null) return RedirectToPage("Index");
+        await ops.SetSiteMcpAsync(item, siteMcp);
+        TempData["Flash"] = (item.SiteMcp switch { "allow" => "MCP-Server eingeschaltet", "deny" => "MCP-Server ausgeschaltet", _ => "MCP-Server wie im Profil" })
+            + (item.ProfileId is null ? " — die Instanz hat noch kein Profil und bekommt den Wert erst mit einem." : " — die Instanz übernimmt das beim nächsten Kontakt.");
+        return Redirect(Url.Page("Details", new { id }) + "?tab=config#site-mcp");
+    }
+
+    /// <summary>Makes a site key; the key in clear goes to TempData for ONE display and nowhere else.</summary>
+    public async Task<IActionResult> OnPostCreateSiteKeyAsync(int id, string? name, string[]? rights, string? moreRights, DateTime? expiresAt, [FromServices] Services.SiteKeyService keys)
+    {
+        var item = await _db.Instances.FindAsync(id);
+        if (item is null) return RedirectToPage("Index");
+        var all = (rights ?? []).Concat((moreRights ?? "").Split(',', ';', ' '));
+        // A date picked in the form means "until the end of that day", in UTC — good enough for a key's expiry.
+        var expiry = expiresAt is { } d ? DateTime.SpecifyKind(d.Date.AddDays(1), DateTimeKind.Utc) : (DateTime?)null;
+        var (made, error) = await keys.CreateAsync(item, name, all.ToList(), expiry, User.Identity?.Name ?? "admin", HttpContext.RequestAborted);
+        if (made is null) TempData["FlashError"] = error;
+        else
+        {
+            TempData["SiteKey"] = made.Key;
+            TempData["Flash"] = "Schlüssel angelegt — die Website übernimmt ihn beim nächsten Kontakt.";
+        }
+        return Redirect(Url.Page("Details", new { id }) + "?tab=config#site-mcp");
+    }
+
+    public async Task<IActionResult> OnPostRevokeSiteKeyAsync(int id, int keyId, [FromServices] Services.SiteKeyService keys)
+    {
+        var item = await _db.Instances.FindAsync(id);
+        if (item is null) return RedirectToPage("Index");
+        TempData[await keys.RevokeAsync(item, keyId, HttpContext.RequestAborted) ? "Flash" : "FlashError"] =
+            "Schlüssel widerrufen — die Website übernimmt das beim nächsten Kontakt.";
+        return Redirect(Url.Page("Details", new { id }) + "?tab=config#site-mcp");
     }
 
     /// <summary>The sender NAME of this site's mails (over its profile); the work is ProfileOpsService's, shared with REST/MCP.</summary>

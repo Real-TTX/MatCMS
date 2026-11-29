@@ -105,6 +105,7 @@ public static class ProfileInheritance
         e.RemoveDefaultAdmin = chain.Any(p => p.RemoveDefaultAdmin);
         e.NativePlugins = Nearest(p => NativePluginsPolicy.Normalize(p.NativePlugins).Length > 0)?.NativePlugins ?? "";
         e.MatcmsStore = Nearest(p => NativePluginsPolicy.Normalize(p.MatcmsStore).Length > 0)?.MatcmsStore ?? "";
+        e.SiteMcp = Nearest(p => NativePluginsPolicy.Normalize(p.SiteMcp).Length > 0)?.SiteMcp ?? "";
 
         e.SyncAi = chain.Any(p => p.SyncAi);
         e.AiInstruction = Nearest(p => p.SyncAi && !string.IsNullOrWhiteSpace(p.AiInstruction))?.AiInstruction;

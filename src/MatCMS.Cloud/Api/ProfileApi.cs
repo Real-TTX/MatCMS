@@ -394,6 +394,61 @@ public static class ProfileApi
             return Send(await ops.SetMatcmsStoreAsync(inst, body.MatcmsStore));
         }).RequireRateLimiting("operatorApi");
 
+        // { "siteMcp": "allow" | "deny" | "" } — this site's own MCP server (/mcp) on or off, over its profile ("" = follow the profile).
+        app.MapPut("/api/v1/instances/{publicId}/site-mcp", async (HttpContext ctx, string publicId, SiteMcpBody body, ApiKeyService keys, InstanceService instances, ProfileOpsService ops) =>
+        {
+            var (key, error) = await CallerAsync(ctx, keys);
+            if (error is not null) return error;
+            if (RequireManage(key!) is { } g) return g;
+            var inst = await instances.FindForKeyAsync(publicId, key!);
+            if (inst is null) return Send(ProfileOpsService.InstanceNotFound);
+            return Send(await ops.SetSiteMcpAsync(inst, body.SiteMcp));
+        }).RequireRateLimiting("operatorApi");
+
+        // Site API keys the cloud makes for one site (its MCP server and /api/v1). The key in clear is in the POST answer only.
+        app.MapGet("/api/v1/instances/{publicId}/site-keys", async (HttpContext ctx, string publicId, ApiKeyService keys, InstanceService instances, SiteKeyService siteKeys) =>
+        {
+            var (key, error) = await CallerAsync(ctx, keys);
+            if (error is not null) return error;
+            if (RequireManage(key!) is { } g) return g;
+            var inst = await instances.FindForKeyAsync(publicId, key!, track: false);
+            if (inst is null) return Send(ProfileOpsService.InstanceNotFound);
+            return Results.Ok(new { keys = (await siteKeys.ListAsync(inst, ctx.RequestAborted)).Select(SiteKeyService.Describe) });
+        }).RequireRateLimiting("operatorApi");
+
+        // { "name": "Claude Code", "rights": ["core.pages:write", …] or "a,b", "expiresAt": null } — needs the restore right as well: the key can change content.
+        app.MapPost("/api/v1/instances/{publicId}/site-keys", async (HttpContext ctx, string publicId, SiteKeyBody body, ApiKeyService keys, InstanceService instances, SiteKeyService siteKeys) =>
+        {
+            var (key, error) = await CallerAsync(ctx, keys);
+            if (error is not null) return error;
+            if (RequireManage(key!) is { } g) return g;
+            if (!key!.CanRestore) return Results.Json(new { error = "Dieser Schlüssel darf keine Site-Schlüssel anlegen (Wiederherstellen-Recht fehlt)." }, statusCode: StatusCodes.Status403Forbidden);
+            var inst = await instances.FindForKeyAsync(publicId, key);
+            if (inst is null) return Send(ProfileOpsService.InstanceNotFound);
+            var rights = body.Rights is { } r ? r.ValueKind switch
+            {
+                System.Text.Json.JsonValueKind.Array => r.EnumerateArray().Where(e => e.ValueKind == System.Text.Json.JsonValueKind.String).Select(e => e.GetString() ?? "").ToList(),
+                System.Text.Json.JsonValueKind.String => (r.GetString() ?? "").Split(',').ToList(),
+                _ => []
+            } : [];
+            var (made, problem) = await siteKeys.CreateAsync(inst, body.Name, rights, body.ExpiresAt, "api:" + key.Name, ctx.RequestAborted);
+            if (made is null) return BadReq(problem ?? "Fehlgeschlagen.");
+            return Results.Ok(new { key = made.Key, mcp = (inst.Url ?? "").TrimEnd('/') + "/mcp", details = SiteKeyService.Describe(made.Row),
+                message = "Der Schlüssel wird nur jetzt angezeigt. Die Site übernimmt ihn beim nächsten Kontakt (etwa eine Minute)." });
+        }).RequireRateLimiting("operatorApi");
+
+        app.MapDelete("/api/v1/instances/{publicId}/site-keys/{keyId:int}", async (HttpContext ctx, string publicId, int keyId, ApiKeyService keys, InstanceService instances, SiteKeyService siteKeys) =>
+        {
+            var (key, error) = await CallerAsync(ctx, keys);
+            if (error is not null) return error;
+            if (RequireManage(key!) is { } g) return g;
+            var inst = await instances.FindForKeyAsync(publicId, key!);
+            if (inst is null) return Send(ProfileOpsService.InstanceNotFound);
+            return await siteKeys.RevokeAsync(inst, keyId, ctx.RequestAborted)
+                ? Results.Ok(new { ok = true, message = "Widerrufen. Die Site übernimmt das beim nächsten Kontakt." })
+                : Results.Json(new { error = "Schlüssel nicht gefunden oder schon widerrufen." }, statusCode: StatusCodes.Status404NotFound);
+        }).RequireRateLimiting("operatorApi");
+
         // { "name": "Schalksteinnarren Besigheim" } — the sender NAME of this site's mails, over its profile ("" = the profile's).
         app.MapPut("/api/v1/instances/{publicId}/mail-sender", async (HttpContext ctx, string publicId, MailSenderBody body, ApiKeyService keys, InstanceService instances, ProfileOpsService ops) =>
         {
@@ -417,6 +472,8 @@ public static class ProfileApi
     private sealed record NativePluginsBody(string? NativePlugins);
     private sealed record MatcmsStoreBody(string? MatcmsStore);
     private sealed record MailSenderBody(string? Name);
+    private sealed record SiteMcpBody(string? SiteMcp);
+    private sealed record SiteKeyBody(string? Name, System.Text.Json.JsonElement? Rights, DateTime? ExpiresAt);
 
     /// <summary>A service result as HTTP: the data on success, <c>{ error }</c> with its status otherwise.</summary>
     private static IResult Send(ProfileOpsService.Result r) =>

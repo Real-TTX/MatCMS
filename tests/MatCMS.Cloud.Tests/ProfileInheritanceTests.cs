@@ -249,4 +249,39 @@ public sealed class ProfileInheritanceTests : IDisposable
         var loaded = _db.Instances.Include(i => i.Profile).AsNoTracking().Single(i => i.Id == inst.Id);
         Assert.Equal("deny", (await _profiles.BuildConfigForAsync(loaded)).MatcmsStore);
     }
+    [Fact]
+    public async Task The_site_MCP_switch_is_inherited_and_one_instance_gets_its_keys_as_hashes_only()
+    {
+        var standard = Add("Standard", set: p => p.SiteMcp = "deny");
+        var docs = Add("Docs", standard.Id);
+        Assert.Equal("deny", (await ConfigAsync(docs)).SiteMcp);                     // nearest profile with a word
+        Assert.Null((await ConfigAsync(Add("Leer"))).SiteMcp);                       // no word = the site's own switch stays
+
+        var inst = new Instance { Name = "matcms", PublicId = "p3", TokenHash = "t", ProfileId = docs.Id, SiteMcp = "allow" };
+        _db.Instances.Add(inst);
+        _db.SaveChanges();
+        var keys = new SiteKeyService(_db);
+        var (made, error) = await keys.CreateAsync(inst, "Claude Code", ["core.pages:write", "core.media:read", "unsinn", "core.secret:write"], null, "test");
+        Assert.Null(error);
+        Assert.StartsWith("msk_", made!.Key);
+        Assert.Equal("core.media:read,core.pages:write", made.Row.Rights);           // cleaned by the shared rule
+        Assert.NotNull(inst.ResyncRequestedAt);                                     // a key is per instance: the site is asked to pull again
+        var (other, _) = await keys.CreateAsync(inst, "Alt", ["core.design:read"], null, "test");
+        Assert.True(await keys.RevokeAsync(inst, other!.Row.Id));
+
+        var loaded = _db.Instances.Include(i => i.Profile).AsNoTracking().Single(i => i.Id == inst.Id);
+        var c = await _profiles.BuildConfigForAsync(loaded);
+        Assert.Equal("allow", c.SiteMcp);                                            // the instance's own word wins
+        var key = Assert.Single(c.SiteApiKeys!);                                     // the revoked one is not listed
+        Assert.Equal(made.Row.Id, key.CloudId);
+        Assert.Equal(SiteKeyRights.Hash(made.Key), key.Hash);
+        Assert.DoesNotContain(made.Key, System.Text.Json.JsonSerializer.Serialize(c)); // never the key in clear
+
+        // without a profile there is no configuration to carry a key
+        var lone = new Instance { Name = "lose", PublicId = "p4", TokenHash = "t" };
+        _db.Instances.Add(lone);
+        _db.SaveChanges();
+        Assert.NotNull((await keys.CreateAsync(lone, "x", ["core.pages:read"], null, "test")).Error);
+        Assert.NotNull((await keys.CreateAsync(inst, "x", ["nichts"], null, "test")).Error);
+    }
 }

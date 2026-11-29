@@ -326,6 +326,8 @@ public class CloudSyncService
             // After the plugins, so a native plugin that arrived in this same run starts with the permission it needs.
             if (await ApplyNativePluginsAsync(config.NativePlugins, ct) is true) applied.Add("Native Plugins");
             if (await ApplyMatcmsStoreAsync(config.MatcmsStore, ct) is true) applied.Add("MatCMS Store");
+            if (await ApplySiteMcpAsync(config.SiteMcp, ct) is true) applied.Add("MCP-Server");
+            if (config.SiteApiKeys is not null && await ApplySiteApiKeysAsync(config.SiteApiKeys, ct) is > 0 and var keys) applied.Add($"{keys} API-Schlüssel");
 
             if (dryRun)
             {
@@ -515,6 +517,85 @@ public class CloudSyncService
         else row.Value = value;
         await SaveAsync(ct);
         return true;
+    }
+
+    /// <summary>
+    /// The cloud operator's word about the site's MCP server (<see cref="InstanceConfig.SiteMcp"/>): the ONE outside path that writes
+    /// <see cref="SettingKeys.McpEnabled"/> — free rows, content ops and restores still refuse it. "allow" = on, "deny" = off, no word = untouched.
+    /// The middleware reads the setting on every request, so nothing needs reloading. Returns true when something changed (or would).
+    /// </summary>
+    private async Task<bool> ApplySiteMcpAsync(string? wanted, CancellationToken ct)
+    {
+        var policy = NativePluginsPolicy.Normalize(wanted);
+        if (policy.Length == 0) return false;
+        var value = policy == NativePluginsPolicy.Allow ? "1" : "0";
+        var row = await _db.SiteSettings.FirstOrDefaultAsync(s => s.Key == SettingKeys.McpEnabled, ct);
+        if ((row?.Value == "1") == (value == "1") && (row is not null || value == "0"))
+        {
+            Report("setting", SettingKeys.McpEnabled, "skipped-exists", "Wert ist bereits gesetzt");
+            return false;
+        }
+        Report("setting", SettingKeys.McpEnabled, row is null ? "installed" : "updated", policy == NativePluginsPolicy.Allow ? "eingeschaltet" : "ausgeschaltet");
+        if (_dryRun) return true;
+        if (row is null) _db.SiteSettings.Add(new SiteSetting { Key = SettingKeys.McpEnabled, Value = value });
+        else row.Value = value;
+        await SaveAsync(ct);
+        return true;
+    }
+
+    /// <summary>
+    /// The site API keys the cloud made for this site (<see cref="InstanceConfig.SiteApiKeys"/>, hash + rights only). Matched by the cloud's id:
+    /// a missing one is added, a listed one gets the cloud's name, rights and expiry, a cloud key that is no longer listed is revoked. A key the
+    /// admin revoked HERE stays revoked (the cloud's list never revives it), and the site's own keys (<see cref="SiteApiKey.CloudKeyId"/> null)
+    /// are never touched. Returns how many keys changed.
+    /// </summary>
+    private async Task<int> ApplySiteApiKeysAsync(List<ConfigSiteApiKey> keys, CancellationToken ct)
+    {
+        var have = await _db.SiteApiKeys.Where(k => k.CloudKeyId != null).ToListAsync(ct);
+        var changed = 0;
+        var listed = new HashSet<int>();
+        foreach (var k in keys)
+        {
+            var name = (k.Name ?? "").Trim() is { Length: > 0 } n ? (n.Length > 80 ? n[..80] : n) : "Cloud-Schlüssel";
+            var hash = (k.Hash ?? "").Trim().ToLowerInvariant();
+            if (k.CloudId <= 0 || !SiteKeyRights.IsHash(hash) || !listed.Add(k.CloudId))
+            {
+                Report("apikey", name, "failed", "ungültiger Schlüssel aus der Cloud");
+                continue;
+            }
+            var rights = SiteKeyRights.Clean((k.Rights ?? "").Split(','));
+            var prefix = (k.Prefix ?? "").Trim() is { Length: > 0 } p ? (p.Length > 12 ? p[..12] : p) : "msk_";
+            var row = have.FirstOrDefault(x => x.CloudKeyId == k.CloudId);
+            if (row is null)
+            {
+                // A hash the table already holds is the same key (a second delivery after a lost report, or a copy): never a second row.
+                if (await _db.SiteApiKeys.AnyAsync(x => x.Hash == hash, ct)) { Report("apikey", name, "skipped-exists"); continue; }
+                Report("apikey", name, "installed", rights);
+                changed++;
+                if (_dryRun) continue;
+                _db.SiteApiKeys.Add(new SiteApiKey { Name = name, Prefix = prefix, Hash = hash, Rights = rights, ExpiresAt = k.ExpiresAt, CloudKeyId = k.CloudId });
+                continue;
+            }
+            if (row.Hash != hash)
+            {
+                // The cloud never changes a key's secret under the same id — a different hash is a fault, not a new key to accept.
+                Report("apikey", name, "failed", "Schlüssel passt nicht zur Cloud-Kennung");
+                continue;
+            }
+            if (row.Name == name && row.Rights == rights && row.ExpiresAt == k.ExpiresAt) { Report("apikey", name, "skipped-exists"); continue; }
+            Report("apikey", name, "updated", rights);
+            changed++;
+            if (_dryRun) continue;
+            row.Name = name; row.Rights = rights; row.ExpiresAt = k.ExpiresAt;
+        }
+        foreach (var gone in have.Where(x => x.CloudKeyId is int id && !listed.Contains(id) && x.RevokedAt is null))
+        {
+            Report("apikey", gone.Name, "updated", "widerrufen");
+            changed++;
+            if (!_dryRun) gone.RevokedAt = DateTime.UtcNow;
+        }
+        if (changed > 0 && !_dryRun) await SaveAsync(ct);
+        return changed;
     }
 
     private async Task RemoveDefaultAdminAsync(CancellationToken ct)

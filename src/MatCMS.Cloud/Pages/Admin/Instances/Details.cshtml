@@ -646,6 +646,102 @@
         </div>
     }
 
+    @* The site's own MCP server (/mcp) and the site keys this cloud made for it — so an AI client can work on the site without anybody
+       signing in there. The key in clear is shown ONCE, right after it was made (TempData), and stored nowhere. Admin-only. *@
+    @if (Model.IsAdmin)
+    {
+        var profileMcp = Model.Item.Profile?.SiteMcp ?? "";
+        var siteUrl = (Model.Item.Url ?? "").TrimEnd('/');
+        <div class="card" id="site-mcp">
+            <h2>@T["instances.siteMcp"]</h2>
+            <p class="muted">@T["instances.siteMcp.hint"]</p>
+            <form method="post" asp-page-handler="SiteMcp" asp-route-id="@Model.Item.Id">
+                <div class="form-field">
+                    <label for="siteMcp">@T["profiles.siteMcp"]</label>
+                    <select id="siteMcp" name="siteMcp">
+                        <option value="" selected="@(Model.Item.SiteMcp is null ? "selected" : null)">@T["instances.nativePlugins.profile", T[$"profiles.siteMcp.{(profileMcp.Length == 0 ? "keep" : profileMcp)}"]]</option>
+                        <option value="allow" selected="@(Model.Item.SiteMcp == "allow" ? "selected" : null)">@T["profiles.siteMcp.allow"]</option>
+                        <option value="deny" selected="@(Model.Item.SiteMcp == "deny" ? "selected" : null)">@T["profiles.siteMcp.deny"]</option>
+                    </select>
+                    @if (siteUrl.Length > 0) { <div class="help">@T["instances.siteMcp.address"] <code>@siteUrl/mcp</code></div> }
+                </div>
+                <button type="submit" class="btn">@T["settings.save"]</button>
+            </form>
+
+            @if (TempData["SiteKey"] is string madeKey)
+            {
+                <div class="alert alert-success" style="margin-top:16px;">
+                    <strong>@T["instances.siteKeys.made"]</strong>
+                    <div class="help">@T["instances.siteKeys.madeHelp"]</div>
+                    <input type="text" readonly value="@madeKey" onclick="this.select()" style="width:100%;font-family:monospace;margin-top:6px;" />
+                    @if (siteUrl.Length > 0) { <div class="help" style="margin-top:6px;"><code>claude mcp add --transport http matcms @siteUrl/mcp --header "Authorization: Bearer @madeKey"</code></div> }
+                </div>
+            }
+
+            <h3 style="margin-top:20px;">@T["instances.siteKeys"]</h3>
+            <table class="data">
+                <thead><tr><th>@T["instances.siteKeys.name"]</th><th>@T["instances.siteKeys.rights"]</th><th>@T["instances.siteKeys.state"]</th><th></th></tr></thead>
+                <tbody>
+                    @if (Model.SiteKeys.Count == 0) { <partial name="_EmptyRow" model="@T["instances.siteKeys.none"].ToString()" /> }
+                    @foreach (var k in Model.SiteKeys)
+                    {
+                        var active = k.RevokedAt is null && (k.ExpiresAt is null || k.ExpiresAt > DateTime.UtcNow);
+                        <tr>
+                            <td><strong>@k.Name</strong><div class="muted" style="font-size:12px;"><code>@k.Prefix…</code> · @k.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy") · @k.CreatedBy</div></td>
+                            <td>@foreach (var right in k.Rights.Split(',', StringSplitOptions.RemoveEmptyEntries)) { <span class="badge">@right</span> }</td>
+                            <td>
+                                @if (k.RevokedAt is not null) { <span class="badge badge-err">@T["instances.siteKeys.revoked"]</span> }
+                                else if (!active) { <span class="badge badge-off">@T["instances.siteKeys.expired"]</span> }
+                                else { <span class="badge badge-on">@T["instances.siteKeys.active"]</span> }
+                            </td>
+                            <td>
+                                @if (k.RevokedAt is null)
+                                {
+                                    <div class="actions">
+                                        <form class="inline-form" method="post" asp-page-handler="RevokeSiteKey" asp-route-id="@Model.Item.Id" asp-route-keyId="@k.Id" data-confirm="@T["instances.siteKeys.confirmRevoke", k.Name]">
+                                            <button type="submit" class="btn btn-sm btn-ghost">@T["instances.siteKeys.revoke"]</button>
+                                        </form>
+                                    </div>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+
+            <form method="post" asp-page-handler="CreateSiteKey" asp-route-id="@Model.Item.Id" style="margin-top:16px;">
+                <div class="form-section">@T["instances.siteKeys.new"]</div>
+                <div class="form-field">
+                    <label for="siteKeyName">@T["instances.siteKeys.name"]</label>
+                    <input id="siteKeyName" name="name" maxlength="80" placeholder="Claude Code" />
+                </div>
+                <table class="data">
+                    <thead><tr><th>@T["instances.siteKeys.area"]</th><th>@T["instances.siteKeys.read"]</th><th>@T["instances.siteKeys.write"]</th></tr></thead>
+                    <tbody>
+                        @foreach (var area in MatCMS.Shared.SiteKeyRights.CoreAreas)
+                        {
+                            <tr>
+                                <td>@T[$"instances.siteKeys.area.{area[5..]}"]</td>
+                                <td>@if (area != "core.settings") { <input type="checkbox" name="rights" value="@(area):read" aria-label="@T["instances.siteKeys.read"]" /> }</td>
+                                <td><input type="checkbox" name="rights" value="@(area):write" aria-label="@T["instances.siteKeys.write"]" /></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                <div class="form-field" style="margin-top:12px;">
+                    <label for="siteKeyMore">@T["instances.siteKeys.more"]</label>
+                    <input id="siteKeyMore" name="moreRights" placeholder="blog:write, shop:read" />
+                    <div class="help">@T["instances.siteKeys.moreHelp"]</div>
+                </div>
+                <div class="form-field">
+                    <label for="siteKeyExpires">@T["instances.siteKeys.expires"]</label>
+                    <input id="siteKeyExpires" name="expiresAt" type="date" />
+                </div>
+                <div class="list-actions"><button type="submit" class="btn">@T["instances.siteKeys.create"]</button></div>
+            </form>
+        </div>
+    }
+
     @* The sender NAME of this one site's mails (a club's name on its forum and member mails), over its profile. The address is
        never the site's to choose. Admin-only, like the native-plugin switch. *@
     @if (Model.IsAdmin)

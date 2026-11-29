@@ -304,6 +304,15 @@ show the result, not just the values.
   merged in the `/config` endpoint into `InstanceConfig.NativePlugins`. The MatCMS Store switch is built the same way: `Profile.MatcmsStore` /
   `Instance.MatcmsStore` (same values, inherited like it) → `InstanceConfig.MatcmsStore`; profile General tab "Aus dem MatCMS Store laden", instance
   Details → Konfiguration, REST `PUT /api/v1/instances/{id}/matcms-store` + PATCH profile `matcmsStore`, MCP `set_instance_matcms_store` / `update_profile`.
+  **The site's own MCP server** (`/mcp` on the site, where an AI client works on it directly) is the third switch built that way: `Profile.SiteMcp` /
+  `Instance.SiteMcp` → `InstanceConfig.SiteMcp` (profile General tab, instance Details → Konfiguration "MCP-Server", REST
+  `PUT /api/v1/instances/{id}/site-mcp` + PATCH profile `siteMcp`, MCP `set_instance_site_mcp` / `update_profile`). On opens nothing by itself — a
+  client needs a **site key**, which the cloud can make for ONE instance (`InstanceSiteKey`, `Services/SiteKeyService.cs`; the same card, REST
+  `GET|POST /api/v1/instances/{id}/site-keys` + `DELETE …/{keyId}`, MCP `list_/create_/revoke_instance_site_key`; making one needs the profile
+  AND the restore right — the key can change content). The key in clear is in the answer ONCE (the page: TempData) and stored nowhere: the row
+  and the wire (`InstanceConfig.SiteApiKeys`, built in `BuildConfigForAsync`, always a list = revoked ones disappear) carry the SHA-256 only.
+  Making or revoking requests a resync (a key is per instance, the revision is the profile's). Only for an instance WITH a profile — without
+  one there is no configuration to carry it.
   "allow" lets the site install from matcms.de itself (signed packages only); no word = it installs only from this cloud's store.
 - Plugins are edited **in place**: the bundle is unpacked, `plugin.json` rewritten, every other entry
   copied byte for byte (`Repack` in `Pages/Admin/Profiles/Plugin.cshtml.cs`, second copy for the store

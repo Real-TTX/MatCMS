@@ -31,5 +31,12 @@ public class SiteApiKey
     public DateTime? ExpiresAt { get; set; }
     public DateTime? RevokedAt { get; set; }
 
+    /// <summary>
+    /// Set when the CLOUD made the key (<c>InstanceConfig.SiteApiKeys</c>): its id there. Such a key is kept in line with the cloud's list —
+    /// revoked here when the cloud no longer lists it — and only revoked, never deleted, in the admin (deleted, the next rollout would bring it
+    /// back). Null = the site's own key, which no rollout ever touches.
+    /// </summary>
+    public int? CloudKeyId { get; set; }
+
     public bool IsUsable(DateTime now) => RevokedAt is null && (ExpiresAt is null || ExpiresAt > now);
 }

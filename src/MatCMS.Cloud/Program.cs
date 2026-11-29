@@ -163,6 +163,7 @@ builder.Services.AddScoped<StatsService>();
 builder.Services.AddScoped<PluginOperationService>();
 builder.Services.AddScoped<HostImagesService>();
 builder.Services.AddScoped<ProfileOpsService>();
+builder.Services.AddScoped<SiteKeyService>();
 builder.Services.AddScoped<AttentionService>();
 builder.Services.AddScoped<SyncHistoryService>();
 builder.Services.AddScoped<ProfileService>();

@@ -115,7 +115,7 @@ public sealed class ProfileOpsService
         var everyInstance = SeesAllProfiles(viewer);
         var scope = everyInstance ? new List<int>() : viewer!.Instances.Select(s => s.InstanceId).ToList();
         var instances = await _db.Instances.AsNoTracking().Where(i => i.ProfileId == id && (everyInstance || scope.Contains(i.Id)))
-            .Select(i => new { i.PublicId, i.Name, appliedRevision = i.AppliedRevision, nativePlugins = i.NativePlugins, matcmsStore = i.MatcmsStore, mailFromName = i.MailFromName }).ToListAsync();
+            .Select(i => new { i.PublicId, i.Name, appliedRevision = i.AppliedRevision, nativePlugins = i.NativePlugins, matcmsStore = i.MatcmsStore, siteMcp = i.SiteMcp, mailFromName = i.MailFromName }).ToListAsync();
         var parentName = p.ParentId is int ppid ? await _db.Profiles.AsNoTracking().Where(x => x.Id == ppid).Select(x => x.Name).FirstOrDefaultAsync() : null;
         var children = await _profiles.ChildNamesAsync(id);
         return Result.Done(new
@@ -127,6 +127,7 @@ public sealed class ProfileOpsService
             parentId = p.ParentId, parentName, children,
             nativePlugins = p.NativePlugins,
             matcmsStore = p.MatcmsStore,
+            siteMcp = p.SiteMcp,
             sync = new { p.SyncSettings, p.SyncSmtp, p.SyncTranslation, p.SyncBackup, p.SyncUsers, p.SyncPlugins, p.SyncComponents, p.SyncTemplates, p.SyncMailTemplates, p.SyncAi },
             modes = new
             {
@@ -157,7 +158,7 @@ public sealed class ProfileOpsService
         bool? NotifyOffline, bool? NotifyUpdate, string? NotifyRecipients, string? ActivateTemplateName,
         bool? SyncSettings, bool? SyncUsers, bool? SyncPlugins, bool? SyncComponents, bool? SyncTemplates, bool? SyncMailTemplates,
         bool? RemoveDefaultAdmin, string? SettingsMode, string? UsersMode, string? PluginsMode, string? ComponentsMode,
-        string? TemplatesMode, string? MailTemplatesMode, string? NativePlugins = null, int? ParentId = null, string? MatcmsStore = null);
+        string? TemplatesMode, string? MailTemplatesMode, string? NativePlugins = null, int? ParentId = null, string? MatcmsStore = null, string? SiteMcp = null);
 
     /// <summary>Only the fields given change.</summary>
     public async Task<Result> PatchAsync(int id, Patch b)
@@ -182,6 +183,7 @@ public sealed class ProfileOpsService
         // "allow" | "deny" | "" (leave each site alone); anything unknown is "", never a guess.
         if (b.NativePlugins is not null) p.NativePlugins = NativePluginsPolicy.Normalize(b.NativePlugins);
         if (b.MatcmsStore is not null) p.MatcmsStore = NativePluginsPolicy.Normalize(b.MatcmsStore);
+        if (b.SiteMcp is not null) p.SiteMcp = NativePluginsPolicy.Normalize(b.SiteMcp);
         if (b.SettingsMode is not null) p.SettingsMode = ParseMode(b.SettingsMode, p.SettingsMode);
         // Users never "keep": add-only is unconditional on the instance, so the profile must not promise more.
         if (b.UsersMode is not null) p.UsersMode = ParseMode(b.UsersMode, p.UsersMode) is var um && um == SyncMode.Keep ? SyncMode.Add : um;
@@ -652,6 +654,27 @@ public sealed class ProfileOpsService
         });
     }
 
+    /// <summary>
+    /// One site's own word about its MCP server (<c>/mcp</c>), over its profile's: "allow", "deny", or ""/null = follow the profile. Like
+    /// <see cref="SetNativePluginsAsync"/> the site is told to re-apply its configuration, which carries the decision. On alone lets nobody in:
+    /// a client still needs a site API key (<see cref="SiteKeyService"/>).
+    /// </summary>
+    public async Task<Result> SetSiteMcpAsync(Instance inst, string? value)
+    {
+        var policy = NativePluginsPolicy.Normalize(value);
+        inst.SiteMcp = policy.Length == 0 ? null : policy;
+        if (inst.ProfileId is not null) { inst.ResyncRequestedAt = DateTime.UtcNow; inst.LastSyncError = null; }
+        await _db.SaveChangesAsync();
+        var what = policy switch { NativePluginsPolicy.Allow => "eingeschaltet", NativePluginsPolicy.Deny => "ausgeschaltet", _ => "wie im Profil" };
+        return Result.Done(new
+        {
+            ok = true, siteMcp = inst.SiteMcp ?? "",
+            message = inst.ProfileId is null
+                ? $"MCP-Server: {what}. Die Instanz hat kein Profil und bekommt erst mit einem Profil eine Konfiguration."
+                : $"MCP-Server: {what}. Die Instanz übernimmt das beim nächsten Kontakt."
+        });
+    }
+
     /// <summary>What the instances of a profile actually get, with everything it inherits — and from which profile each item comes.
     /// Secrets are masked. The same build as the instances' own /config, so it cannot disagree with what they receive.</summary>
     public async Task<Result> EffectiveAsync(int id, ApiKey? viewer = null)
@@ -667,7 +690,7 @@ public sealed class ProfileOpsService
         return Result.Done(new
         {
             chain = chain.Select(x => new { x.Id, x.Name }),
-            mailTransport = c.MailTransport, aiTransport = c.AiTransport, activateTemplate = c.ActivateTemplate, nativePlugins = c.NativePlugins, matcmsStore = c.MatcmsStore,
+            mailTransport = c.MailTransport, aiTransport = c.AiTransport, activateTemplate = c.ActivateTemplate, nativePlugins = c.NativePlugins, matcmsStore = c.MatcmsStore, siteMcp = c.SiteMcp,
             settings = c.Settings?.Select(kv => new { key = kv.Key, value = Secret(kv.Key) && !string.IsNullOrEmpty(kv.Value) ? "***" : kv.Value, from = Of("setting", kv.Key) }),
             users = c.Users?.Select(u => new { u.Username, u.Role, from = Of("user", u.Username) }),
             plugins = c.Plugins?.Select(x => new { x.Key, x.Version, from = Of("plugin", x.Key) }),

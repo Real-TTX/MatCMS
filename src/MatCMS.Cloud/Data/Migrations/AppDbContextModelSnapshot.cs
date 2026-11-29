@@ -456,6 +456,9 @@ namespace MatCMS.Cloud.Data.Migrations
                     b.Property<DateTime?>("ResyncRequestedAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("SiteMcp")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("StatsHaveUntil")
                         .HasColumnType("TEXT");
 
@@ -688,6 +691,54 @@ namespace MatCMS.Cloud.Data.Migrations
                     b.HasIndex("InstanceId", "State");
 
                     b.ToTable("InstanceMigrations");
+                });
+
+            modelBuilder.Entity("MatCMS.Cloud.Models.InstanceSiteKey", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("ExpiresAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Hash")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("InstanceId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Prefix")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Rights")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Hash")
+                        .IsUnique();
+
+                    b.HasIndex("InstanceId");
+
+                    b.ToTable("InstanceSiteKeys");
                 });
 
             modelBuilder.Entity("MatCMS.Cloud.Models.InstanceStat", b =>
@@ -1128,6 +1179,10 @@ namespace MatCMS.Cloud.Data.Migrations
 
                     b.Property<int>("SettingsMode")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("SiteMcp")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
 
                     b.Property<bool>("SyncAi")
                         .HasColumnType("INTEGER");
@@ -2106,6 +2161,17 @@ namespace MatCMS.Cloud.Data.Migrations
                 });
 
             modelBuilder.Entity("MatCMS.Cloud.Models.InstanceMigration", b =>
+                {
+                    b.HasOne("MatCMS.Cloud.Models.Instance", "Instance")
+                        .WithMany()
+                        .HasForeignKey("InstanceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Instance");
+                });
+
+            modelBuilder.Entity("MatCMS.Cloud.Models.InstanceSiteKey", b =>
                 {
                     b.HasOne("MatCMS.Cloud.Models.Instance", "Instance")
                         .WithMany()

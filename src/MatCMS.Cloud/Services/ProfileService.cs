@@ -337,7 +337,8 @@ public class ProfileService
             // another Admin present) decide whether it is safe to drop the default admin.
             RemoveDefaultAdmin = eff.RemoveDefaultAdmin,
             NativePlugins = NativePluginsPolicy.Normalize(eff.NativePlugins) is { Length: > 0 } np ? np : null,
-            MatcmsStore = NativePluginsPolicy.Normalize(eff.MatcmsStore) is { Length: > 0 } ms ? ms : null
+            MatcmsStore = NativePluginsPolicy.Normalize(eff.MatcmsStore) is { Length: > 0 } ms ? ms : null,
+            SiteMcp = NativePluginsPolicy.Normalize(eff.SiteMcp) is { Length: > 0 } mcp ? mcp : null
         };
 
         // Each payload is resolved the same way: what the profile SELECTED from the global store,
@@ -585,6 +586,16 @@ public class ProfileService
         if (NativePluginsPolicy.Normalize(instance.NativePlugins) is { Length: > 0 } own) config.NativePlugins = own;
         // …and so does its own word about the MatCMS Store (Instance.MatcmsStore).
         if (NativePluginsPolicy.Normalize(instance.MatcmsStore) is { Length: > 0 } ownStore) config.MatcmsStore = ownStore;
+        // …and its MCP server (Instance.SiteMcp).
+        if (NativePluginsPolicy.Normalize(instance.SiteMcp) is { Length: > 0 } ownMcp) config.SiteMcp = ownMcp;
+        // The site API keys the cloud made for THIS site — always a list (empty = none), so a revoked one is revoked there too. Hash and
+        // rights only: the key in clear was shown once and kept nowhere.
+        var now = DateTime.UtcNow;
+        config.SiteApiKeys = await _db.InstanceSiteKeys.AsNoTracking()
+            .Where(k => k.InstanceId == instance.Id && k.RevokedAt == null && (k.ExpiresAt == null || k.ExpiresAt > now))
+            .OrderBy(k => k.Id)
+            .Select(k => new ConfigSiteApiKey { CloudId = k.Id, Name = k.Name, Prefix = k.Prefix, Hash = k.Hash, Rights = k.Rights, ExpiresAt = k.ExpiresAt })
+            .ToListAsync(ct);
         var name = (instance.MailFromName ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
         if (name.Length > 0 && config.Settings is { } settings && settings.ContainsKey(SmtpFromSiteNameKey))
         {

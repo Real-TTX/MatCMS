@@ -627,6 +627,9 @@ public class CloudService
         // that did not tick it must not flip it on the way.
         if (!Picked("setting", SettingKeys.AllowNativePlugins)) config.NativePlugins = null;
         if (!Picked("setting", SettingKeys.MatcmsStoreCloud)) config.MatcmsStore = null;
+        if (!Picked("setting", SettingKeys.McpEnabled)) config.SiteMcp = null;
+        // The cloud's keys are one list: applied in part, the ones not ticked would be revoked as "no longer listed". So it is all of them or none.
+        if (config.SiteApiKeys is { } cloudKeys && !cloudKeys.Any(k => Picked("apikey", k.Name))) config.SiteApiKeys = null;
 
         // A payload nobody picked from is "not synced" rather than "synced as empty" — EXCEPT for
         // templates when an activation was ticked: the applier performs the switch inside

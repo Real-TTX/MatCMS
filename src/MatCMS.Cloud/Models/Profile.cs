@@ -207,6 +207,13 @@ public class Profile
     /// </summary>
     public string MatcmsStore { get; set; } = "";
 
+    /// <summary>
+    /// The sites' own MCP server (<c>/mcp</c>, where an AI client works on a site directly): "allow" (on), "deny" (off) or "" = leave each site's
+    /// own switch alone (the default). A wire field of its own like <see cref="NativePlugins"/> — the site refuses the setting in free rows.
+    /// <see cref="Instance.SiteMcp"/> overrides it per site. Switching it on opens nothing by itself: a client still needs a site API key.
+    /// </summary>
+    public string SiteMcp { get; set; } = "";
+
     public bool SyncPlugins { get; set; }
     public bool SyncComponents { get; set; }
     public bool SyncTemplates { get; set; }

@@ -378,6 +378,20 @@ public sealed class InstanceConfig
     /// ignores it and installs only from its cloud, as before.
     /// </summary>
     public string? MatcmsStore { get; set; }
+
+    /// <summary>
+    /// The operator's decision about the site's own MCP server (<c>/mcp</c>, setting <c>mcp.enabled</c>): "allow", "deny", or null/empty = leave
+    /// the site's own switch alone. Same values as <see cref="NativePluginsPolicy"/> and a field of its own for the same reason: the setting is
+    /// protected against every generic writer (free rows, content ops, restores). A site that predates the field ignores it.
+    /// </summary>
+    public string? SiteMcp { get; set; }
+
+    /// <summary>
+    /// The site API keys the cloud made for THIS site (<see cref="ConfigSiteApiKey"/>: hash and rights only, never the key). The site adds what is
+    /// missing, updates name/rights/expiry of what it has (matched by <see cref="ConfigSiteApiKey.CloudId"/>) and revokes a cloud-made key that is
+    /// no longer listed. Its own keys are never touched. Null = the cloud says nothing (an older cloud); an empty list = no cloud keys.
+    /// </summary>
+    public List<ConfigSiteApiKey>? SiteApiKeys { get; set; }
 }
 
 /// <summary>The wire values of <see cref="InstanceConfig.NativePlugins"/>.</summary>

@@ -142,6 +142,8 @@
   "apikeys.colState": "State",
   "apikeys.created": "created {0}",
   "apikeys.active": "active",
+  "apikeys.cloudKey": "Cloud",
+  "apikeys.cloudKeyHelp": "Made by the cloud, which keeps its name and rights up to date; here it can only be revoked.",
   "apikeys.revoked": "revoked",
   "apikeys.expired": "expired",
   "apikeys.until": "until {0}",

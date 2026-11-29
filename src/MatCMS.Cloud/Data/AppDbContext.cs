@@ -40,6 +40,7 @@ public class AppDbContext : DbContext
 
     // Further customer domains of an instance (www.…, old domains) next to its main one.
     public DbSet<InstanceDomain> InstanceDomains => Set<InstanceDomain>();
+    public DbSet<InstanceSiteKey> InstanceSiteKeys => Set<InstanceSiteKey>();
 
     // Per-user instance scope for the "Operator" role (login users, not API keys).
     public DbSet<UserInstance> UserInstances => Set<UserInstance>();
@@ -151,6 +152,9 @@ public class AppDbContext : DbContext
             .HasOne(d => d.Instance).WithMany()
             .HasForeignKey(d => d.InstanceId).OnDelete(DeleteBehavior.Cascade);
         b.Entity<InstanceDomain>().HasIndex(d => d.Domain).IsUnique();
+        b.Entity<InstanceSiteKey>()
+            .HasOne(k => k.Instance).WithMany().HasForeignKey(k => k.InstanceId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<InstanceSiteKey>().HasIndex(k => k.Hash).IsUnique();
         // Deleting a node forgets where its instances ran; the instances themselves stay (they are sites,
         // not the node's property) and fall back to remote on their next beat.
         b.Entity<Instance>()

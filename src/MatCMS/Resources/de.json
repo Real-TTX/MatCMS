@@ -141,6 +141,8 @@
   "apikeys.colState": "Status",
   "apikeys.created": "angelegt {0}",
   "apikeys.active": "aktiv",
+  "apikeys.cloudKey": "Cloud",
+  "apikeys.cloudKeyHelp": "Von der Cloud angelegt. Sie hält Name und Rechte aktuell; hier lässt sich der Schlüssel nur widerrufen.",
   "apikeys.revoked": "widerrufen",
   "apikeys.expired": "abgelaufen",
   "apikeys.until": "bis {0}",

@@ -660,7 +660,13 @@ queued content ops (`ContentOpApplier`, a minute late, add-only, default languag
 `SiteMcpCatalog.cs`, package `ModelContextProtocol.AspNetCore` (the cloud's), **stateless** streamable HTTP (no session in memory: works behind
 the edge and across restarts).
 - **Off until the site's admin switches it on** (`mcp.enabled`, Admin → API-Schlüssel → "MCP-Server"; in `SettingKeys.Protected` AND
-  `NotInBackup` — no rollout, content op or restore opens it, a restored copy starts closed). Off = `/mcp` answers 404 (with a body: an EMPTY
+  `NotInBackup` — no free settings row, content op or restore opens it, a restored copy starts closed). The ONE outside way is the cloud
+  operator's own decision, built like "Native Plugins": wire field `InstanceConfig.SiteMcp` (allow | deny | none), applied by
+  `CloudSyncService.ApplySiteMcpAsync`. **The cloud can also make site keys** (`InstanceConfig.SiteApiKeys`, `MatCMS.Shared/SiteApiKeys.cs`):
+  it makes the key, shows it once and sends only hash + prefix + rights; `ApplySiteApiKeysAsync` matches by `SiteApiKey.CloudKeyId` — adds,
+  updates name/rights/expiry, revokes a cloud key no longer listed, never revives one the site's admin revoked, never touches the site's own
+  keys (`CloudKeyId` null), refuses a bad hash or a changed hash under a known id. A cloud key can only be revoked in the admin (badge
+  "Cloud"; deleted, the next apply would bring it back). Key shape and rights live once in `SiteKeyRights` (shared). Tests: `SiteMcpCloudTests`. Off = `/mcp` answers 404 (with a body: an EMPTY
   error answer to a POST is re-executed as the status page and ends as a bare 400). `mcp` is in `DomainRoutes.SystemSegments` and
   `PluginRoutePattern.Reserved`, and exempt from maintenance mode.
 - **Auth = the site API keys** (`SiteApiKey`, Bearer `msk_…`), checked on EVERY request by the middleware in `SiteMcpServer.Map`, the key handed

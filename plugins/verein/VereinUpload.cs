@@ -22,7 +22,7 @@ public static class VereinUpload
         return events.Where(e => !e.Draft && !e.Cancelled && !declined.Contains(e.Id))
             .Where(e =>
             {
-                var end = e.Ends.Length >= 10 ? e.Ends[..10] : e.Day;
+                var end = e.LastDay;
                 var begun = e.Starts.Length < 16 ? string.CompareOrdinal(e.Day, today) <= 0 : string.CompareOrdinal(e.Starts, nowText) <= 0;
                 return begun && string.CompareOrdinal(e.Day, today) <= 0 && string.CompareOrdinal(end, yesterday) >= 0;
             })
@@ -94,7 +94,7 @@ public static class VereinUpload
     }
 
     /// <summary>The words the upload script writes (keys under <c>verein.upload.js.</c>); "{0}" is the count.</summary>
-    private static readonly string[] ScriptWords = { "left1", "leftN", "done1", "doneN", "pending", "thanks", "bad1", "badN", "error", "failed" };
+    private static readonly string[] ScriptWords = { "left1", "leftN", "done1", "doneN", "pending", "thanks", "bad1", "badN", "error", "failed", "wait" };
 
     /// <summary>The page for one event (or none): the event on top, the panel, then what is already there.</summary>
     public static string Page(IPluginContext ctx, Event? e, IReadOnlyList<Event> choices, IReadOnlyList<Upload> visibleOfEvent, bool board, string doneUrl)
@@ -113,23 +113,27 @@ public static class VereinUpload
 
     /// <summary>
     /// Picks → tiles at once (local previews), then one request per file with the tile filling up; a failed file says why on its tile, the rest go on.
-    /// Pictures are NOT shrunk here: the club wants the originals (the date in the photo is read on the server).
+    /// Pictures are NOT shrunk here: the club wants the originals (the date in the photo is read on the server). The site allows a plugin a fixed number
+    /// of posts per address and minute (60 here, every route together): past it the answer is 429, nothing was stored, and the file waits for the next
+    /// minute and goes again — 80 photos of a parade used to end with 20 "failed".
     /// </summary>
     private const string Script = """
 <script>(function(){document.querySelectorAll('form[data-vm-up]').forEach(function(f){if(f.dataset.ready)return;f.dataset.ready='1';
 var inp=f.querySelector('input[type=file]'),tiles=f.querySelector('.vm-up-tiles'),status=f.querySelector('.vm-up-status'),done=f.parentNode.querySelector('.vm-up-done');
 if(!window.FormData||!window.XMLHttpRequest){return;}
-var queue=[],busy=false,ok=0,bad=0,pending=false,W={};try{W=JSON.parse(f.getAttribute('data-vm-up-t')||'{}')}catch(e){}
+var queue=[],busy=false,waiting=false,ok=0,bad=0,pending=false,W={};try{W=JSON.parse(f.getAttribute('data-vm-up-t')||'{}')}catch(e){}
 function t(k,n){return (W[k]||'').replace('{0}',n);}
 function field(n){var el=f.elements[n];if(!el)return null;if(el.type==='checkbox')return el.checked?el.value:null;return el.value;}
 function say(){var left=queue.length+(busy?1:0);status.textContent=left?t(left===1?'left1':'leftN',left):(ok?(t(ok===1?'done1':'doneN',ok)+(pending?t('pending'):t('thanks'))):'')+(bad?(' '+t(bad===1?'bad1':'badN',bad)):'');if(!left&&ok&&done)done.hidden=false;}
-function next(){if(busy||!queue.length){say();return;}busy=true;var it=queue.shift();say();var fd=new FormData();
+function next(){if(busy||waiting||!queue.length){if(!waiting)say();return;}busy=true;var it=queue.shift();say();var fd=new FormData();
 ['__RequestVerificationToken','action','kind','event','title','private'].forEach(function(n){var v=field(n);if(v!==null&&v!==undefined)fd.append(n,v);});
 fd.append('ajax','1');fd.append('file',it.file,it.file.name);var x=new XMLHttpRequest();x.open('POST',f.getAttribute('action'));
 x.upload.onprogress=function(e){if(e.lengthComputable)it.bar.style.width=Math.round(e.loaded/e.total*100)+'%';};
-x.onload=function(){var r={};try{r=JSON.parse(x.responseText)}catch(e){r={ok:false,error:t('error')}}
+function later(it){if((it.tries=(it.tries||0)+1)>5)return false;queue.unshift(it);busy=false;waiting=true;it.bar.style.width='0';status.textContent=t('wait');setTimeout(function(){waiting=false;next();},(((61-new Date().getSeconds())%60)||1)*1000+500);return true;}
+x.onload=function(){if(x.status===429&&later(it))return;
+var r={};try{r=JSON.parse(x.responseText)}catch(e){r={ok:false,error:t('error')}}
 if(r.ok){ok++;it.tile.classList.add('ok');if(r.pending)pending=true;}else{bad++;it.tile.classList.add('bad');it.tile.title=r.error||'';var m=document.createElement('span');m.className='vm-up-err';m.textContent=r.error||t('failed');it.tile.appendChild(m);}
-busy=false;next();};x.onerror=function(){bad++;it.tile.classList.add('bad');busy=false;next();};x.send(fd);}
+busy=false;next();};x.onerror=function(){if(later(it))return;bad++;it.tile.classList.add('bad');busy=false;next();};x.send(fd);}
 inp.addEventListener('change',function(){Array.prototype.forEach.call(inp.files||[],function(file){var t=document.createElement('div');t.className='vm-up-tile';
 if(/^image\//.test(file.type)){var img=new Image();img.src=URL.createObjectURL(file);img.alt='';t.appendChild(img);}else{var s=document.createElement('span');s.className='vm-up-name';s.textContent=file.name;t.appendChild(s);}
 var p=document.createElement('i');p.className='vm-up-bar';var b=document.createElement('b');p.appendChild(b);t.appendChild(p);tiles.appendChild(t);queue.push({file:file,tile:t,bar:b});});inp.value='';next();});

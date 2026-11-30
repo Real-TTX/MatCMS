@@ -101,28 +101,55 @@ public sealed class VereinPlugin : IPlugin
         return PluginResult.Fragment(sb.ToString());
     }
 
-    /// <summary>The data-protection export: the club's record of the person, their answers, meeting replies and uploads.</summary>
+    /// <summary>
+    /// The data-protection export: the club's record of the person (with birthday, address, the club's own fields and note), their answers to
+    /// documents, their replies to meetings and events — and the replies they gave for their children —, their children and their uploads.
+    /// </summary>
     private static async Task<JsonNode?> ExportAsync(IPluginContext ctx, JsonNode? payload, CancellationToken ct)
     {
         var id = IdOf(payload);
         if (id <= 0) return null;
         var store = new VereinStore(ctx.Data);
-        var p = await store.PersonOfMemberAsync(id, ct);
+        var people = await store.PeopleAsync(ct);
+        var p = people.FirstOrDefault(x => x.MemberId == id);
+        var byMember = people.GroupBy(x => x.MemberId).ToDictionary(g => g.Key, g => g.First().Name);
         var docs = (await store.DocsAsync(false, ct)).Concat(await store.DocsAsync(true, ct)).ToDictionary(d => d.Id, d => d.Title);
         var answers = new JsonArray();
         foreach (var a in await store.AnswersOfMemberAsync(id, ct))
             answers.Add(new JsonObject { ["document"] = docs.TryGetValue(a.DocId, out var t) ? t : "#" + a.DocId, ["answer"] = a.Status, ["signature"] = a.Signature, ["at"] = a.At?.ToString("o"), ["address"] = a.Ip });
+        var meetings = (await store.MeetingsAsync(ct)).ToDictionary(m => m.Id, m => m.Title);
         var rsvps = new JsonArray();
-        foreach (var r in await store.RsvpsOfMemberAsync(id, ct)) rsvps.Add(new JsonObject { ["meeting"] = (await store.MeetingAsync(r.MeetingId, ct))?.Title ?? "", ["answer"] = r.Answer });
+        foreach (var r in await store.RsvpsOfMemberAsync(id, ct)) rsvps.Add(new JsonObject { ["meeting"] = meetings.GetValueOrDefault(r.MeetingId, ""), ["answer"] = r.Answer, ["at"] = r.At?.ToString("o") });
+        var events = (await store.EventsAsync(ct)).ToDictionary(e => e.Id, e => e.Title);
+        var replies = new JsonArray();
+        foreach (var r in (await store.AllRepliesAsync(ct)).Where(r => r.MemberId == id || r.By == id))
+            replies.Add(new JsonObject
+            {
+                ["event"] = events.GetValueOrDefault(r.EventId, ""), ["for"] = r.MemberId == id ? null : byMember.GetValueOrDefault(r.MemberId, ""),
+                ["answer"] = r.Answer, ["note"] = r.Note, ["at"] = r.At?.ToString("o")
+            });
         var uploads = new JsonArray();
         foreach (var u in (await store.UploadsAsync(ct: ct)).Where(u => u.MemberId == id)) uploads.Add(new JsonObject { ["title"] = u.Title, ["file"] = u.FileName, ["at"] = u.Created?.ToString("o") });
+        JsonObject? person = null;
+        if (p is not null)
+        {
+            var extra = new JsonObject();
+            foreach (var (k, v) in p.Extra) extra[k] = v;
+            var children = new JsonArray();
+            foreach (var c in VereinStore.ChildrenOf(people, p)) children.Add(new JsonObject { ["name"] = c.Name, ["born"] = c.Born });
+            person = new JsonObject
+            {
+                ["first"] = p.First, ["last"] = p.Last, ["email"] = p.Email, ["phone"] = p.Phone, ["roles"] = string.Join(", ", p.Roles), ["joined"] = p.Joined,
+                ["born"] = p.Born, ["street"] = p.Street, ["zip"] = p.Zip, ["city"] = p.City, ["fields"] = extra, ["note"] = p.Note,
+                ["membership"] = p.Passive ? "passive" : "active", ["former"] = !p.Active, ["photo"] = p.Photo.Length > 0, ["children"] = children
+            };
+        }
         return new JsonObject
         {
             ["plugin"] = "verein",
             ["data"] = new JsonObject
             {
-                ["person"] = p is null ? null : new JsonObject { ["first"] = p.First, ["last"] = p.Last, ["email"] = p.Email, ["phone"] = p.Phone, ["roles"] = string.Join(", ", p.Roles), ["joined"] = p.Joined },
-                ["answers"] = answers, ["meetingReplies"] = rsvps, ["uploads"] = uploads
+                ["person"] = person, ["answers"] = answers, ["meetingReplies"] = rsvps, ["eventReplies"] = replies, ["uploads"] = uploads
             }
         };
     }

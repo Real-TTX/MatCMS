@@ -61,7 +61,7 @@ public static class VereinDashboard
         }
         var events = await store.UpcomingAsync(V.Today, false, 6, ct);
         var replies = await store.AllRepliesAsync(ct);
-        var waiting = (await store.UploadsAsync(ct: ct)).Count(u => !u.Approved);
+        var waiting = await VereinAdmin.PendingUploadsAsync(store, ct);
         var next = (await store.MeetingsAsync(ct)).Where(m => m.Status == VereinStore.Planned && string.CompareOrdinal(m.Starts.Length >= 10 ? m.Starts[..10] : m.Starts, V.Today) >= 0)
             .OrderBy(m => m.Starts).FirstOrDefault();
         var birthdays = Birthdays(people, 30);
@@ -70,11 +70,13 @@ public static class VereinDashboard
 
         UiTableRow EventRow(Event e)
         {
-            var mine = replies.Where(r => r.EventId == e.Id).ToList();
-            var asked = e.Ask ? VereinStore.Asked(all, e, board).Count() : 0;
+            // counted over who is asked now (as on the event's page): an old reply of somebody no longer asked hides no open one
+            var mine = replies.Where(r => r.EventId == e.Id).GroupBy(r => r.MemberId).ToDictionary(g => g.Key, g => g.First().Answer);
+            var asked = e.Ask ? VereinStore.Asked(all, e, board).ToList() : new List<Person>();
+            var open = asked.Count(p => !mine.ContainsKey(p.MemberId));
             return Ui.Row(Ui.Inline(Ui.Link(e.Title, R + "events/" + e.Id), e.Public ? null : Ui.Badge(ctx.T("verein.dash.internal"), UiTone.Info)),
                 V.When(ctx, e.Starts) + (e.Place.Length > 0 ? " · " + e.Place : ""),
-                e.Ask ? Ui.Badge(ctx.T("verein.dash.inOpen", mine.Count(r => r.Answer == VereinStore.Yes), Math.Max(0, asked - mine.Count)), mine.Count < asked ? UiTone.Warning : UiTone.Success) : Ui.Muted("–"));
+                e.Ask ? Ui.Badge(ctx.T("verein.dash.inOpen", asked.Count(p => mine.TryGetValue(p.MemberId, out var a) && a == VereinStore.Yes), open), open > 0 ? UiTone.Warning : UiTone.Success) : Ui.Muted("–"));
         }
 
         var main = new List<UiNode?>
@@ -99,7 +101,7 @@ public static class VereinDashboard
                 Ui.Button(ctx.T("verein.dash.openArea"), VereinPublic.Base, UiButtonKind.Ghost, "ti-external-link", small: true)),
             Ui.Stats(
                 Ui.Stat(ctx.T("verein.dash.members"), people.Count.ToString(CultureInfo.InvariantCulture),
-                    new[] { people.Count(p => p.Child) is var k and > 0 ? ctx.T("verein.dash.children", k) : null, people.Count(p => p.Passive) is var pa and > 0 ? ctx.T("verein.dash.passive", pa) : null }
+                    new[] { people.Count(p => p.Child) is var k and > 0 ? (k == 1 ? ctx.T("verein.dash.child1") : ctx.T("verein.dash.children", k)) : null, people.Count(p => p.Passive) is var pa and > 0 ? ctx.T("verein.dash.passive", pa) : null }
                         .Where(x => x is not null).ToList() is { Count: > 0 } of ? ctx.T("verein.dash.ofWhich", string.Join(", ", of)) : null, href: R + "members"),
                 Ui.Stat(ctx.T("verein.dash.noAccess"), people.Count(p => !p.Child && !p.HasAccount).ToString(CultureInfo.InvariantCulture), href: R + "members?status=ohne-zugang"),
                 Ui.Stat(ctx.T("verein.dash.openConfirmations"), open.ToString(CultureInfo.InvariantCulture), tone: open > 0 ? UiTone.Warning : UiTone.Success, href: R + "docs"),

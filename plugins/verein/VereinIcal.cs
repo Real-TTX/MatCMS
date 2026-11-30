@@ -42,7 +42,8 @@ public static class VereinIcal
         if (token.Length != 40 || !token.All(Uri.IsHexDigit)) return PluginResult.NotFound();
         var store = new VereinStore(ctx.Data);
         var p = (await store.PeopleAsync(ct)).FirstOrDefault(x => !x.Child && x.Active && CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(x.CalToken), Encoding.ASCII.GetBytes(token)));
-        if (p is null) return PluginResult.NotFound();
+        // the site account must still be open: one switched off under Admin → Mitglieder is out of the member area, and out of its feed too
+        if (p is null || !p.HasAccount || await ctx.Members.FindAsync(p.MemberId, ct) is not { IsActive: true }) return PluginResult.NotFound();
         var boardRoles = VereinSettings.BoardList(ctx);
         var board = p.Roles.Any(r => boardRoles.Contains(r, StringComparer.OrdinalIgnoreCase));
         // ?typ=termine / ?typ=sitzungen: one of the two only (the calendar view's filter); birthdays are never in a feed — a feed is a link that gets passed on
@@ -73,7 +74,7 @@ public static class VereinIcal
             if (e.Description.Length > 0) desc.Add(e.Description);
             if (e.Meeting.Length > 0 && !e.Public) desc.Add(ctx.T("verein.ical.meetingPoint", e.Meeting));
             if (desc.Count > 0) L("DESCRIPTION:" + Esc(string.Join("\n\n", desc)));
-            if (origin.Length > 0) L("URL:" + origin + (e.Public ? "/" : VereinPublic.Base + "/termine/" + e.Id));
+            if (origin.Length > 0) L("URL:" + origin + (e.Public ? VereinEvents.PagePath(e.Id) : VereinPublic.Base + "/termine/" + e.Id));
             if (e.Cancelled) L("STATUS:CANCELLED");
             L("END:VEVENT");
         }
@@ -96,35 +97,65 @@ public static class VereinIcal
     }
 
     /// <summary>A date with a time is written in UTC (no time-zone block needed); a date alone as an all-day entry.</summary>
+    /// <remarks>The admin's date-and-time field stores a day picked without a time as "T00:00" — so 00:00 counts as "no time" at both ends: a start at
+    /// 00:00 with such an end is an all-day entry through its last day (it used to end at midnight before the last day), and a timed start with a
+    /// day-only end two or more days later runs through that day (it used to become two hours). A midnight end the next day stays midnight (a ball).</remarks>
     private static void Times(Action<string> L, DateTime start, bool hasTime, string ends, int defaultHours)
     {
-        if (!hasTime || (start.Hour == 0 && start.Minute == 0 && !ends.Contains('T')))
+        var endOk = V.TryParse(ends, out var en, out var endHasTime);
+        var endIsDay = !endOk || !endHasTime || en.TimeOfDay == TimeSpan.Zero;
+        if (!hasTime || (start.TimeOfDay == TimeSpan.Zero && endIsDay))
         {
-            var endDay = V.TryParse(ends, out var e, out _) && e.Date >= start.Date ? e.Date.AddDays(1) : start.Date.AddDays(1);
+            var endDay = endOk && en.Date >= start.Date ? en.Date.AddDays(1) : start.Date.AddDays(1);
             L("DTSTART;VALUE=DATE:" + start.ToString("yyyyMMdd", CultureInfo.InvariantCulture));
             L("DTEND;VALUE=DATE:" + endDay.ToString("yyyyMMdd", CultureInfo.InvariantCulture));
             return;
         }
-        var s = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(start, DateTimeKind.Unspecified), V.Zone);
-        var end = V.TryParse(ends, out var en, out var endHasTime) && endHasTime && en > start ? TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(en, DateTimeKind.Unspecified), V.Zone) : s.AddHours(defaultHours);
+        var s = Utc(start);
+        var end = endOk && endIsDay && en.Date > start.Date.AddDays(1) ? Utc(en.Date.AddDays(1))
+            : endOk && endHasTime && en > start ? Utc(en) : s.AddHours(defaultHours);
         L("DTSTART:" + s.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture));
         L("DTEND:" + end.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture));
     }
 
-    private static string Esc(string s) => (s ?? "").Replace("\\", "\\\\").Replace(";", "\\;").Replace(",", "\\,").Replace("\r\n", "\n").Replace("\n", "\\n");
+    /// <summary>A typed local time in UTC. A time in the spring-forward gap (02:30 on the last Sunday of March) does not exist and made
+    /// ConvertTimeToUtc throw — the whole feed answered 500; such a time is read an hour later, as a clock would show it.</summary>
+    private static DateTime Utc(DateTime local)
+    {
+        var t = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
+        if (V.Zone.IsInvalidTime(t)) t = t.AddHours(1);
+        return TimeZoneInfo.ConvertTimeToUtc(t, V.Zone);
+    }
 
-    /// <summary>Lines longer than 75 octets are folded (RFC 5545) — never inside a UTF-8 character.</summary>
+    /// <summary>Text for a property value. Line breaks become "\n"; every other control character goes — a lone CR (from <c>?art=</c> of a
+    /// passed-on link, say) would otherwise end the line and start a property of its own.</summary>
+    private static string Esc(string s)
+    {
+        var sb = new StringBuilder();
+        foreach (var ch in (s ?? "").Replace("\r\n", "\n"))
+            switch (ch)
+            {
+                case '\\': sb.Append("\\\\"); break;
+                case ';': sb.Append("\\;"); break;
+                case ',': sb.Append("\\,"); break;
+                case '\n': sb.Append("\\n"); break;
+                default: if (!char.IsControl(ch)) sb.Append(ch); break;
+            }
+        return sb.ToString();
+    }
+
+    /// <summary>Lines longer than 75 octets are folded (RFC 5545) — never inside a UTF-8 character, nor between the two halves of an emoji.</summary>
     private static string Fold(string line)
     {
         var bytes = Encoding.UTF8.GetByteCount(line);
         if (bytes <= 75) return line;
         var sb = new StringBuilder();
         var count = 0;
-        foreach (var ch in line)
+        foreach (var rune in line.EnumerateRunes())
         {
-            var n = Encoding.UTF8.GetByteCount(ch.ToString());
+            var n = rune.Utf8SequenceLength;
             if (count + n > 74) { sb.Append("\r\n "); count = 1; }
-            sb.Append(ch);
+            sb.Append(rune.ToString());
             count += n;
         }
         return sb.ToString();

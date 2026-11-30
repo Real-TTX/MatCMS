@@ -199,11 +199,17 @@ internal static class BlogOps
         var id = o["id"] is JsonValue v && v.TryGetValue<long>(out var i) ? i : 0;
         var slug = Str(o, "slug") ?? "";
         var locale = Str(o, "locale") ?? BlogUrls.Default(ctx);
-        // The row as it is now: by id, else by address — an undo of a delete brought the post back under a NEW id, and an older undo of the
-        // same post must find it there instead of inserting a second post at the same address (refused by the unique index).
-        var existing = (id > 0 ? await BlogStore.GetAsync(posts, id, ct) : null)
-                       ?? (slug.Length > 0 ? await BlogStore.BySlugAsync(posts, slug, locale, ct) : null);
         static DateTime? When(string? s) => DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var d) ? d : null;
+        // The row as it is now: by id, else by address — an undo of a delete brought the post back under a NEW id, and an older undo of the
+        // same post must find it there. But only when it provably IS that post (the day it was written, which the record carries and the
+        // delete's undo put back): another post may have taken the free address meanwhile, and it must never be overwritten.
+        var existing = id > 0 ? await BlogStore.GetAsync(posts, id, ct) : null;
+        if (existing is null && slug.Length > 0 && await BlogStore.BySlugAsync(posts, slug, locale, ct) is { } atAddress)
+        {
+            if (When(Str(o, "createdAt")) is not { } written || Math.Abs((atAddress.CreatedAt - written).TotalSeconds) >= 1)
+                return Answer("failed", $"Die Adresse „{slug}“ gehört inzwischen einem anderen Beitrag – nichts geändert.");
+            existing = atAddress;
+        }
         var post = new BlogPost
         {
             Id = existing?.Id ?? 0, Title = Str(o, "title") ?? "", Slug = slug, Excerpt = Str(o, "excerpt") ?? "",

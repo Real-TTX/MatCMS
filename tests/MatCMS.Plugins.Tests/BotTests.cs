@@ -296,6 +296,9 @@ public class BotTests : IClassFixture<BotFixture>
     {
         using var scope = _f.App.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        // an answer queued by an earlier test whose question never reached the model (a limit) would be taken instead of the failure
+        lock (_f.Ai.Requests)
+            ((Queue<string>)typeof(FakeAi).GetField("_answers", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(_f.Ai)!).Clear();
         var before = await MonthTokensAsync(db);
         var (answer, _) = await AskAsync(Visitor(), "Öffnungszeiten am Feiertag?", "ERROR:provider down");
         Assert.False(answer["ok"]!.GetValue<bool>());

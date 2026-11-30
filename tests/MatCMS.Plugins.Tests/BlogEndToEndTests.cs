@@ -305,6 +305,18 @@ public class BlogMultilingualTests : IClassFixture<AppFactory>
         id = back["data"]!["id"]!.GetValue<long>();
         url = $"/admin/p/blog/posts/{id}";
 
+        // an undo whose post is gone while ANOTHER post took its address meanwhile refuses — it never overwrites that other post
+        var gone = (System.Text.Json.Nodes.JsonObject)(await ops.RunOperationAsync(sp, "post.create",
+            new System.Text.Json.Nodes.JsonObject { ["title"] = "Adresse wird frei", ["contentHtml"] = "<p>alt</p>" }))!;
+        var goneDelete = (System.Text.Json.Nodes.JsonObject)(await ops.RunOperationAsync(sp, "post.delete", new System.Text.Json.Nodes.JsonObject { ["id"] = gone["data"]!["id"]!.GetValue<long>() }))!;
+        var staleUndo = (System.Text.Json.Nodes.JsonObject)goneDelete["undo"]!["args"]!.DeepClone();
+        staleUndo["createdAt"] = DateTime.UtcNow.AddDays(-30).ToString("o");      // the record of an older version of that post
+        staleUndo["id"] = 999_999;
+        await ops.RunOperationAsync(sp, "post.create", new System.Text.Json.Nodes.JsonObject { ["title"] = "Adresse wird frei", ["contentHtml"] = "<p>neu und anders</p>" });
+        var refused = (System.Text.Json.Nodes.JsonObject)(await ops.RunOperationAsync(sp, "post.restore", staleUndo, allowInternal: true))!;
+        Assert.Equal("failed", refused["status"]!.GetValue<string>());
+        Assert.Contains("neu und anders", await visitor.GetStringAsync("/blog/adresse-wird-frei"));
+
         // another day is that day (its midnight): a post moved into the future is scheduled and gone for visitors
         form = BlogEndToEndTests.Post(AppFactory.Token(await admin.GetStringAsync(url))!, "Uhrzeit bleibt", "uhrzeit-bleibt");
         form["date"] = DateTime.UtcNow.AddDays(3).ToString("yyyy-MM-dd");

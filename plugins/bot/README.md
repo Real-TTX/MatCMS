@@ -42,6 +42,8 @@ Tabellen sind geblieben. Referenziert nur `MatCMS.Plugin.Abstractions`. **Aus, b
   `/ai-bot/config` nennt dafür `who` (`g` oder `m{Nummer}`, nur an das Mitglied selbst). Ein Gast, der sich anmeldet, behält sein Gespräch.
 - Ein fehlgeschlagener KI-Aufruf wird nur mit den Tokens gezählt, die der Anbieter meldet — geschätzte Tokens eines Ausfalls fraßen
   sonst das Monatsbudget.
+- Die Frage wird gezählt, BEVOR das Modell gefragt wird, und danach noch einmal gelesen: gleichzeitige Fragen überholen die Grenze
+  „Fragen pro Besucher und Tag“ nicht mehr (die Tokens kommen nach der Antwort dazu).
 - Widget: ohne KI-Verbindung sagt ein platziertes Feld „nicht verfügbar“ statt „bitte erneut versuchen“; der unveränderte Standardname
   heißt für englische Besucher „Assistant“; auf dem Handy 16-px-Eingabe (kein iOS-Zoom), `dvh`-Höhe (Tastatur), Abstand zum
   Home-Balken, größere Knöpfe im Kopf; das platzierte Feld ist eine Region, kein Dialog.

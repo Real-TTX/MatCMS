@@ -18,7 +18,8 @@ Referenziert nur `MatCMS.Plugin.Abstractions`.
 - Galerie und Anhänge behalten nur lokale oder http(s)-Adressen (`BlogText.IsSafeUrl`) — beim Speichern UND beim Zeichnen, so sind auch
   ältere Zeilen sicher. Operationen schreiben den Teaser als reinen Text (er wird überall kodiert ausgegeben) und Tags je einmal.
 - Das Rückgängig einer Löschung bringt Galerie, Anhänge, Quelle und Erstellungstag mit (`post.read` zeigt sie jetzt auch); ein älteres
-  Rückgängig findet den wiederhergestellten Beitrag über seine Adresse. `post.create` mit einer Sprache, in der die Website nicht
+  Rückgängig findet den wiederhergestellten Beitrag über seine Adresse — nur wenn er nachweislich derselbe ist (gleicher Erstellungstag);
+  gehört die Adresse inzwischen einem anderen Beitrag, lehnt es ab, statt ihn zu überschreiben. `post.create` mit einer Sprache, in der die Website nicht
   veröffentlicht, wird abgelehnt statt in die Hauptsprache geschrieben. `content.item` nennt keinen Beitrag einer abgeschalteten Sprache.
 - „Aus Link übernehmen“ und „KI: Teaser“ antworten nur auf POST; der Teaser kommt in der Sprache des Beitrags und ohne Anführungszeichen.
 - Seitenzahlen: erste, letzte und zwei um die aktuelle (`…` dazwischen); Filter-Chips und Seitenzahlen nehmen `--bg`/`--line` der Website

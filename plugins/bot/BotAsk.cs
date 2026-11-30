@@ -42,7 +42,14 @@ internal static class BotAsk
         var limitText = cfg.LimitText.Length > 0 ? cfg.LimitText : W("bot.w.limit");
         if ((cfg.PerVisitorDay > 0 && asked >= cfg.PerVisitorDay) || (cfg.PerVisitorTokens > 0 && spent >= cfg.PerVisitorTokens)
             || (cfg.PerMonthTokens > 0 && monthSpent >= cfg.PerMonthTokens))
-            return PluginResult.Json(new JsonObject { ["ok"] = true, ["answer"] = limitText, ["limit"] = true, ["sources"] = new JsonArray() });
+            return Limited();
+
+        // The question is counted NOW, before the model is asked: questions sent at the same moment all passed the check above before any was
+        // counted. Read again after counting, each one sees its own place in the day (the counter is atomic) — the one past the limit stops here.
+        await store.AddAsync(BotStore.Today, visitor, 1, 0, ct);
+        await store.AddAsync(BotStore.Today, BotStore.SiteKey, 1, 0, ct);
+        await store.AddAsync(BotStore.Month, BotStore.SiteKey, 1, 0, ct);
+        if (cfg.PerVisitorDay > 0 && (await store.ReadAsync(BotStore.Today, visitor, ct)).Messages > cfg.PerVisitorDay) return Limited();
 
         var history = History(ctx.Request.F("history"));
 
@@ -68,9 +75,9 @@ internal static class BotAsk
         // of an outage would eat the month's budget, and the bot would keep answering with the limit text once the provider is back.
         if (tokens <= 0 && answer.Ok) tokens = (messages.Sum(m => m.Content.Length) + (answer.Text ?? "").Length) / 4;
 
-        await store.AddAsync(BotStore.Today, visitor, 1, tokens, ct);
-        await store.AddAsync(BotStore.Today, BotStore.SiteKey, 1, tokens, ct);
-        await store.AddAsync(BotStore.Month, BotStore.SiteKey, 1, tokens, ct);
+        await store.AddAsync(BotStore.Today, visitor, 0, tokens, ct);
+        await store.AddAsync(BotStore.Today, BotStore.SiteKey, 0, tokens, ct);
+        await store.AddAsync(BotStore.Month, BotStore.SiteKey, 0, tokens, ct);
 
         var text = Clean(answer.Text);
         if (!answer.Ok || text.Length == 0)
@@ -90,6 +97,7 @@ internal static class BotAsk
         }
         return PluginResult.Json(new JsonObject { ["ok"] = true, ["answer"] = text, ["sources"] = new JsonArray(shown.Cast<JsonNode>().ToArray()) });
 
+        PluginResult Limited() => PluginResult.Json(new JsonObject { ["ok"] = true, ["answer"] = limitText, ["limit"] = true, ["sources"] = new JsonArray() });
         static PluginResult Fail(string message) => PluginResult.Json(new JsonObject { ["ok"] = false, ["error"] = message });
     }
 

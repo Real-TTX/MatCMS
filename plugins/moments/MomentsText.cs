@@ -82,6 +82,15 @@ public static class MomentsSettings
     public static bool CodeLogin(IPluginContext ctx) => Mode(ctx) != ModePassword;
     public static bool PasswordLogin(IPluginContext ctx) => Mode(ctx) != ModeCode;
 
+    /// <summary>
+    /// Whether the only way in is a code that cannot be guessed in a few dozen tries: sign-in by code alone, and EVERY open household's code — as
+    /// stored, not as the setting would make a new one (a card printed before, a code the hosts typed) — at least 8 characters and not digits only.
+    /// The address-wide guess limit is looser then (<see cref="Throttle"/>). The households come from the gallery's shared snapshot.
+    /// </summary>
+    public static async Task<bool> StrongCodesAsync(IPluginContext ctx, MomentsStore store, CancellationToken ct) =>
+        Mode(ctx) == ModeCode && (await MomentsPublic.SnapshotAsync(store, ct)).Guests.Values.Where(g => g.Active)
+            .All(g => g.Code.Length >= 8 && !g.Code.All(char.IsAsciiDigit));
+
     /// <summary>The shape of newly made codes.</summary>
     public static (int Length, string Chars) CodeFormat(IPluginContext ctx) =>
         ((int)Math.Clamp(ctx.Settings.GetNumber(CodeLength, 8), Codes.MinLength, 12), ctx.Settings.Get(CodeChars) is Codes.Digits or Codes.Letters ? ctx.Settings.Get(CodeChars) : Codes.Mixed);
@@ -179,23 +188,46 @@ public static class Passwords
 }
 
 /// <summary>
-/// Wrong codes per address: after <see cref="Limit"/> misses in ten minutes the address is refused until the window is over. In memory (a restart
-/// forgets — fine for a guess limit) and bounded, like the host's own POST limiter.
+/// Wrong codes and passwords, counted in windows of ten minutes, twice: per DEVICE (the address and the browser) and per ADDRESS. A device is refused
+/// after <see cref="Limit"/> misses. An address used to be refused after the same 12 — but at the party the whole venue shares the one address of its
+/// Wi-Fi (a mobile carrier shares one too), so a dozen typos or scans of a replaced card locked EVERY guest out, the right codes included. Now an
+/// address gets <see cref="WideLimit"/> while the only way in is a long code (31^8 and more — 60 tries in ten minutes are nothing against that); with
+/// short codes, digits only or passwords it stays at <see cref="Limit"/>. IPv6 addresses count by their /64 (one connection has a whole block of them).
+/// In memory (a restart forgets — fine for a guess limit) and bounded, like the host's own POST limiter.
 /// </summary>
 public static class Throttle
 {
-    public const int Limit = 12;
+    public const int Limit = 12, WideLimit = 60;
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Window, int Misses)> Misses = new();
 
     private static long Window => DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 600;
 
-    public static bool Blocked(string ip) => Misses.TryGetValue(ip ?? "", out var e) && e.Window == Window && e.Misses >= Limit;
+    /// <summary>The address as it is counted: an IPv6 address by its first four groups.</summary>
+    internal static string Address(string? ip)
+    {
+        var s = ip ?? "";
+        if (System.Net.IPAddress.TryParse(s, out var a) && a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 && !a.IsIPv4MappedToIPv6)
+        {
+            var b = a.GetAddressBytes();
+            return Convert.ToHexString(b, 0, 8) + "::/64";
+        }
+        return s;
+    }
 
-    public static void Miss(string ip)
+    private static string Device(RequestData r) =>
+        Address(r.ClientIp) + "|" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(r.Header("User-Agent"))), 0, 8);
+
+    private static int Count(string key) => Misses.TryGetValue(key, out var e) && e.Window == Window ? e.Misses : 0;
+
+    /// <summary>Whether this request may not try again yet. <paramref name="strong"/>: the only way in is a long code (<see cref="MomentsSettings.StrongCodesAsync"/>).</summary>
+    public static bool Blocked(RequestData r, bool strong) => Count(Device(r)) >= Limit || Count("a|" + Address(r.ClientIp)) >= (strong ? WideLimit : Limit);
+
+    public static void Miss(RequestData r)
     {
         var w = Window;
         if (Misses.Count > 5000) foreach (var kv in Misses.Where(kv => kv.Value.Window != w).ToList()) Misses.TryRemove(kv.Key, out _);
-        Misses.AddOrUpdate(ip ?? "", (w, 1), (_, cur) => cur.Window == w ? (w, cur.Misses + 1) : (w, 1));
+        foreach (var key in new[] { Device(r), "a|" + Address(r.ClientIp) })
+            Misses.AddOrUpdate(key, (w, 1), (_, cur) => cur.Window == w ? (w, cur.Misses + 1) : (w, 1));
     }
 
     /// <summary>Forgets everything (tests).</summary>

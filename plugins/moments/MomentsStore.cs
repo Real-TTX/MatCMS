@@ -81,14 +81,50 @@ public sealed class MomentsStore(IPluginData data)
         b.Table(TAlbums, t => t.Text("name", required: true).Int("sort", def: "0").Bool("guests", def: "0").Timestamp("created"));
     }
 
-    public IDataTable Guests => data.Table(TGuests);
-    public IDataTable Photos => data.Table(TPhotos);
-    public IDataTable Tags => data.Table(TTags);
-    public IDataTable PhotoTags => data.Table(TPhotoTags);
-    public IDataTable Comments => data.Table(TComments);
-    public IDataTable Hearts => data.Table(THearts);
-    public IDataTable Meta => data.Table(TMeta);
-    public IDataTable Albums => data.Table(TAlbums);
+    public Table Guests => new(data.Table(TGuests));
+    public Table Photos => new(data.Table(TPhotos));
+    public Table Tags => new(data.Table(TTags));
+    public Table PhotoTags => new(data.Table(TPhotoTags));
+    public Table Comments => new(data.Table(TComments));
+    public Table Hearts => new(data.Table(THearts));
+    // the meta table holds no gallery content (the state of video uploads): its writes leave the snapshot alone
+    public Table Meta => new(data.Table(TMeta), tracked: false);
+    public Table Albums => new(data.Table(TAlbums));
+
+    /// <summary>
+    /// Raised by every write of this plugin (through <see cref="Table"/>): the gallery's snapshot (<see cref="MomentsPublic"/>) is only reused while it
+    /// has not moved. In memory — a site is one process, and a fresh load of the plugin starts again at 0 with no snapshot.
+    /// </summary>
+    private static long _version;
+    public static long Version => Interlocked.Read(ref _version);
+
+    /// <summary>
+    /// A declared table, as the plugin uses it: every write raises <see cref="Version"/>, so no write path can forget it. The plugin's own class, not an
+    /// <see cref="IDataTable"/> — implementing a host interface would break the load the day the host adds a member to it.
+    /// </summary>
+    public readonly struct Table(IDataTable t, bool tracked = true)
+    {
+        private T Wrote<T>(T result) { if (tracked) Interlocked.Increment(ref _version); return result; }
+
+        public async Task<long> InsertAsync(IReadOnlyDictionary<string, object?> values, CancellationToken ct = default) => Wrote(await t.InsertAsync(values, ct));
+        public async Task<int> UpdateAsync(long id, IReadOnlyDictionary<string, object?> values, CancellationToken ct = default) => Wrote(await t.UpdateAsync(id, values, ct));
+        public async Task<int> UpdateWhereAsync(DataQuery where, IReadOnlyDictionary<string, object?> values, CancellationToken ct = default) => Wrote(await t.UpdateWhereAsync(where, values, ct));
+        public async Task<long?> IncrementAsync(long id, string column, long delta, long? atLeast = null, CancellationToken ct = default) => Wrote(await t.IncrementAsync(id, column, delta, atLeast, ct));
+        public async Task<int> DeleteAsync(long id, CancellationToken ct = default) => Wrote(await t.DeleteAsync(id, ct));
+        public async Task<int> DeleteWhereAsync(DataQuery where, CancellationToken ct = default) => Wrote(await t.DeleteWhereAsync(where, ct));
+        public Task<DataRow?> GetAsync(long id, CancellationToken ct = default) => t.GetAsync(id, ct);
+        public Task<DataRow?> FindAsync(DataQuery query, CancellationToken ct = default) => t.FindAsync(query, ct);
+        public Task<IReadOnlyList<DataRow>> QueryAsync(DataQuery query, CancellationToken ct = default) => t.QueryAsync(query, ct);
+        public Task<long> CountAsync(DataQuery? query = null, CancellationToken ct = default) => t.CountAsync(query, ct);
+    }
+
+    /// <summary>The row counts of the gallery's tables, as one string — what a write from outside the plugin (a restore) changes.</summary>
+    public async Task<string> CountsAsync(CancellationToken ct = default)
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (var t in new[] { Photos, PhotoTags, Hearts, Comments, Tags, Guests }) sb.Append(await t.CountAsync(null, ct)).Append('/');
+        return sb.ToString();
+    }
 
     // ---- mapping ------------------------------------------------------------------------------------------------
 
@@ -134,6 +170,17 @@ public sealed class MomentsStore(IPluginData data)
         foreach (var other in (await GuestsWithMemberAsync(memberId, ct)).Where(x => x.Id != guestId))
             await Guests.UpdateAsync(other.Id, new Dictionary<string, object?> { ["member_id"] = 0 }, ct);
         await Guests.UpdateAsync(guestId, new Dictionary<string, object?> { ["member_id"] = memberId, ["account"] = email }, ct);
+    }
+
+    /// <summary>
+    /// Ends every sign-in of the household: it lets go of its account, and the account is deleted — only when it really is the household's (number AND
+    /// address; a stale number after a restore may name a shop customer's account). The next sign-in makes a new one.
+    /// </summary>
+    public async Task DropAccountAsync(IPluginMembers members, Guest g, CancellationToken ct = default)
+    {
+        await Guests.UpdateAsync(g.Id, new Dictionary<string, object?> { ["member_id"] = 0, ["account"] = "" }, ct);
+        if (g.MemberId > 0 && g.Account.Length > 0 && await members.FindAsync(g.MemberId, ct) is MemberAccount a && string.Equals(a.Email, g.Account, StringComparison.OrdinalIgnoreCase))
+            await members.DeleteAsync(a.Id, ct);
     }
 
     /// <summary>The household with this user name, compared without case (a party has a few dozen households — read in memory).</summary>
@@ -223,9 +270,8 @@ public sealed class MomentsStore(IPluginData data)
     {
         foreach (var a in await AlbumsAsync(ct)) if (a.Guests != (a.Id == id)) await Albums.UpdateAsync(a.Id, new Dictionary<string, object?> { ["guests"] = a.Id == id }, ct);
         if (id <= 0) return 0;
-        var loose = (await PhotosAsync(ct: ct)).Where(p => p.GuestId > 0 && p.AlbumId == 0).ToList();
-        foreach (var p in loose) await Photos.UpdateAsync(p.Id, new Dictionary<string, object?> { ["album_id"] = id }, ct);
-        return loose.Count;
+        // in one statement (it was one update per photo)
+        return await Photos.UpdateWhereAsync(DataQuery.Everything.Where("guest_id", DataOp.Gt, 0L).Eq("album_id", 0L), new Dictionary<string, object?> { ["album_id"] = id }, ct);
     }
 
     /// <summary>Removes the album; its photos stay (in no album).</summary>
@@ -259,8 +305,11 @@ public sealed class MomentsStore(IPluginData data)
     /// <summary>Marks the photo (once); false when it already was.</summary>
     public async Task<bool> AddTagAsync(long photoId, long tagId, long by, CancellationToken ct = default)
     {
-        if (await PhotoTags.FindAsync(DataQuery.Everything.Eq("photo_id", photoId).Eq("tag_id", tagId), ct) is not null) return false;
-        await PhotoTags.InsertAsync(new Dictionary<string, object?> { ["photo_id"] = photoId, ["tag_id"] = tagId, ["by"] = by, ["created"] = DateTime.UtcNow }, ct);
+        var mark = DataQuery.Everything.Eq("photo_id", photoId).Eq("tag_id", tagId);
+        if (await PhotoTags.FindAsync(mark, ct) is not null) return false;
+        try { await PhotoTags.InsertAsync(new Dictionary<string, object?> { ["photo_id"] = photoId, ["tag_id"] = tagId, ["by"] = by, ["created"] = DateTime.UtcNow }, ct); }
+        // two taps at once: the second meets the unique index — the mark is there, which is all that was asked
+        catch (Exception) when (!ct.IsCancellationRequested) { if (await PhotoTags.FindAsync(mark, ct) is null) throw; return false; }
         return true;
     }
 
@@ -298,12 +347,15 @@ public sealed class MomentsStore(IPluginData data)
     /// <summary>Gives the heart or takes it back; true when the photo has it now.</summary>
     public async Task<bool> ToggleHeartAsync(long photoId, long guestId, CancellationToken ct = default)
     {
-        if (await Hearts.FindAsync(DataQuery.Everything.Eq("photo_id", photoId).Eq("guest_id", guestId), ct) is DataRow r)
+        var heart = DataQuery.Everything.Eq("photo_id", photoId).Eq("guest_id", guestId);
+        if (await Hearts.FindAsync(heart, ct) is DataRow r)
         {
             await Hearts.DeleteAsync(r.Id, ct);
             return false;
         }
-        await Hearts.InsertAsync(new Dictionary<string, object?> { ["photo_id"] = photoId, ["guest_id"] = guestId, ["created"] = DateTime.UtcNow }, ct);
+        try { await Hearts.InsertAsync(new Dictionary<string, object?> { ["photo_id"] = photoId, ["guest_id"] = guestId, ["created"] = DateTime.UtcNow }, ct); }
+        // two phones of one household at the same moment: the second meets the unique index — the heart is there (an error page helped nobody)
+        catch (Exception) when (!ct.IsCancellationRequested) { if (await Hearts.FindAsync(heart, ct) is null) throw; }
         return true;
     }
 

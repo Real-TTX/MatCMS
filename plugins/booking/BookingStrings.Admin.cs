@@ -9,13 +9,14 @@ internal static partial class BookingStrings
         ("booking.admin.nav", "Buchungen", "Bookings"), ("booking.admin.navOverview", "Übersicht", "Overview"),
         ("booking.admin.navBookings", "Anfragen & Buchungen", "Requests & bookings"), ("booking.admin.navPlan", "Belegungsplan", "Occupancy"),
         ("booking.admin.navGuests", "Gäste", "Guests"), ("booking.admin.navChannels", "Kanäle", "Channels"), ("booking.admin.navCheckins", "Meldungen", "Registrations"),
-        ("booking.admin.navCleaning", "Reinigung", "Cleaning"), ("booking.admin.navFederation", "Verbund", "Network"),
+        ("booking.admin.navCleaning", "Reinigung", "Cleaning"), ("booking.admin.navFederation", "Verbund", "Federation"),
         ("booking.admin.navSetup", "Einrichtung", "Setup"), ("booking.admin.navProperties", "Objekte", "Properties"), ("booking.admin.navUnits", "Einheiten", "Units"),
         ("booking.admin.navSeasons", "Saisons & Preise", "Seasons & prices"), ("booking.admin.navFees", "Gebühren & Kurtaxe", "Fees & tourist tax"),
         ("booking.admin.navCheck", "Preis prüfen", "Check price"), ("booking.admin.navSettings", "Einstellungen", "Settings"),
 
         // shared words
-        ("booking.admin.save", "Speichern", "Save"), ("booking.admin.saved", "Gespeichert.", "Saved."), ("booking.admin.delete", "Löschen", "Delete"),
+        ("booking.admin.save", "Speichern", "Save"), ("booking.admin.saved", "Gespeichert.", "Saved."),
+        ("booking.admin.containsBusy", "Das ganze Haus hat kommende Buchungen oder Sperren – solange kann keine weitere Einheit dazukommen (sie sähe darunter frei aus).", "The whole house has coming bookings or blocks – until they are over no further unit can be added (it would look free under them)."), ("booking.admin.delete", "Löschen", "Delete"),
         ("booking.admin.remove", "Entfernen", "Remove"), ("booking.admin.name", "Name", "Name"), ("booking.admin.sort", "Reihenfolge", "Order"),
         ("booking.admin.nameNeeded", "Bitte einen Namen eingeben.", "Please enter a name."),
         ("booking.admin.property", "Objekt", "Property"), ("booking.admin.properties", "Objekte", "Properties"),
@@ -28,7 +29,7 @@ internal static partial class BookingStrings
         ("booking.admin.minNights", "Mindestnächte", "Minimum nights"), ("booking.admin.country", "Land", "Country"),
         ("booking.admin.bookable", "buchbar", "bookable"), ("booking.admin.inactive", "inaktiv", "inactive"), ("booking.admin.nInactive", "{0} inaktiv", "{0} inactive"),
         ("booking.admin.open", "offen", "open"), ("booking.admin.done", "erledigt", "done"),
-        ("booking.admin.colStay", "Unterkunft", "Accommodation"), ("booking.admin.colGuest", "Gast", "Guest"), ("booking.admin.colPersons", "Personen", "Guests"),
+        ("booking.admin.colStay", "Einheit", "Unit"), ("booking.admin.colGuest", "Gast", "Guest"), ("booking.admin.colPersons", "Personen", "Guests"),
         ("booking.admin.colStatus", "Status", "Status"), ("booking.admin.colPeriod", "Zeitraum", "Dates"), ("booking.admin.colNights", "Nächte", "Nights"),
         ("booking.admin.stay", "Aufenthalt", "Stay"), ("booking.admin.stays", "Aufenthalte", "Stays"),
         ("booking.admin.noHouse", "Noch kein Objekt.", "No property yet."), ("booking.admin.addHouse", "Objekt anlegen", "Add property"),
@@ -134,13 +135,14 @@ internal static partial class BookingStrings
 
         // occupancy chart
         ("booking.admin.partTakenTitle", "Nicht buchbar: ein Teil des Hauses ist belegt", "Not bookable: part of the house is taken"),
+        ("booking.admin.legendFeed", "Portal-Kalender", "Portal calendar"), ("booking.admin.legendConflict", "Überschneidung", "Overlap"),
         ("booking.admin.partTaken", "Teil belegt", "Part taken"), ("booking.admin.newBookingFrom", "Neue Buchung ab {0}", "New booking from {0}"),
         ("booking.admin.via", "(über {0})", "(via {0})"), ("booking.admin.otherUnit", "andere Einheit", "another unit"),
         ("booking.admin.blockedTitle", "Gesperrt", "Blocked"), ("booking.admin.blockedLower", "gesperrt", "blocked"),
         ("booking.admin.planTitle", "Belegungsplan {0}", "Occupancy {0}"), ("booking.admin.today", "Heute", "Today"),
 
         // guests
-        ("booking.admin.colContact", "Kontakt", "Contact"), ("booking.admin.colLast", "Zuletzt", "Last"), ("booking.admin.colTurnover", "Umsatz", "Revenue"),
+        ("booking.admin.colContact", "Kontakt", "Contact"), ("booking.admin.colLast", "Neueste Anreise", "Latest arrival"), ("booking.admin.colTurnover", "Umsatz", "Revenue"),
         ("booking.admin.plusOneRequest", "(+1 Anfrage)", "(+1 request)"), ("booking.admin.plusRequests", "(+{0} Anfragen)", "(+{0} requests)"),
         ("booking.admin.guestSearch", "Name, E-Mail oder Telefon …", "Name, e-mail or phone …"),
         ("booking.admin.noGuests", "Noch keine Gäste – sie kommen mit der ersten Anfrage.", "No guests yet – they come with the first request."),
@@ -155,17 +157,17 @@ internal static partial class BookingStrings
         ("booking.admin.chooseUnit", "Bitte eine Einheit wählen.", "Please choose a unit."),
         ("booking.admin.feedUrlNeeded", "Bitte die Kalender-Adresse des Portals eingeben (oder einen Kalender einfügen).", "Please enter the portal's calendar address (or paste a calendar)."),
         ("booking.admin.feedAddedNotRead", "{0} angelegt, aber noch nicht gelesen: {1}", "{0} added, but not read yet: {1}"),
-        ("booking.admin.feedRead", "{0} gelesen: {1} Belegung(en).", "{0} read: {1} occupation(s)."),
-        ("booking.admin.feedReadConflicts", "{0} gelesen: {1} Belegung(en) – mit Überschneidungen, siehe unten.", "{0} read: {1} occupation(s) – with overlaps, see below."),
+        ("booking.admin.feedRead", "{0} gelesen: {1} Belegung(en).", "{0} read: {1} booked period(s)."),
+        ("booking.admin.feedReadConflicts", "{0} gelesen: {1} Belegung(en) – mit Überschneidungen, siehe unten.", "{0} read: {1} booked period(s) – with overlaps, see below."),
         ("booking.admin.feedNoUrl", "Dieser Kalender hat keine Adresse – bitte den Kalender-Inhalt einfügen.", "This calendar has no address – please paste the calendar content."),
-        ("booking.admin.feedRemoved", "Kalender entfernt – seine Belegungen sind wieder frei.", "Calendar removed – its occupations are free again."),
+        ("booking.admin.feedRemoved", "Kalender entfernt – seine Belegungen sind wieder frei.", "Calendar removed – its booked periods are free again."),
         ("booking.admin.tokensRenewed", "Neue Adressen erzeugt. Die alten gehen nicht mehr – bitte die neuen bei den Portalen eintragen.", "New addresses created. The old ones no longer work – please enter the new ones at the portals."),
         ("booking.admin.unitCalendar", "Kalender dieser Einheit", "This unit's calendar"), ("booking.admin.noPortal", "Noch kein Portal verbunden.", "No portal connected yet."),
-        ("booking.admin.portal", "Portal", "Portal"), ("booking.admin.colState", "Stand", "Status"), ("booking.admin.colOccupations", "Belegungen", "Occupations"),
+        ("booking.admin.portal", "Portal", "Portal"), ("booking.admin.colState", "Stand", "Status"), ("booking.admin.colOccupations", "Belegungen", "Booked periods"),
         ("booking.admin.colPortalUrl", "Adresse für das Portal", "Address for the portal"), ("booking.admin.pasted", "eingefügt, nicht abgerufen", "pasted, not fetched"),
         ("booking.admin.error", "Fehler: {0}", "Error: {0}"), ("booking.admin.notReadYet", "noch nicht gelesen", "not read yet"), ("booking.admin.readAt", "gelesen {0}", "read {0}"),
         ("booking.admin.readNow", "Jetzt lesen", "Read now"),
-        ("booking.admin.confirmRemoveFeed", "Kalender entfernen? Seine Belegungen werden hier wieder frei.", "Remove calendar? Its occupations become free here again."),
+        ("booking.admin.confirmRemoveFeed", "Kalender entfernen? Seine Belegungen werden hier wieder frei.", "Remove calendar? Its booked periods become free here again."),
         ("booking.admin.renewTokens", "Neue Adressen erzeugen", "Create new addresses"),
         ("booking.admin.confirmRenewTokens", "Alle Kalender-Adressen dieser Einheit ändern? Die alten gehen danach nicht mehr – bei jedem Portal neu eintragen.", "Change all calendar addresses of this unit? The old ones stop working – enter them again at every portal."),
         ("booking.admin.connectPortal", "Portal verbinden", "Connect portal"),
@@ -178,7 +180,7 @@ internal static partial class BookingStrings
         ("booking.admin.channelsNote", "Zwischen zwei Abrufen eines Portals ist eine Doppelbuchung möglich – sie wird hier rot gemeldet.", "A double booking is possible between two fetches of a portal – it is reported here in red."),
 
         // registrations (check-ins)
-        ("booking.admin.allCsv", "Alle als CSV", "All as CSV"), ("booking.admin.arrivalFrom", "Anreise von", "Arrival from"), ("booking.admin.until", "bis", "to"),
+        ("booking.admin.allCsv", "Alle als CSV", "All as CSV"), ("booking.admin.arrivalFrom", "Anreise von", "Arrival from"), ("booking.admin.until", "Anreise bis", "Arrival to"),
         ("booking.admin.show", "Anzeigen", "Show"), ("booking.admin.colCheckin", "Check-in", "Check-in"),
         ("booking.admin.filledN", "ausgefüllt ({0})", "filled in ({0})"), ("booking.admin.regForm", "Meldeschein", "Registration form"),
         ("booking.admin.noArrivals", "Keine Anreisen in diesem Zeitraum.", "No arrivals in this period."),
@@ -187,5 +189,7 @@ internal static partial class BookingStrings
         ("booking.admin.filledAt", "ausgefüllt {0}", "filled in {0}"), ("booking.admin.arrivalTime", "Ankunft: {0}", "Arrival: {0}"),
         ("booking.admin.travelBy", "Anreise mit: {0}", "Travelling by: {0}"), ("booking.admin.regFormPdf", "Meldeschein (PDF)", "Registration form (PDF)"),
         ("booking.admin.sent", "Gesendet: {0}", "Sent: {0}"), ("booking.admin.noGuestMail", "noch keine Gästemail", "no guest mail yet"),
+        ("booking.admin.mailCheckin", "Check-in-Link", "check-in link"), ("booking.admin.mailArrival", "Zugang", "access"),
+        ("booking.admin.mailDeparture", "Abreise", "departure"), ("booking.admin.mailThanks", "Danke", "thank-you"),
     ];
 }

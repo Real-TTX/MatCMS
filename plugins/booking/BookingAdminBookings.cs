@@ -67,7 +67,7 @@ public static class BookingAdminBookings
                 Ui.Tab(ctx.T("booking.bookings.tabPast"), R + "bookings?tab=vergangen", tab == "vergangen"), Ui.Tab(ctx.T("booking.bookings.tabAll"), R + "bookings?tab=alle", tab == "alle")),
             // status and payment in two columns: two badges in one cell wrapped and made every row twice as high
             Ui.Table(new[] { Ui.Column(ctx.T("booking.bookings.colNumber")), Ui.Column(ctx.T("booking.bookings.colGuest")), Ui.Column(ctx.T("booking.bookings.colUnit")), Ui.Column(ctx.T("booking.bookings.colPeriod")),
-                    Ui.Column(ctx.T("booking.bookings.colAmount"), right: true), Ui.Column(ctx.T("booking.bookings.colStatus")), Ui.Column(ctx.T("booking.bookings.colPayment")) },
+                    BookingAdmin.NotOnPhone(Ui.Column(ctx.T("booking.bookings.colAmount"), right: true)), Ui.Column(ctx.T("booking.bookings.colStatus")), Ui.Column(ctx.T("booking.bookings.colPayment")) },
                 list.Select(b => Ui.RowFor(b.Number + " " + b.Name + " " + b.Email, Ui.Link(b.Number, R + "bookings/" + b.Id), b.Name,
                     units.TryGetValue(b.UnitId, out var u) ? u.Name : "–", B.Date(ctx.T, b.Arrival) + " – " + B.Date(ctx.T, b.Departure) + " (" + b.Nights + ")", B.Money(ctx.T, b.Total, cur),
                     Ui.Badge(BookingStatus.Label(ctx.T, b.Status), BookingStatus.Tone(b.Status)), PaidBadge(b))),
@@ -98,8 +98,9 @@ public static class BookingAdminBookings
                 b = await BookingFlow.MoveAsync(ctx.Data, b.Id, BookingStatus.Confirmed, "Direkt bestätigt (im Admin angelegt)", null, ct);
             }
             catch (BookingException ex) { return PluginResult.Redirect(R + "bookings/new", ex.Text(ctx), true); }
+            // a fresh link for the mail: the first one of a booking counts as "not mailed" (BookingFlow.MailedKeyAsync)
             if (B.Checked(f.F("notify")) && b.Email.Contains('@'))
-                await BookingFlow.NoteAsync(ctx.Data, b.Id, "Bestätigung an den Gast: " + await SendAsync(ctx, store, b, BookingMail.Confirmed, key, null, ct), ct);
+                await BookingFlow.NoteAsync(ctx.Data, b.Id, "Bestätigung an den Gast: " + await SendAsync(ctx, store, b, BookingMail.Confirmed, await BookingFlow.NewKeyAsync(ctx.Data, b.Id, ct), null, ct), ct);
             return PluginResult.Redirect(R + "bookings/" + b.Id, ctx.T("booking.bookings.created", b.Number));
         }
         var form = Ui.Form(
@@ -247,9 +248,9 @@ public static class BookingAdminBookings
             BookingRentlio.IsExternal(b) && b.Holds ? Ui.Alert(ctx.T("booking.rl.changeThere"), UiTone.Info) : null,
             Ui.KeyValue(new[] { (ctx.T("booking.bookings.colUnit"), (unit?.Name ?? "–") + (house is null ? "" : ", " + house.Name)),
                 (ctx.T("booking.bookings.arrival"), B.Weekday(ctx.T, b.Arrival) + " " + B.Date(ctx.T, b.Arrival)), (ctx.T("booking.bookings.departure"), B.Weekday(ctx.T, b.Departure) + " " + B.Date(ctx.T, b.Departure)),
-                (ctx.T("booking.bookings.nights"), B.Num(b.Nights)), (ctx.T("booking.bookings.guests"), BookingMail.Persons(b.Adults, b.Children)),
-                (ctx.T("booking.bookings.heldUntil"), b.Status == BookingStatus.Request ? BookingMail.Local(b.HoldUntil) : ""),
-                (ctx.T("booking.bookings.offerUntil"), b.Status == BookingStatus.Offer ? BookingMail.Local(b.OfferUntil) : "") }.Where(x => x.Item2.Length > 0).ToArray()),
+                (ctx.T("booking.bookings.nights"), B.Num(b.Nights)), (ctx.T("booking.bookings.guests"), BookingMail.Persons(ctx.T, b.Adults, b.Children)),
+                (ctx.T("booking.bookings.heldUntil"), b.Status == BookingStatus.Request ? BookingMail.Local(ctx.T, b.HoldUntil) : ""),
+                (ctx.T("booking.bookings.offerUntil"), b.Status == BookingStatus.Offer ? BookingMail.Local(ctx.T, b.OfferUntil) : "") }.Where(x => x.Item2.Length > 0).ToArray()),
             Ui.Table(new[] { Ui.Column(ctx.T("booking.bookings.colItem")), Ui.Column(ctx.T("booking.bookings.colCalc")), Ui.Column(ctx.T("booking.bookings.colAmount"), right: true) },
                 b.Lines.Select(l => Ui.Row(l.Text, l.Detail.Length > 0 ? Ui.Muted(l.Detail) : null, B.Money(ctx.T, l.Amount, cur)))
                     .Append(Ui.Row(Ui.Text(ctx.T("booking.bookings.total")), null, Ui.Text(B.Money(ctx.T, b.Total, cur)))))));
@@ -285,7 +286,7 @@ public static class BookingAdminBookings
         var checkin = await BookingAdminCheckins.CardAsync(ctx, b, ct);
         // what happened comes first and takes the width; the time is a narrow column at the right
         var history = Ui.Card(ctx.T("booking.bookings.history"), Ui.Table(new[] { Ui.Column(ctx.T("booking.bookings.colWhat")), Ui.Column(ctx.T("booking.bookings.colWhen"), right: true) },
-            b.History.AsEnumerable().Reverse().Select(h => Ui.Row(h.Text, Ui.Muted(BookingMail.Local(h.At)))), emptyText: "–"));
+            b.History.AsEnumerable().Reverse().Select(h => Ui.Row(h.Text, Ui.Muted(BookingMail.Local(ctx.T, h.At)))), emptyText: "–"));
         var page = new List<UiNode?> { head };
         page.AddRange(dialogs);
         page.Add(Ui.Columns(new UiNode?[] { facts, checkin, history }, new UiNode?[] { payments, guest }));

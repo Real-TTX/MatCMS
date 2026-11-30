@@ -43,7 +43,7 @@ public static class BookingAdminChannels
                         ["unit_id"] = unit.Id, ["name"] = name, ["url"] = B.Clip(url, 1000), ["export_token"] = BookingIcal.NewToken(), ["created"] = DateTime.UtcNow
                     }, ct);
                     var feed = (await BookingIcal.FeedAsync(ctx.Data, feedId, ct))!;
-                    await BookingIcal.RunAsync(ctx, feed, ct, url.Length == 0 ? text : null);
+                    await BookingIcal.RunAsync(ctx, feed, ct, url.Length == 0 ? text : null, byHand: true);
                     var after = (await BookingIcal.FeedAsync(ctx.Data, feedId, ct))!;
                     return after.LastError.Length > 0
                         ? PluginResult.Redirect(self, ctx.T("booking.admin.feedAddedNotRead", name, BookingStrings.Shown(ctx.T, after.LastError)), true)
@@ -53,14 +53,14 @@ public static class BookingAdminChannels
                 {
                     var text = f.F("ics");
                     if (feed.Url.Length == 0 && text.Trim().Length == 0) return PluginResult.Redirect(self, ctx.T("booking.admin.feedNoUrl"), true);
-                    await BookingIcal.RunAsync(ctx, feed, ct, feed.Url.Length == 0 ? text : null);
+                    await BookingIcal.RunAsync(ctx, feed, ct, feed.Url.Length == 0 ? text : null, byHand: true);
                     var after = (await BookingIcal.FeedAsync(ctx.Data, id, ct))!;
                     return after.LastError.Length > 0 ? PluginResult.Redirect(self, feed.Name + ": " + BookingStrings.Shown(ctx.T, after.LastError), true) : PluginResult.Redirect(self, ctx.T("booking.admin.feedRead", feed.Name, after.Events));
                 }
                 case "runall":
                 {
                     var all = (await BookingIcal.FeedsAsync(ctx.Data, ct)).Where(x => x.Url.Length > 0).ToList();
-                    foreach (var x in all) await BookingIcal.RunAsync(ctx, x, ct);
+                    foreach (var x in all) await BookingIcal.RunAsync(ctx, x, ct, byHand: true);
                     var failed = (await BookingIcal.FeedsAsync(ctx.Data, ct)).Count(x => x.Url.Length > 0 && x.LastError.Length > 0);
                     return PluginResult.Redirect(self, ctx.T(failed > 0 ? "booking.ch.readAllFailed" : "booking.ch.readAll", all.Count, failed), failed > 0);
                 }
@@ -94,8 +94,8 @@ public static class BookingAdminChannels
                         Ui.Stack(
                             x.LastError.Length > 0 ? Ui.Badge(ctx.T("booking.admin.error", BookingStrings.Shown(ctx.T, x.LastError)), UiTone.Error)
                                 : x.EmptySince is not null ? Ui.Badge(ctx.T("booking.ch.emptyKept"), UiTone.Warning)
-                                : x.LastOk is null ? Ui.Badge(ctx.T("booking.admin.notReadYet"), UiTone.Warning) : Ui.Badge(ctx.T("booking.admin.readAt", BookingMail.Local(x.LastOk)), UiTone.Success),
-                            x.LastChange is not null ? Ui.Muted(ctx.T("booking.ch.changedAt", BookingMail.Local(x.LastChange))) : null),
+                                : x.LastOk is null ? Ui.Badge(ctx.T("booking.admin.notReadYet"), UiTone.Warning) : Ui.Badge(ctx.T("booking.admin.readAt", BookingMail.Local(ctx.T, x.LastOk)), UiTone.Success),
+                            x.LastChange is not null ? Ui.Muted(ctx.T("booking.ch.changedAt", BookingMail.Local(ctx.T, x.LastChange))) : null),
                         B.Num(x.Events),
                         Ui.Muted(Url(ctx, x.ExportToken)),
                         Ui.Inline(Ui.Action(ctx.T("booking.admin.readNow"), "run", B.Num(x.Id), icon: "ti-refresh"),
@@ -122,6 +122,7 @@ public static class BookingAdminChannels
                 ? Ui.Action(ctx.T("booking.ch.readAllButton"), "runall", "0", icon: "ti-refresh") with { WithLabel = true } : null,
                 Ui.Button(ctx.T("booking.rl.nav"), R + "rentlio", UiButtonKind.Ghost, "ti-plug-connected", small: true)),
             Ui.Alert(ctx.T("booking.admin.channelsNote"), UiTone.Info),
-            Ui.Columns(cards, new UiNode?[] { add })), ctx.T("booking.admin.navChannels"));
+            units.Count == 0 ? Ui.Card(Ui.Empty(ctx.T("booking.admin.noBookableUnit")), Ui.Button(ctx.T("booking.admin.addUnit"), R + "units/new", icon: "ti-plus"))
+                : Ui.Columns(cards, new UiNode?[] { add })), ctx.T("booking.admin.navChannels"));
     }
 }

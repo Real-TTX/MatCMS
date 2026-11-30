@@ -17,10 +17,11 @@ namespace MatCMS.Plugin.Tests;
 /// </summary>
 public sealed class BookingFlowTests(BookingApp app) : IClassFixture<BookingApp>
 {
-    private static Dictionary<string, string> Request(string unit, string arrival, string departure, string email = "gast@example.org") => new()
+    // a fresh address per request unless one is named: one address may hold only a few open requests (BookingFlow.MaxOpenPerGuest)
+    private static Dictionary<string, string> Request(string unit, string arrival, string departure, string? email = null) => new()
     {
         ["einheit"] = unit, ["anreise"] = arrival, ["abreise"] = departure, ["erwachsene"] = "2", ["kinder"] = "0",
-        ["name"] = "Anna Gast", ["email"] = email, ["telefon"] = "+49 123", ["nachricht"] = "Wir kommen mit dem Rad.", ["consent"] = "1"
+        ["name"] = "Anna Gast", ["email"] = email ?? "gast-" + Guid.NewGuid().ToString("N")[..8] + "@example.org", ["telefon"] = "+49 123", ["nachricht"] = "Wir kommen mit dem Rad.", ["consent"] = "1"
     };
 
     /// <summary>Posts the website form as a visitor would (no token — the block cannot carry one). Returns the answer.</summary>
@@ -84,7 +85,9 @@ public sealed class BookingFlowTests(BookingApp app) : IClassFixture<BookingApp>
         Assert.True(await FreeAsync("apartment-garten", "2030-04-10", "2030-04-14"));           // neither held anything
 
         var tooShort = Request("apartment-garten", "2030-04-10", "2030-04-11");
-        Assert.Contains("mindestens 3 Nächte", Text(await (await AskAsync(tooShort)).Content.ReadAsStringAsync()));
+        var tooShortText = Text(await (await AskAsync(tooShort)).Content.ReadAsStringAsync());
+        Assert.Contains("Mindestaufenthalt", tooShortText);
+        Assert.Contains("3 Nächte", tooShortText);
 
         await RequestAsync("2030-04-20", "2030-04-24", "apartment-garten");
         var again = await AskAsync(Request("apartment-garten", "2030-04-22", "2030-04-26", "zweiter@example.org"));
@@ -106,7 +109,7 @@ public sealed class BookingFlowTests(BookingApp app) : IClassFixture<BookingApp>
         Assert.Contains("422 €", Text(page));                                                    // 4 × 100 + 60 + 1,50 × 2 × 4 − 50
         var accept = await guest.PostAsync(path, new FormUrlEncodedContent(new Dictionary<string, string>
         {
-            ["action"] = "accept", ["__RequestVerificationToken"] = AppFactory.Token(page)!
+            ["action"] = "accept", ["v"] = Regex.Match(page, "name=\"v\" value=\"([^\"]+)\"").Groups[1].Value, ["__RequestVerificationToken"] = AppFactory.Token(page)!
         }));
         Assert.Equal(HttpStatusCode.Redirect, accept.StatusCode);
         Assert.Contains("Ihre Buchung ist bestätigt", Text(await guest.GetStringAsync(path)));

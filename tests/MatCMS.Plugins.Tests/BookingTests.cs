@@ -197,7 +197,7 @@ public sealed class BookingTests(BookingApp app) : IClassFixture<BookingApp>
         Assert.False(monday["ok"]!.GetValue<bool>());
         Assert.Contains("Anreise nur Sa", Problems(monday));
         var short5 = await PriceAsync("a1", sat.ToString("yyyy-MM-dd"), sat.AddDays(5).ToString("yyyy-MM-dd"));
-        Assert.Contains("mindestens 7 Nächte", Problems(short5));
+        Assert.Contains("Mindestaufenthalt (Hauptsaison): 7 Nächte", Problems(short5));
         Assert.Equal(7, short5["minNights"]!.GetValue<int>());
     }
 

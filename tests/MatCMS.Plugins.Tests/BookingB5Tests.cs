@@ -60,6 +60,15 @@ public sealed class BookingB5Tests(BookingApp app) : IClassFixture<BookingApp>
         Assert.True(await scope.ServiceProvider.GetRequiredService<PluginJobService>().RunNowAsync("booking", name));
     }
 
+    /// <summary>A guest link as the plugin puts it into a mail: a further key of the booking (only its hash is stored).</summary>
+    private string MailedLink(long bookingId)
+    {
+        var key = "mailed-" + Guid.NewGuid().ToString("N");
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(key))).ToLowerInvariant();
+        Sql("INSERT INTO p_booking_keys (booking_id, hash, created) VALUES (" + bookingId + ", '" + hash + "', '2026-01-01 00:00:00')");
+        return "/buchung/gast/" + key;
+    }
+
     private void Sql(string sql)
     {
         using var scope = app.App.Services.CreateScope();
@@ -69,7 +78,8 @@ public sealed class BookingB5Tests(BookingApp app) : IClassFixture<BookingApp>
     [Fact]
     public async Task The_guest_checks_in_with_the_fields_of_the_country_and_the_host_gets_csv_and_form()
     {
-        var (path, id) = await GuestBookingAsync(Day(20), Day(24), "ivana@example.org");
+        var (_, id) = await GuestBookingAsync(Day(20), Day(24), "ivana@example.org");
+        var path = MailedLink(id);                                                                      // the check-in link of the mail ("remember" is offered only there)
         var guest = app.App.Browser();
         var form = await guest.GetStringAsync(path + "/checkin");
         Assert.Contains("name=\"t1_doc_no\"", form);                                                    // eVisitor asks the document of everybody
@@ -100,9 +110,14 @@ public sealed class BookingB5Tests(BookingApp app) : IClassFixture<BookingApp>
         Assert.Contains("Marko Gost", text);
         Assert.Contains("ausgefüllt (2)", Text(await admin.GetStringAsync(R + "checkins?von=" + Day(19) + "&bis=" + Day(21))));
 
-        // remembered on the guest card: the next stay of the same guest starts filled in
-        var (path2, _) = await GuestBookingAsync(Day(40), Day(43), "ivana@example.org");
-        Assert.Contains("value=\"Marko\"", await app.App.Browser().GetStringAsync(path2 + "/checkin"));
+        // remembered on the guest card: the next stay of the same guest starts filled in — behind a link that came by MAIL. The request form's own
+        // link proves nothing about the address (anybody can type another guest's), so it never shows what that guest let the site remember.
+        var (path2, id2) = await GuestBookingAsync(Day(40), Day(43), "ivana@example.org");
+        var viaForm = await app.App.Browser().GetStringAsync(path2 + "/checkin");
+        Assert.DoesNotContain("value=\"Marko\"", viaForm);
+        Assert.DoesNotContain("P2002", viaForm);
+        Assert.DoesNotContain("name=\"remember\"", viaForm);                                            // nor can it change what is remembered
+        Assert.Contains("value=\"Marko\"", await app.App.Browser().GetStringAsync(MailedLink(id2) + "/checkin"));
     }
 
     [Fact]

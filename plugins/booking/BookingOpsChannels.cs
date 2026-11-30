@@ -83,7 +83,7 @@ internal static partial class BookingOps
         if (feedId is { } fid && feeds.All(f => f.Id != fid)) throw new Refused($"Portal-Kalender {fid} nicht gefunden (oder eingefügt, ohne Adresse).");
         foreach (var f in feeds)
         {
-            await BookingIcal.RunAsync(ctx, f, ct);
+            await BookingIcal.RunAsync(ctx, f, ct, byHand: true);
             var after = await BookingIcal.FeedAsync(ctx.Data, f.Id, ct);
             lines.Add(after is null ? f.Name : after.LastError.Length > 0 ? $"{f.Name}: Fehler – {German(after.LastError)}"
                 : after.EmptySince is not null ? $"{f.Name}: leer gelesen, Belegungen bleiben bis zum nächsten Lesen" : $"{f.Name}: {after.Events} Belegungen");

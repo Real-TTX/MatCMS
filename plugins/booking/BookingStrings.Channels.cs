@@ -17,7 +17,7 @@ internal static partial class BookingStrings
         ("booking.ch.readAllButton", "Alle jetzt lesen", "Read all now"),
         ("booking.ch.readAll", "{0} Kalender gelesen.", "{0} calendars read."),
         ("booking.ch.readAllFailed", "{0} Kalender gelesen, {1} mit Fehler.", "{0} calendars read, {1} with an error."),
-        ("booking.ch.emptyKept", "Leer gelesen – Belegungen bleiben bis zum nächsten Lesen", "Read empty – stays kept until the next read"),
+        ("booking.ch.emptyKept", "Leer gelesen – Belegungen bleiben vorerst (eine Stunde, oder bis „Jetzt lesen“)", "Read empty – booked periods kept for now (an hour, or until “Read now”)"),
         ("booking.ch.changedAt", "geändert {0}", "changed {0}"),
         ("booking.ch.rentlioIsSource", "Diese Einheit ist mit Rentlio verbunden: Buchungen der Portale kommen von dort. Die Portal-Kalender hier sind dann überflüssig und melden jede Buchung als Überschneidung – am besten entfernen.", "This unit is connected to Rentlio: the portals' bookings come from there. The portal calendars here are then redundant and report every booking as an overlap – best remove them."),
 

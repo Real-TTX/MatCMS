@@ -19,8 +19,10 @@ internal static class DocsOps
         """{"path":"installation/docker","locale":"de"}""", Writes: false);
     public static readonly PluginOperationSpec Upsert = new("page.upsert",
         "Legt die Doku-Seite unter einem Pfad (Slugs mit '/' verbunden) an oder ändert sie. Der Elternpfad muss existieren; ein Pfad aus einem Teil ist ein Bereich. " +
-        "body ist Markdown (## Überschriften, ```Code```, Tabellen, > [!NOTE]-Kästen, [Text](doc:anderer/pfad) als Link zwischen Seiten). Optional: summary, icon (Tabler-Name), sort, published, " +
-        "locale, version, translationOf (Pfad derselben Seite in der Standardsprache, verknüpft die Übersetzung). Nicht genannte Felder bleiben.",
+        "body ist Markdown (## Überschriften, ```Code```, Tabellen, > [!NOTE]-Kästen, [Text](doc:anderer/pfad) als Link zwischen Seiten); mit format \"html\" formatierter Text. " +
+        "Optional: summary, icon (Tabler-Name), sort, published (eine NEUE Seite ist sofort öffentlich, außer mit published: false), locale, version, " +
+        "translationOf (Pfad derselben Seite in der Standardsprache; verknüpft eine Seite, die noch keine Übersetzung ist). Nicht genannte Felder bleiben. " +
+        "Der Pfad benennt die Seite: verschieben oder umbenennen geht nur im Backoffice.",
         """{"path":"installation/docker","title":"Docker","summary":"Im Container starten.","body":"## Start\n\n```bash\ndocker compose up -d\n```","sort":20,"published":true,"locale":"de"}""");
     public static readonly PluginOperationSpec Delete = new("page.delete",
         "Löscht eine Doku-Seite nach Pfad oder id; ihre Unterseiten rücken eine Ebene auf (Rückgängig stellt sie wieder her).", """{"path":"installation/docker","locale":"de"}""");
@@ -134,8 +136,9 @@ internal static class DocsOps
         return o;
     }
 
-    /// <summary>Creates or changes the page at a path. <paramref name="by"/> names the writer in "last changed by" (default: the API key).</summary>
-    public static async Task<JsonObject> UpsertAsync(IPluginContext ctx, JsonObject a, CancellationToken ct, string? by = null)
+    /// <summary>Creates or changes the page at a path. <paramref name="by"/> names the writer in "last changed by" (default: the API key);
+    /// <paramref name="batch"/> holds the pages of a run of writes in memory (an import, a PUT with many pages).</summary>
+    public static async Task<JsonObject> UpsertAsync(IPluginContext ctx, JsonObject a, CancellationToken ct, string? by = null, DocsBatch? batch = null)
     {
         var (locale, version, versions, error) = await ScopeAsync(ctx, a, ct);
         if (error is not null) return error;
@@ -144,7 +147,8 @@ internal static class DocsOps
         if (segs.Count > DocsStore.MaxDepth) return Error($"A page may sit at most {DocsStore.MaxDepth} levels deep.");
         if (DocsStore.ReservedSlugs.Contains(segs[0])) return Error($"'{segs[0]}' is an address of the docs themselves and cannot be a section.");
         var store = new DocsStore(ctx.Data);
-        var tree = await store.TreeAsync(locale, version, ct);
+        Task<DocTree> Tree(string l, string v) => batch is null ? store.TreeAsync(l, v, ct) : batch.TreeAsync(store, l, v, ct);
+        var tree = await Tree(locale, version);
         var parent = segs.Count == 1 ? null : tree.ByPath(segs.Take(segs.Count - 1).ToList());
         if (segs.Count > 1 && parent is null) return Error($"The parent '{string.Join("/", segs.Take(segs.Count - 1))}' does not exist yet — write it first.", 409);
         var existing = tree.ByPath(segs);
@@ -170,15 +174,17 @@ internal static class DocsOps
         if (of.Length > 0 && p.GroupKey.Length == 0)
         {
             var def = DocsUrls.Default(ctx);
-            var source = (await store.TreeAsync(def, version, ct)).ByPath(Segments(of));
+            var source = (await Tree(def, version)).ByPath(Segments(of));
             if (source is null) return Error($"No page '{of}' in '{def}' to link the translation to.", 409);
             if (source.Page.Locale == locale) return Error("A translation needs another language than its original.");
             var group = await store.EnsureGroupAsync(source.Page, ct);
+            batch?.Saved(source.Page with { GroupKey = group });
             if ((await store.TranslationsAsync(group, ct)).Any(t => t.Locale == locale && t.Version == version && t.Id != p.Id))
                 return Error($"'{of}' already has a translation in '{locale}'.", 409);
             p = p with { GroupKey = group };
         }
         var id = await store.SaveAsync(p, ct);
+        batch?.Saved(p with { Id = id });
         var defVersion = DocsStore.DefaultVersion(versions);
         var path = string.Join("/", segs);
         return new JsonObject
@@ -196,9 +202,10 @@ internal static class DocsOps
         if (list.Count == 1 && body is JsonObject single && single["pages"] is null) return Json(await UpsertAsync(ctx, single, ct));
         var results = new JsonArray();
         var failed = 0;
+        var batch = new DocsBatch();
         foreach (var item in list)
         {
-            var r = await UpsertAsync(ctx, item, ct);
+            var r = await UpsertAsync(ctx, item, ct, batch: batch);
             if (r["error"] is not null) { failed++; r["path"] = Str(item, "path"); }
             results.Add(r);
         }
@@ -273,8 +280,9 @@ internal static class DocsOps
         if (r["error"] is { } e) return Answer("failed", e.GetValue<string>());
         var id = r["id"]!.GetValue<long>();
         var path = r["path"]?.GetValue<string>() ?? "";
+        var created = before is null && await new DocsStore(ctx.Data).GetAsync(id, ct) is { } made ? made.CreatedAt.ToString("o", CultureInfo.InvariantCulture) : "";
         return before is null
-            ? Answer("applied", $"Seite „{path}“ angelegt.", r.DeepClone(), Undo("page.remove", new JsonObject { ["id"] = id }))
+            ? Answer("applied", $"Seite „{path}“ angelegt.", r.DeepClone(), Undo("page.remove", new JsonObject { ["id"] = id, ["path"] = path, ["locale"] = locale, ["version"] = version, ["created"] = created }))
             : Answer("applied", $"Seite „{path}“ geändert.", r.DeepClone(), Undo("page.restore", new JsonObject { ["page"] = PageJson(before) }));
     }
 
@@ -287,7 +295,8 @@ internal static class DocsOps
         return Answer("applied", $"Seite „{node.Path}“ gelöscht.", new JsonObject { ["deleted"] = node.Path },
             Undo("page.restore", new JsonObject
             {
-                ["page"] = PageJson(node.Page), ["children"] = new JsonArray(node.Children.Select(c => (JsonNode)c.Page.Id).ToArray())
+                ["page"] = PageJson(node.Page), ["children"] = new JsonArray(node.Children.Select(c => (JsonNode)c.Page.Id).ToArray()),
+                ["slugs"] = new JsonArray(node.Children.Select(c => (JsonNode)c.Page.Slug).ToArray())
             }));
     }
 
@@ -305,20 +314,52 @@ internal static class DocsOps
             await store.SaveAsync(p, ct);
             return Answer("applied", $"Seite „{p.Title}“ wiederhergestellt.");
         }
+        // The undo of a CHANGE whose page is gone under its old id, but there again at its old place — brought back by the undo of a later
+        // deletion, which gave it a new id. That row gets the fields back; writing a second page would leave a copy ("slug-2") behind.
+        // Only that row: it carries the page's own creation time (a restore writes it back). A sub-page that moved up into the place, or a
+        // page made there since, has its own — and is left alone. (Never for the undo of a deletion, which names its sub-pages.)
+        if (a?["children"] is null && p.CreatedAt != DateTime.MinValue
+            && (await store.PagesOfAsync(p.Locale, p.Version, ct)).FirstOrDefault(x => x.ParentId == p.ParentId && string.Equals(x.Slug, p.Slug, StringComparison.OrdinalIgnoreCase)
+                                                                          && SameTime(x.CreatedAt, p.CreatedAt)) is { } there)
+        {
+            await store.SaveAsync(p with { Id = there.Id }, ct);
+            return Answer("applied", $"Seite „{p.Title}“ wiederhergestellt.", new JsonObject { ["id"] = there.Id });
+        }
         var parent = p.ParentId > 0 && await store.GetAsync(p.ParentId, ct) is { } pp && pp.Locale == p.Locale && pp.Version == p.Version ? pp.Id : 0;
         var slug = await store.FreeSlugAsync(p.Slug, parent, p.Locale, p.Version, 0, ct);
         var newId = await store.SaveAsync(p with { Id = 0, ParentId = parent, Slug = slug }, ct);
-        foreach (var child in (a?["children"] as JsonArray ?? new JsonArray()).Select(c => c is JsonValue v && v.TryGetValue<long>(out var x) ? x : 0))
-            if (await store.GetAsync(child, ct) is { } kid && kid.ParentId == p.ParentId && kid.Locale == p.Locale && kid.Version == p.Version)
-                await store.SaveAsync(kid with { ParentId = newId }, ct);
+        // The sub-pages go back under it, with the slugs they had there (moving up may have given one a free slug of its new level).
+        var slugs = a?["slugs"] as JsonArray;
+        var children = (a?["children"] as JsonArray ?? new JsonArray()).Select(c => c is JsonValue v && v.TryGetValue<long>(out var x) ? x : 0).ToList();
+        for (var k = 0; k < children.Count; k++)
+            if (await store.GetAsync(children[k], ct) is { } kid && kid.ParentId == p.ParentId && kid.Locale == p.Locale && kid.Version == p.Version)
+            {
+                var was = slugs is not null && k < slugs.Count && slugs[k] is JsonValue sv && sv.TryGetValue<string>(out var w) && w.Length > 0 ? w : kid.Slug;
+                await store.SaveAsync(kid with { ParentId = newId, Slug = was }, ct);
+            }
+        // A sub-page that moved up with the page's own slug made it take a free one above; with the sub-page back below, the slug is free again.
+        if (slug != p.Slug && await store.FreeSlugAsync(p.Slug, parent, p.Locale, p.Version, newId, ct) is var again && string.Equals(again, PluginText.Slugify(p.Slug), StringComparison.OrdinalIgnoreCase)
+            && await store.GetAsync(newId, ct) is { } back)
+            await store.SaveAsync(back with { Slug = again }, ct);
         return Answer("applied", $"Seite „{p.Title}“ wiederhergestellt.", new JsonObject { ["id"] = newId });
     }
+
+    /// <summary>The same creation time as stored and read back (the plugin data layer keeps it to the tick, in UTC; a millisecond allows for a
+    /// round trip through the undo's text form).</summary>
+    private static bool SameTime(DateTime a, DateTime b) => Math.Abs((a.ToUniversalTime() - b.ToUniversalTime()).Ticks) < TimeSpan.TicksPerMillisecond;
 
     private static async Task<JsonNode?> RemoveOpAsync(IPluginContext ctx, JsonObject? a, CancellationToken ct)
     {
         var store = new DocsStore(ctx.Data);
-        if (!long.TryParse(Str(a, "id"), NumberStyles.None, CultureInfo.InvariantCulture, out var id) || await store.GetAsync(id, ct) is not { } p)
-            return Answer("applied", "Die Seite gibt es schon nicht mehr.");
+        var p = long.TryParse(Str(a, "id"), NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? await store.GetAsync(id, ct) : null;
+        // Under another id by now (the undo of a later deletion wrote it anew): the page at the path it was created under — but only the one
+        // with its creation time. Another page there (made since, or a sub-page that moved up) is never deleted by this undo.
+        if (p is null && a is not null && Str(a, "path").Length > 0
+            && DateTime.TryParse(Str(a, "created"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var created)
+            && (await FindAsync(ctx, new JsonObject { ["path"] = Str(a, "path"), ["locale"] = Str(a, "locale"), ["version"] = Str(a, "version") }, ct)).Node?.Page is { } found
+            && SameTime(found.CreatedAt, created))
+            p = found;
+        if (p is null) return Answer("applied", "Die Seite gibt es schon nicht mehr.");
         await store.DeleteAsync(p, ct);
         return Answer("applied", $"Seite „{p.Title}“ entfernt.");
     }

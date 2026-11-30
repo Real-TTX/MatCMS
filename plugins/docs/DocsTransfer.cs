@@ -385,6 +385,7 @@ internal static class DocsTransfer
             }
             urls[img] = known;
         }
+        var batch = new DocsBatch();
         foreach (var item in todo)
         {
             var f = item.File;
@@ -399,7 +400,7 @@ internal static class DocsTransfer
             if (f.Meta.Draft is { } draft) a["published"] = !draft;
             if (f.Meta.Format is { } format) a["format"] = format;
             if (!string.IsNullOrWhiteSpace(f.Meta.TranslationOf)) a["translationOf"] = f.Meta.TranslationOf;
-            var r = await DocsOps.UpsertAsync(ctx, a, ct, by: ctx.User.Name.Length > 0 ? ctx.User.Name : "import");
+            var r = await DocsOps.UpsertAsync(ctx, a, ct, by: ctx.User.Name.Length > 0 ? ctx.User.Name : "import", batch: batch);
             if (r["error"] is not null) failed.Add(f.Entry + ": " + r["error"]);
             else written++;
         }
@@ -452,8 +453,10 @@ internal static class DocsTransfer
             }
         }
 
-        var store = new DocsStore(ctx.Data);
-        var count = (await store.AllPagesAsync(ct)).Count;
+        // Back on the page, a check that was never applied is over: its ZIP (up to 50 MB) must not lie in the plugin's files and ride along
+        // in every backup. (Applying it later asks to check again.)
+        await ctx.Files.DeleteAsync(Stash, ct);
+        var count = await new DocsStore(ctx.Data).Pages.CountAsync(null, ct);
         return PluginResult.Page(Ui.Stack(
             Ui.Card(ctx.T("docs.io.exportTitle"),
                 Ui.Muted(ctx.T("docs.io.exportHelp", count)),
@@ -467,7 +470,7 @@ internal static class DocsTransfer
             ctx.T("docs.admin.transfer"));
     }
 
-    private const string Example = "de/erste-schritte.md\nde/erste-schritte/installation.md\nen/getting-started.md\nde/v/1.0/erste-schritte.md\nmedia/dashboard.png      (![Dashboard](/uploads/dashboard.png))\n\n---\ntitle: \"Installation\"\nsummary: \"…\"\nicon: \"download\"\nsort: 20\ntranslationOf: \"getting-started/installation\"\ndraft: false\n---\n## …";
+    private const string Example = "de/erste-schritte.md\nde/erste-schritte/installation.md\nen/getting-started.md\nen/getting-started/installation.md\nde/v/1.0/erste-schritte.md\nmedia/dashboard.png      (![Dashboard](/uploads/dashboard.png))\n\nen/getting-started/installation.md:\n---\ntitle: \"Installation\"\nsummary: \"…\"\nicon: \"download\"\nsort: 20\ntranslationOf: \"erste-schritte/installation\"\ndraft: false\n---\n## …";
 
     private static IReadOnlyCollection<string> Languages(IPluginContext ctx)
     {

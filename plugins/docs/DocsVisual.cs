@@ -461,18 +461,40 @@ public static partial class DocsVisual
         private string Inline(IEnumerable<Node> nodes, bool inLine)
         {
             var sb = new StringBuilder();
-            foreach (var n in nodes)
+            var list = nodes as IList<Node> ?? nodes.ToList();
+            for (var at = 0; at < list.Count; at++)
             {
+                var n = list[at];
                 switch (n.Tag)
                 {
                     // a no-break space is what a browser types for a second space; the zero-width one is the editor's caret helper
                     case null: sb.Append(Escape(n.Text.Replace(Nbsp, ' ').Replace(Zwsp, ""))); break;
                     case "br": sb.Append(inLine ? " " : "\\\n"); break;
                     case "strong": case "b": sb.Append(Wrap("**", Inline(n.Kids, inLine))); break;
-                    case "em": case "i": sb.Append(Wrap("_", Inline(n.Kids, inLine))); break;
+                    case "em": case "i":
+                        // Inside a word ("foo<em>bar</em>baz") the reader takes no marker for emphasis: "foo_bar_baz" would show its underscores.
+                        // The word keeps its letters and loses the slant.
+                        // What counts is the side of a marker after Wrap moved the spaces out: "Ein <em>Wort </em>und" (a double-click selects the
+                        // space too) is not glued on the right.
+                        var em = Inline(n.Kids, inLine);
+                        var next = at + 1 < list.Count && list[at + 1] is { Tag: null } after ? after.Text.Replace(Nbsp, ' ') : "";
+                        var glued = em.Length > 0 && !char.IsWhiteSpace(em[0]) && sb.Length > 0 && char.IsLetterOrDigit(sb[^1])
+                                    || em.Length > 0 && !char.IsWhiteSpace(em[^1]) && next.Length > 0 && char.IsLetterOrDigit(next[0]);
+                        sb.Append(glued ? em : Wrap("_", em));
+                        break;
                     case "del": case "s": case "strike": sb.Append(Wrap("~~", Inline(n.Kids, inLine))); break;
                     case "code": sb.Append(CodeSpan(n)); break;
-                    case "a": sb.Append(Link(n, inLine)); break;
+                    case "a":
+                        // "Wow!" + a link would read as a picture ("![…](…)")
+                        var link = Link(n, inLine);
+                        if (link.StartsWith('[') && sb.Length > 0 && sb[^1] == '!')
+                        {
+                            var slashes = 0;                                  // "\\!" is an escaped backslash and a "!" that still needs its own
+                            while (slashes + 2 <= sb.Length && sb[^(slashes + 2)] == '\\') slashes++;
+                            if (slashes % 2 == 0) sb.Insert(sb.Length - 1, '\\');
+                        }
+                        sb.Append(link);
+                        break;
                     case "img": sb.Append(Image(n)); break;
                     case "input": break;
                     default:
@@ -486,13 +508,23 @@ public static partial class DocsVisual
             return sb.ToString();
         }
 
-        /// <summary>Markers around text, the spaces at its ends moved outside (a marker next to a space is not one).</summary>
+        /// <summary>Markers around text, the spaces at its ends moved outside (a marker next to a space is not one) — and so is a line break at its
+        /// end ("**bold\" + line end + "**" would close nothing).</summary>
         private static string Wrap(string marker, string inner)
         {
             var core = inner.Trim(' ', '\n');
             if (core.Length == 0) return inner;
             var lead = inner[..inner.IndexOf(core, StringComparison.Ordinal)];
             var trail = inner[(lead.Length + core.Length)..];
+            // a hard break is a backslash before the line end: an odd run of backslashes at the end (an even one is escaped backslashes)
+            var run = 0;
+            while (run < core.Length && core[core.Length - 1 - run] == '\\') run++;
+            if (run % 2 == 1 && trail.StartsWith('\n'))
+            {
+                core = core[..^1].TrimEnd(' ');
+                trail = "\\" + trail;
+                if (core.Length == 0) return lead + trail;
+            }
             return lead + marker + core + marker + trail;
         }
 
@@ -522,6 +554,9 @@ public static partial class DocsVisual
             return sb.ToString();
         }
 
+        // what the reader takes apart BEFORE it reads "<address>": escapes, code spans, pictures and links (emphasis comes after, so "_" is fine)
+        private static readonly char[] MarkupChars = ['[', ']', '(', ')', '`', '\\', '!'];
+
         private const string Escapable = "\\`*_{}[]()#+-.!|~<>";
 
         private string Link(Node a, bool inLine)
@@ -532,7 +567,8 @@ public static partial class DocsVisual
             if (href.Length == 0 || (!isDoc && !DocsMarkdown.SafeUrl(href))) return label;
             var title = a.A("title").Replace("\"", "").Replace('\n', ' ');
             var plainLabel = WebUtility.HtmlDecode(PlainOf(a)).Trim();
-            if (!isDoc && title.Length == 0 && plainLabel == href && AutoLinkRx().IsMatch("<" + href + ">")) return "<" + href + ">";
+            // "<address>" only for an address the reader cannot take apart: with "[" or "(" in it, a link read inside it ate the ">".
+            if (!isDoc && title.Length == 0 && plainLabel == href && AutoLinkRx().IsMatch("<" + href + ">") && href.IndexOfAny(MarkupChars) < 0) return "<" + href + ">";
             if (label.Length == 0) label = Escape(href);
             return "[" + label + "](" + Address(href) + (title.Length > 0 ? " \"" + title + "\"" : "") + ")";
         }

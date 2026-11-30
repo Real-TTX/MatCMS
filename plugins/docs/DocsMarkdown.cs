@@ -65,7 +65,9 @@ public static partial class DocsMarkdown
         raw.Add(src[start..]);
         var o = options ?? new Options();
         var r = new Renderer(new Options { ResolveDoc = o.ResolveDoc, AlertTitle = o.AlertTitle, Editor = true }) { Spans = new() };
-        var html = r.Blocks(raw.Select(l => l.TrimEnd('\r', '\n').Replace("\t", "    ")).ToList());
+        var plain = raw.Select(l => l.TrimEnd('\r', '\n')).ToList();
+        r.TopTabs = plain;
+        var html = r.Blocks(plain.Select(l => l.Replace("\t", "    ")).ToList());
         string Lines(int from, int to) => string.Concat(raw.Skip(from).Take(to - from));
         var spans = r.Spans!;
         var blocks = new List<EditorBlock>(spans.Count);
@@ -93,8 +95,9 @@ public static partial class DocsMarkdown
     public static RenderedDoc Render(string? markdown, Options? options = null)
     {
         var r = new Renderer(options ?? new Options());
-        var lines = (markdown ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Replace("\t", "    ").Split('\n');
-        var html = r.Blocks(lines);
+        var withTabs = (markdown ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+        r.TopTabs = withTabs;
+        var html = r.Blocks(withTabs.Select(l => l.Replace("\t", "    ")).ToList());
         return new RenderedDoc(html, r.Toc);
     }
 
@@ -170,6 +173,9 @@ public static partial class DocsMarkdown
     [GeneratedRegex(@"\s+")]
     private static partial Regex SpaceRx();
 
+    /// <summary>The time one inline pattern may take on one piece of text (see <c>Timed</c>).</summary>
+    private const int RegexBudgetMs = 200;
+
     private sealed partial class Renderer
     {
         private readonly Options _o;
@@ -179,6 +185,13 @@ public static partial class DocsMarkdown
         /// <summary>When set, every top-level block is noted here: its first line, the line after it, and where its HTML stands.</summary>
         public List<(int Start, int End, int HtmlStart, int HtmlEnd)>? Spans { get; init; }
 
+        /// <summary>
+        /// The top-level lines as written, tabs included. Every other reading counts a tab as four spaces (indentation), but a fenced code block
+        /// shows its lines as written: a Makefile copied from the page must keep its tabs.
+        /// </summary>
+        public IReadOnlyList<string>? TopTabs { get; set; }
+        private IReadOnlyList<string>? _top;
+
         public Renderer(Options o) => _o = o;
 
         // ---- blocks ---------------------------------------------------------------------------------------------------
@@ -187,6 +200,7 @@ public static partial class DocsMarkdown
         {
             // A source nested deeper than this (quotes in lists in quotes …) is not a document but an attack on the stack.
             if (++_depth > 12) { _depth--; return "<p>" + E(string.Join(" ", lines)) + "</p>"; }
+            if (_depth == 1) _top ??= lines;
             var sb = new StringBuilder();
             var i = 0;
             while (i < lines.Count)
@@ -241,7 +255,7 @@ public static partial class DocsMarkdown
             {
                 var t = lines[i].TrimStart();
                 if (t.StartsWith(marker, StringComparison.Ordinal) && t.Trim().All(c => c == marker[0]) && t.Trim().Length >= marker.Length) { i++; break; }
-                var l = lines[i];
+                var l = ReferenceEquals(lines, _top) && TopTabs is { } tabs && i < tabs.Count ? tabs[i] : lines[i];
                 var cut = 0;
                 while (cut < indent && cut < l.Length && l[cut] == ' ') cut++;
                 body.Add(l[cut..]);
@@ -251,15 +265,18 @@ public static partial class DocsMarkdown
             if (_o.Editor)
             {
                 // The language sits in a head the editor does not type into; a click there asks for it (docs-editor.js).
-                sb.Append($"<div class=\"docs-code docs-code-has-head\" data-lang=\"{E(lang)}\"><div class=\"docs-code-head\" contenteditable=\"false\"><span class=\"docs-code-lang\" data-docs-lang>{E(lang)}</span></div><pre><code{langAttr}>{E(string.Join("\n", body))}</code></pre></div>");
+                sb.Append($"<div class=\"docs-code docs-code-has-head\" data-lang=\"{E(lang)}\"><div class=\"docs-code-head\" contenteditable=\"false\"><span class=\"docs-code-lang\" data-docs-lang>{E(lang)}</span></div><pre><code{langAttr}>{E(Unmarked(string.Join("\n", body)))}</code></pre></div>");
                 return i;
             }
             var copy = _o.CopyLabel.Length > 0 ? $"<button type=\"button\" class=\"docs-copy\" data-docs-copy data-copied=\"{E(_o.CopiedLabel)}\" hidden>{E(_o.CopyLabel)}</button>" : "";
             // Language and copy button in a head row of their own ABOVE the code: laid over the code they covered each other and its first line.
             var head = label.Length + copy.Length > 0 ? $"<div class=\"docs-code-head\">{(label.Length > 0 ? label : "<span></span>")}{copy}</div>" : "";
-            sb.Append($"<div class=\"docs-code{(head.Length > 0 ? " docs-code-has-head" : "")}\">{head}<pre><code{langAttr}>{E(string.Join("\n", body))}</code></pre></div>");
+            sb.Append($"<div class=\"docs-code{(head.Length > 0 ? " docs-code-has-head" : "")}\">{head}<pre><code{langAttr}>{E(Unmarked(string.Join("\n", body)))}</code></pre></div>");
             return i;
         }
+
+        /// <summary>A code block's text without the inline pass's two marker characters (they mean nothing in code and must never reach the page).</summary>
+        private static string Unmarked(string s) => s.Replace("\u0001", "").Replace("\u0002", "");
 
         private int Quote(IReadOnlyList<string> lines, int start, StringBuilder sb)
         {
@@ -323,7 +340,7 @@ public static partial class DocsMarkdown
                     break;
                 }
                 var ind = line.Length - line.TrimStart().Length;
-                if (ind > baseIndent + 1 || (items.Count > 0 && items[^1][^1].Trim().Length > 0 && !BlockStartRx().IsMatch(line.TrimStart())))
+                if (ind > baseIndent + 1 || (items.Count > 0 && items[^1][^1].Trim().Length > 0 && !BlockStartRx().IsMatch(line.TrimStart()) && !HrRx().IsMatch(line.TrimStart())))
                 {
                     // Inside the item: strip the item's indentation (as much as the line has of it).
                     var cut = Math.Min(ind, baseIndent + Math.Max(2, first.Groups[2].Value.Length + 1));
@@ -425,61 +442,93 @@ public static partial class DocsMarkdown
 
         // ---- inline -----------------------------------------------------------------------------------------------------
 
-        public string Inline(string text)
+        public string Inline(string text) =>
+            // The slot markers never come from the text itself (raw "\u0001 7 \u0002" would be read as a slot).
+            Inline(text.Replace("\u0001", "").Replace("\u0002", ""), new List<string>(), inLink: false);
+
+        /// <summary>
+        /// The inline markup of a piece of text. <paramref name="slots"/> is shared with the call for a link's text, which runs on text that still
+        /// carries this call's markers (a code span or a picture in the link text); <paramref name="inLink"/> keeps a link out of a link.
+        /// </summary>
+        private string Inline(string text, List<string> slots, bool inLink)
         {
-            var slots = new List<string>();
             string Slot(string html) { slots.Add(html); return "\u0001" + (slots.Count - 1).ToString(CultureInfo.InvariantCulture) + "\u0002"; }
+            string Resolve(string s)
+            {
+                for (var k = 0; k < 8 && s.Contains('\u0001'); k++)
+                    s = SlotRx().Replace(s, m => int.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n < slots.Count ? slots[n] : "");
+                return s;
+            }
+            // The text of an address, an alt text or a title: each slot in it replaced by the plain text it stands for ("a\_b" → "a_b"); the
+            // author's own characters stay exactly as typed (never entity-decoded, never tag-stripped — "<->" stays, and "&#1;" can never turn
+            // into one of the markers, whose slot HTML a later pass would then paste into an attribute).
+            string Literal(string s) => SlotRx().Replace(s, m =>
+                int.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n < slots.Count
+                    ? WebUtility.HtmlDecode(TagRx().Replace(Resolve(slots[n]), "")).Replace("\u0001", "").Replace("\u0002", "")
+                    : "");
 
             // 1. backslash escapes and code spans: their content is never read as markup
-            var s = EscapeRx().Replace(text, m => Slot(E(m.Groups[1].Value)));
-            s = CodeSpanRx().Replace(s, m => Slot("<code>" + E(m.Groups[2].Value.Trim()) + "</code>"));
+            var s = Timed(text, t => EscapeRx().Replace(t, m => Slot(E(m.Groups[1].Value))));
+            s = Timed(s, t => CodeSpanRx().Replace(t, m => Slot("<code>" + E(m.Groups[2].Value.Trim()) + "</code>")));
             // 2. pictures, links and <autolinks>, drawn now (the link text goes through this same method)
-            s = ImageRx().Replace(s, m =>
+            s = Timed(s, t => ImageRx().Replace(t, m =>
             {
-                var src = m.Groups[2].Value.Trim();
-                if (!SafeUrl(src)) return Slot(E(m.Groups[1].Value));
-                var title = m.Groups[3].Success ? $" title=\"{E(m.Groups[3].Value)}\"" : "";
-                return Slot($"<img src=\"{E(src)}\" alt=\"{E(m.Groups[1].Value)}\"{title} loading=\"lazy\">");
-            });
-            s = LinkRx().Replace(s, m =>
+                var alt = Literal(m.Groups[1].Value);
+                var src = Literal(m.Groups[2].Value).Trim();
+                if (!SafeUrl(src)) return Slot(E(alt));
+                var title = m.Groups[3].Success ? $" title=\"{E(Literal(m.Groups[3].Value))}\"" : "";
+                return Slot($"<img src=\"{E(src)}\" alt=\"{E(alt)}\"{title} loading=\"lazy\">");
+            }));
+            s = Timed(s, t => LinkRx().Replace(t, m =>
             {
-                var label = Inline(m.Groups[1].Value);
-                var href = m.Groups[2].Value.Trim();
+                var label = Inline(m.Groups[1].Value, slots, inLink: true);
+                var href = Literal(m.Groups[2].Value).Trim();
+                var title = m.Groups[3].Success ? $" title=\"{E(Literal(m.Groups[3].Value))}\"" : "";
+                if (inLink) return Slot(label);                                       // a link inside a link's text: its text only
                 if (href.StartsWith("doc:", StringComparison.OrdinalIgnoreCase))
                 {
                     var target = href[4..];
                     var hash = "";
                     var cut = target.IndexOf('#');
                     if (cut >= 0) { hash = target[cut..]; target = target[..cut]; }
-                    var resolved = _o.ResolveDoc?.Invoke(target.Trim('/'));
                     if (_o.Editor)
                     {
                         // The editor keeps the link as written; whether the page is there is only a mark.
-                        var docTitle = m.Groups[3].Success ? $" title=\"{E(m.Groups[3].Value)}\"" : "";
-                        return Slot($"<a href=\"{E(href)}\" class=\"docs-doclink{(resolved is null && _o.ResolveDoc is not null ? " docs-broken" : "")}\"{docTitle}>{label}</a>");
+                        var missing = _o.ResolveDoc is not null && target.Trim('/').Length > 0 && _o.ResolveDoc(target.Trim('/')) is null;
+                        return Slot($"<a href=\"{E(href)}\" class=\"docs-doclink{(missing ? " docs-broken" : "")}\"{title}>{label}</a>");
                     }
+                    // doc:#anchor (no page) is a heading of this page — not the docs' start page.
+                    var resolved = target.Trim('/').Length == 0 && hash.Length > 1 ? "" : _o.ResolveDoc?.Invoke(target.Trim('/'));
                     if (resolved is null) return Slot($"<span class=\"docs-broken\">{label}</span>");
                     href = resolved + hash;
                 }
                 if (!SafeUrl(href)) return Slot(label);
-                var title = m.Groups[3].Success ? $" title=\"{E(m.Groups[3].Value)}\"" : "";
                 var external = href.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? " rel=\"noopener\"" : "";
                 return Slot($"<a href=\"{E(href)}\"{title}{external}>{label}</a>");
-            });
-            s = AutoLinkRx().Replace(s, m => Slot($"<a href=\"{E(m.Groups[1].Value)}\" rel=\"noopener\">{E(m.Groups[1].Value)}</a>"));
-            // 3. everything that is left is text
+            }));
+            s = Timed(s, t => AutoLinkRx().Replace(t, m => Slot(inLink ? E(m.Groups[1].Value) : $"<a href=\"{E(m.Groups[1].Value)}\" rel=\"noopener\">{E(m.Groups[1].Value)}</a>")));
+            // 3. everything that is left is text; a bare address becomes a link BEFORE emphasis, so "_" in it stays an underscore
             s = E(s);
+            if (!inLink) s = Timed(s, t => BareUrlRx().Replace(t, m => Slot($"<a href=\"{m.Value}\" rel=\"noopener\">{m.Value}</a>")));
             // 4. emphasis on the encoded text (the markers are not touched by encoding)
-            s = StrongRx().Replace(s, "<strong>$2</strong>");
-            s = EmRx().Replace(s, "<em>$2</em>");
-            s = DelRx().Replace(s, "<del>$1</del>");
-            s = BareUrlRx().Replace(s, m => $"<a href=\"{m.Value}\" rel=\"noopener\">{m.Value}</a>");
+            s = Timed(s, t => TripleRx().Replace(t, "<strong><em>$2</em></strong>"));
+            s = Timed(s, t => StrongRx().Replace(t, "<strong>$2</strong>"));
+            s = Timed(s, t => EmRx().Replace(t, "<em>$2</em>"));
+            s = Timed(s, t => DelRx().Replace(t, "<del>$1</del>"));
             // 5. hard line breaks (two spaces or a backslash at the end of a line), other line breaks stay soft
             s = HardBreakRx().Replace(s, "<br>\n");
             // 6. the drawn pieces back in (a slot may hold another slot: link text with code)
-            for (var k = 0; k < 4 && s.Contains('\u0001'); k++)
-                s = SlotRx().Replace(s, m => slots[int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)]);
-            return s;
+            return Resolve(s);
+        }
+
+        /// <summary>
+        /// One step of the inline pass, given at most <see cref="RegexBudgetMs"/>: the emphasis and link patterns are quadratic on a long paragraph
+        /// full of markers, and a page is drawn for every visitor. Out of time, the step is skipped and the text stays as it was (plain, never unsafe).
+        /// </summary>
+        private static string Timed(string text, Func<string, string> step)
+        {
+            try { return step(text); }
+            catch (RegexMatchTimeoutException) { return text; }
         }
 
         [GeneratedRegex(@"^(`{3,}|~{3,})(.*)$")]
@@ -500,23 +549,30 @@ public static partial class DocsMarkdown
         private static partial Regex AlertRx();
         [GeneratedRegex(@"^(?:`{3,}|~{3,}|#{1,6}(?:\s|$)|>|[-*+][ \t]|\d{1,9}[.)][ \t])")]
         private static partial Regex BlockStartRx();
-        [GeneratedRegex(@"\\([\\`*_{}\[\]()#+\-.!|~<>])")]
+        // "=" too: the visual mode's writer escapes a line that starts with one (it always did), and "\=" then stood on the page.
+        [GeneratedRegex(@"\\([\\`*_{}\[\]()#+\-.!|~<>=])", RegexOptions.None, matchTimeoutMilliseconds: RegexBudgetMs)]
         private static partial Regex EscapeRx();
-        [GeneratedRegex(@"(`+)(.+?)\1", RegexOptions.Singleline)]
+        [GeneratedRegex(@"(`+)(.+?)\1", RegexOptions.Singleline, matchTimeoutMilliseconds: RegexBudgetMs)]
         private static partial Regex CodeSpanRx();
-        [GeneratedRegex(@"!\[([^\]\n]*)\]\(\s*([^\s)]+)(?:\s+""([^""]*)"")?\s*\)")]
+        [GeneratedRegex(@"!\[([^\]\n]*)\]\(\s*([^\s)]+)(?:\s+""([^""]*)"")?\s*\)", RegexOptions.None, matchTimeoutMilliseconds: RegexBudgetMs)]
         private static partial Regex ImageRx();
-        [GeneratedRegex(@"\[([^\]\n]+)\]\(\s*([^\s)]+)(?:\s+""([^""]*)"")?\s*\)")]
+        [GeneratedRegex(@"\[([^\]\n]+)\]\(\s*([^\s)]+)(?:\s+""([^""]*)"")?\s*\)", RegexOptions.None, matchTimeoutMilliseconds: RegexBudgetMs)]
         private static partial Regex LinkRx();
-        [GeneratedRegex(@"<(https?://[^\s<>""]+)>")]
+        // Never across a piece already drawn (\u0001…\u0002): "<https://x![a](…)>" put the picture's HTML, quotes and all, into the href.
+        [GeneratedRegex(@"<(https?://[^\s<>""\u0001\u0002]+)>", RegexOptions.None, matchTimeoutMilliseconds: RegexBudgetMs)]
         private static partial Regex AutoLinkRx();
-        [GeneratedRegex(@"(\*\*|__)(?=\S)(.+?)(?<=\S)\1", RegexOptions.Singleline)]
+        [GeneratedRegex(@"(\*\*\*|___)(?=\S)(.+?)(?<=\S)\1", RegexOptions.Singleline, matchTimeoutMilliseconds: RegexBudgetMs)]
+        private static partial Regex TripleRx();
+        [GeneratedRegex(@"(\*\*|__)(?=\S)(.+?)(?<=\S)\1", RegexOptions.Singleline, matchTimeoutMilliseconds: RegexBudgetMs)]
         private static partial Regex StrongRx();
-        [GeneratedRegex(@"(?<![\w*])(\*|_)(?=\S)(.+?)(?<=\S)\1(?![\w*])", RegexOptions.Singleline)]
+        [GeneratedRegex(@"(?<![\w*])(\*|_)(?=\S)(.+?)(?<=\S)\1(?![\w*])", RegexOptions.Singleline, matchTimeoutMilliseconds: RegexBudgetMs)]
         private static partial Regex EmRx();
-        [GeneratedRegex(@"~~(?=\S)(.+?)(?<=\S)~~", RegexOptions.Singleline)]
+        [GeneratedRegex(@"~~(?=\S)(.+?)(?<=\S)~~", RegexOptions.Singleline, matchTimeoutMilliseconds: RegexBudgetMs)]
         private static partial Regex DelRx();
-        [GeneratedRegex(@"(?<![\w/=""'\u0001])https?://[^\s<\u0001\u0002]+[^\s<.,;:!?)\]'""\u0001\u0002]")]
+        // Taken before emphasis: so an address never ends in "*", "_" or "~" ("**http://localhost:9101**" is a bold address, as on GitHub), and it may
+        // start right after an "_" ("_https://…_" an emphasised one) — only a letter or digit in front makes it part of a word.
+        // On the ENCODED text: it stops before "&lt;" "&gt;" "&quot;" "&#39;" (it took half of one, "https://x/<y>" showed a stray ";").
+        [GeneratedRegex(@"(?<![\p{L}\p{N}/=""'\u0001])https?://(?:(?!&(?:lt|gt|quot|#39);)[^\s<\u0001\u0002])+(?<![.,;:!?)\]'""*_~])", RegexOptions.None, matchTimeoutMilliseconds: RegexBudgetMs)]
         private static partial Regex BareUrlRx();
         [GeneratedRegex(@"(?: {2,}|\\)\n")]
         private static partial Regex HardBreakRx();

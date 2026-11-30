@@ -54,6 +54,8 @@ internal sealed class DocTree
     /// <summary>Every page in reading order (depth first) — the order of "previous / next".</summary>
     public required IReadOnlyList<DocNode> Flat { get; init; }
     public DocNode? Find(long id) => Flat.FirstOrDefault(n => n.Page.Id == id);
+    /// <summary>The docs' change counter this tree was built at (0 = not from the store) — part of the key under which a drawn page is kept.</summary>
+    public long Revision { get; internal set; }
 
     /// <summary>The page at a path of slugs, or null.</summary>
     public DocNode? ByPath(IReadOnlyList<string> slugs)
@@ -193,8 +195,15 @@ internal sealed class DocsStore
 
     // ---- the tree kept in memory -----------------------------------------------------------------------------------
 
-    // Per (locale, version): the tree and the counter it was built at. The plugin's own static — it goes with the plugin's load context when unloaded.
-    private static readonly ConcurrentDictionary<string, (long Rev, DocTree Tree)> Trees = new();
+    // Per (locale, version): the tree, the counter it was built at, and the visitors' view of it (made on first ask). The plugin's own static — it
+    // goes with the plugin's load context when unloaded. Only languages and versions that exist are kept (a visitor can type any /docs/v/{x}).
+    private sealed class Cached(long rev, DocTree tree)
+    {
+        public long Rev { get; } = rev;
+        public DocTree Tree { get; } = tree;
+        public DocTree? Visible { get; set; }
+    }
+    private static readonly ConcurrentDictionary<string, Cached> Trees = new();
 
     public async Task<long> RevisionAsync(CancellationToken ct = default) => (await Meta.FindByAsync("name", "rev", ct))?.Int("value") ?? 0;
 
@@ -202,19 +211,38 @@ internal sealed class DocsStore
     public async Task TouchAsync(CancellationToken ct = default) => await Meta.NextNumberAsync("rev", ct: ct);
 
     /// <summary>The tree of a language and version: every page, published or not (a visitor's view leaves the drafts out, an admin sees them).</summary>
-    public async Task<DocTree> TreeAsync(string locale, string version, CancellationToken ct = default)
+    public async Task<DocTree> TreeAsync(string locale, string version, CancellationToken ct = default) => (await CachedAsync(locale, version, ct)).Tree;
+
+    /// <summary>The tree as a visitor sees it (<see cref="Visible"/>), kept beside the full one — not rebuilt for every page view while a draft exists.</summary>
+    public async Task<DocTree> VisibleTreeAsync(string locale, string version, CancellationToken ct = default)
+    {
+        var c = await CachedAsync(locale, version, ct);
+        return c.Visible ??= Visible(c.Tree);
+    }
+
+    private async Task<Cached> CachedAsync(string locale, string version, CancellationToken ct)
     {
         var rev = await RevisionAsync(ct);
         var key = locale + "\n" + version;
-        if (Trees.TryGetValue(key, out var hit) && hit.Rev == rev && rev > 0) return hit.Tree;
-        var tree = DocTree.Build(await PagesOfAsync(locale, version, ct));
-        Trees[key] = (rev, tree);
-        return tree;
+        if (Trees.TryGetValue(key, out var hit) && hit.Rev == rev && rev > 0) return hit;
+        var pages = await PagesOfAsync(locale, version, ct);
+        var built = DocTree.Build(pages);
+        built.Revision = rev;
+        var made = new Cached(rev, built);
+        // an empty tree is not kept: that is every made-up language or version, and nothing is saved by remembering it
+        if (pages.Count > 0) Trees[key] = made;
+        else Trees.TryRemove(key, out _);
+        return made;
     }
 
     /// <summary>The same tree without the pages a visitor may not see: a draft and everything below it.</summary>
-    public static DocTree Visible(DocTree tree) =>
-        tree.Flat.All(n => n.Page.Published) ? tree : DocTree.Build(tree.Flat.Where(n => n.Page.Published && n.Ancestors().All(a => a.Page.Published)).Select(n => n.Page));
+    public static DocTree Visible(DocTree tree)
+    {
+        if (tree.Flat.All(n => n.Page.Published)) return tree;
+        var visible = DocTree.Build(tree.Flat.Where(n => n.Page.Published && n.Ancestors().All(a => a.Page.Published)).Select(n => n.Page));
+        visible.Revision = tree.Revision;
+        return visible;
+    }
 
     // ---- writing -------------------------------------------------------------------------------------------------
 
@@ -242,11 +270,25 @@ internal sealed class DocsStore
         return id;
     }
 
-    /// <summary>Deletes a page; its sub-pages move up to its parent (nothing written below a page is lost with it).</summary>
+    /// <summary>
+    /// Deletes a page; its sub-pages move up to its parent (nothing written below a page is lost with it). A sub-page whose slug is taken there —
+    /// by a page already on that level, or at the top by an address of the docs themselves (<see cref="ReservedSlugs"/>) — gets a free one, or it
+    /// would be unreachable behind its new sibling. Every other keeps its slug, and with it its address below the new parent.
+    /// </summary>
     public async Task DeleteAsync(DocPage p, CancellationToken ct = default)
     {
-        await Pages.UpdateWhereAsync(DataQuery.Everything.Eq("parent_id", p.Id), new Dictionary<string, object?> { ["parent_id"] = p.ParentId }, ct);
+        var kids = (await Pages.QueryAsync(DataQuery.Everything.Eq("parent_id", p.Id), ct)).Select(From).OrderBy(k => k.Sort).ToList();
         await Pages.DeleteAsync(p.Id, ct);
+        var taken = (await Pages.QueryAsync(DataQuery.Everything.Eq("parent_id", p.ParentId).Eq("locale", p.Locale).Eq("version", p.Version), ct))
+            .Select(r => r.Text("slug")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (p.ParentId == 0) foreach (var r in ReservedSlugs) taken.Add(r);
+        foreach (var k in kids)
+        {
+            var values = new Dictionary<string, object?> { ["parent_id"] = p.ParentId };
+            if (taken.Contains(k.Slug)) values["slug"] = await FreeSlugAsync(k.Slug, p.ParentId, p.Locale, p.Version, k.Id, ct);
+            taken.Add(values.TryGetValue("slug", out var s) ? (string)s! : k.Slug);
+            await Pages.UpdateAsync(k.Id, values, ct);
+        }
         await TouchAsync(ct);
     }
 
@@ -333,7 +375,9 @@ internal sealed class DocsStore
 
     public async Task SetDefaultAsync(string name, CancellationToken ct = default)
     {
-        foreach (var v in await VersionsAsync(ct))
+        var all = await VersionsAsync(ct);
+        if (!all.Any(v => v.Name == name)) return;                // an unknown name would leave no version marked
+        foreach (var v in all)
             await Versions.UpdateAsync(v.Id, new Dictionary<string, object?> { ["is_default"] = v.Name == name }, ct);
         await TouchAsync(ct);
     }
@@ -349,5 +393,29 @@ internal sealed class DocsStore
         if (v.IsDefault) await SetDefaultAsync(all.First(x => x.Name != name).Name, ct);
         await TouchAsync(ct);
         return true;
+    }
+}
+
+/// <summary>
+/// The pages of a run of writes (an import, a <c>PUT</c> with many pages), held in memory for its length. Every write moves the docs' counter, so
+/// without it each page of the run read every page of its language again (bodies included) to find its parent — an import of n pages read n² rows.
+/// </summary>
+internal sealed class DocsBatch
+{
+    private readonly Dictionary<(string Locale, string Version), List<DocPage>> _pages = new();
+
+    public async Task<DocTree> TreeAsync(DocsStore store, string locale, string version, CancellationToken ct)
+    {
+        if (!_pages.TryGetValue((locale, version), out var list))
+            _pages[(locale, version)] = list = (await store.PagesOfAsync(locale, version, ct)).ToList();
+        return DocTree.Build(list);
+    }
+
+    /// <summary>A page as it now stands in the database (after a save).</summary>
+    public void Saved(DocPage p)
+    {
+        if (!_pages.TryGetValue((p.Locale, p.Version), out var list)) return;
+        list.RemoveAll(x => x.Id == p.Id);
+        list.Add(p);
     }
 }

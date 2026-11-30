@@ -69,7 +69,7 @@ switch (args[0])
         // every file under src/ with the same path rule the site uses when it unpacks them, and travels inside plugin.json.
         using var ec = Load();
         if (ec is null) return 1;
-        using var zip = ZipFile.Open(args[1], ZipArchiveMode.Update);
+        using var zip = ZipFile.Open(args[1], ZipArchiveMode.Read);
         var entry = zip.GetEntry(PluginBundle.ManifestEntry);
         if (entry is null) { Console.Error.WriteLine("Kein plugin.json im Paket."); return 1; }
         JsonObject? manifest;
@@ -91,9 +91,28 @@ switch (args[0])
         var tree = StoreSignature.TreeHash(files);
         var keyId = StoreSignature.KeyId(ec.ExportSubjectPublicKeyInfo());
         manifest["CodeSignature"] = StoreSignature.SignCode(F("Key"), F("Version"), tree, ec, keyId);
-        entry.Delete();
-        using (var w = new StreamWriter(zip.CreateEntry(PluginBundle.ManifestEntry).Open()))
-            w.Write(manifest.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        // Written as a NEW archive, never by Delete + CreateEntry in Update mode: that rewrite left stale local-header offsets
+        // in a package with a larger DLL (shop 2.5, 3 MB) — the manifest's central entry then pointed at another file's data.
+        var json = manifest.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+        var rest = new List<(string Name, byte[] Data, DateTimeOffset When)>();
+        foreach (var e in zip.Entries)
+        {
+            if (e.FullName == PluginBundle.ManifestEntry || e.FullName.EndsWith('/')) continue;
+            using var es = e.Open(); using var ms = new MemoryStream(); es.CopyTo(ms);
+            rest.Add((e.FullName, ms.ToArray(), e.LastWriteTime));
+        }
+        zip.Dispose();
+        var tmp = args[1] + ".tmp";
+        using (var fresh = ZipFile.Open(tmp, ZipArchiveMode.Create))
+        {
+            using (var w = new StreamWriter(fresh.CreateEntry(PluginBundle.ManifestEntry).Open())) w.Write(json);
+            foreach (var (name, data, when) in rest)
+            {
+                var ne = fresh.CreateEntry(name); ne.LastWriteTime = when;
+                using var s = ne.Open(); s.Write(data);
+            }
+        }
+        File.Move(tmp, args[1], overwrite: true);
         Console.WriteLine($"Code signiert: Key {F("Key")} · Version {F("Version")} · {files.Count} Datei(en) · Baum {tree}");
         Console.WriteLine("Danach für den Store: sign-package (die Datei hat sich geändert).");
         return 0;

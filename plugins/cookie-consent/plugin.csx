@@ -126,6 +126,8 @@ string Enc(string s) => System.Net.WebUtility.HtmlEncode(s ?? "");
     ("cc.reset.btn", "Auf Standard zurücksetzen", "Reset to default"),
     ("cc.reset.confirm", "Alle Einstellungen des Cookie-Banners auf Standard zurücksetzen?", "Reset all settings of the cookie banner to default?"),
     ("cc.h.reset", "Zurücksetzen", "Reset"),
+    ("cc.ga", "In den Einstellungen der Website ist eine Google-Analytics-ID eingetragen. MatCMS lädt dieses Skript selbst – vor dem Banner und ohne Einwilligung. Die ID dort entfernen und das Analytics-Snippet hier unter „Statistik“ einfügen.",
+        "A Google Analytics ID is entered in the website settings. MatCMS loads that script itself – before the banner and without consent. Remove the ID there and paste the Analytics snippet here under “Statistics”."),
 };
 var CcDe = CcRows.ToDictionary(r => r.Key, r => r.De);
 var CcEn = CcRows.ToDictionary(r => r.Key, r => r.En);
@@ -233,10 +235,10 @@ Dictionary<string, string> VisTable(JsonObject cfg, string lang)
 // ------------------------------------------------------------------ the public side
 const string Css = """
 .mcc,.mcc *{box-sizing:border-box}
-.mcc{--mcc-accent:var(--accent,#2f6f5e);--mcc-bg:#fff;--mcc-fg:#1d2329;--mcc-muted:#5b6670;--mcc-line:rgba(0,0,0,.12);--mcc-soft:rgba(0,0,0,.04);font-family:var(--font-body,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif);font-size:15px;line-height:1.55;color:var(--mcc-fg);position:fixed;z-index:2147483000;display:none}
-.mcc[data-theme=dark]{--mcc-bg:#17141b;--mcc-fg:#f1edf3;--mcc-muted:#b3aab8;--mcc-line:rgba(255,255,255,.14);--mcc-soft:rgba(255,255,255,.05)}
+.mcc{--mcc-accent:var(--accent,#2f6f5e);--mcc-bg:#fff;--mcc-fg:#1d2329;--mcc-muted:#5b6670;--mcc-line:rgba(0,0,0,.12);--mcc-off:rgba(0,0,0,.38);--mcc-soft:rgba(0,0,0,.04);font-family:var(--font-body,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif);font-size:15px;line-height:1.55;color:var(--mcc-fg);position:fixed;z-index:2147483000;display:none}
+.mcc[data-theme=dark]{--mcc-bg:#17141b;--mcc-fg:#f1edf3;--mcc-muted:#b3aab8;--mcc-line:rgba(255,255,255,.14);--mcc-off:rgba(255,255,255,.4);--mcc-soft:rgba(255,255,255,.05)}
 .mcc.is-open{display:block}
-.mcc__panel{background:var(--mcc-bg);border:1px solid var(--mcc-line);box-shadow:0 18px 60px rgba(0,0,0,.28);border-radius:16px;padding:22px 22px 18px;max-height:calc(100vh - 32px);overflow:auto}
+.mcc__panel{background:var(--mcc-bg);border:1px solid var(--mcc-line);box-shadow:0 18px 60px rgba(0,0,0,.28);border-radius:16px;padding:22px 22px 18px;max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow:auto}
 .mcc--box{left:16px;bottom:16px;width:min(440px,calc(100vw - 32px))}
 .mcc--bar{left:0;right:0;bottom:0}
 .mcc--bar .mcc__panel{border-radius:16px 16px 0 0;border-bottom:0;max-width:1180px;margin:0 auto}
@@ -263,7 +265,7 @@ const string Css = """
 .mcc__cat>div{flex:1}
 .mcc__sw{position:relative;flex:none;width:42px;height:24px;margin-top:2px}
 .mcc__sw input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
-.mcc__sw span{position:absolute;inset:0;border-radius:99px;background:var(--mcc-line);transition:background .2s;pointer-events:none}
+.mcc__sw span{position:absolute;inset:0;border-radius:99px;background:var(--mcc-off);transition:background .2s;pointer-events:none}
 .mcc__sw span::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .2s}
 .mcc__sw input:checked+span{background:var(--mcc-accent)}
 .mcc__sw input:checked+span::after{transform:translateX(18px)}
@@ -287,7 +289,7 @@ const string Js = """
   var NAME = 'mcc', root = document.getElementById('mcc'), reopen = document.getElementById('mcc-reopen');
   function read() {
     var m = document.cookie.match(/(?:^|;\s*)mcc=([^;]*)/); if (!m) return null;
-    var p = decodeURIComponent(m[1]).split('|');
+    var p; try { p = decodeURIComponent(m[1]).split('|'); } catch (e) { return null; }   // a mangled cookie = no choice yet
     if (+p[0] !== C.version) return null;
     return p[1] ? p[1].split(',').filter(Boolean) : [];
   }
@@ -310,19 +312,28 @@ const string Js = """
     var s = function (b) { return b ? 'granted' : 'denied'; };
     gtag('consent', 'update', { analytics_storage: s(has('statistik')), ad_storage: s(has('marketing')), ad_user_data: s(has('marketing')), ad_personalization: s(has('marketing')) });
   }
+  // Scripts put in by script run out of order (an external one is async), so a snippet's "load the library, then use it" would
+  // break: they are started one after another, an external one only once the one before it has loaded (or failed).
+  function runInOrder(list) {
+    var old = list.shift(); if (!old) return;
+    var s = document.createElement('script');
+    for (var i = 0; i < old.attributes.length; i++) { var a = old.attributes[i]; if (a.name !== 'type' && a.name !== 'data-consent') s.setAttribute(a.name, a.value); }
+    if (old.type && old.type !== 'text/plain' && !/javascript/i.test(old.type)) s.type = old.type;
+    var next = function () { runInOrder(list); };
+    if (s.src) { s.async = false; s.onload = s.onerror = next; } else s.textContent = old.textContent;
+    old.parentNode.replaceChild(s, old);
+    if (!s.src) next();
+  }
   function inject(html) {
     var box = document.createElement('div'); box.hidden = true; document.body.appendChild(box);
-    box.appendChild(document.createRange().createContextualFragment(html));
+    box.innerHTML = html;   // scripts set this way do not run; runInOrder starts them
+    runInOrder([].slice.call(box.querySelectorAll('script')));
   }
   function activate() {
     C.cats.forEach(function (c) {
       if (!has(c.id) || loaded[c.id]) return; loaded[c.id] = 1;
       if (c.code) inject(c.code);
-      document.querySelectorAll('script[type="text/plain"][data-consent="' + c.id + '"]').forEach(function (old) {
-        var s = document.createElement('script');
-        for (var i = 0; i < old.attributes.length; i++) { var a = old.attributes[i]; if (a.name !== 'type' && a.name !== 'data-consent') s.setAttribute(a.name, a.value); }
-        if (!old.src) s.textContent = old.textContent; old.parentNode.replaceChild(s, old);
-      });
+      runInOrder([].slice.call(document.querySelectorAll('script[type="text/plain"][data-consent="' + c.id + '"]')));
       document.querySelectorAll('[data-consent="' + c.id + '"][data-src]').forEach(load);
     });
     gmode();
@@ -336,13 +347,16 @@ const string Js = """
   function placeholders() {
     document.querySelectorAll('[data-consent][data-src]').forEach(function (el) {
       var id = el.getAttribute('data-consent'); if (has(id) || el.__mccPh) return;
-      var cat = C.cats.filter(function (c) { return c.id === id; })[0] || { label: id };
+      var cat = C.cats.filter(function (c) { return c.id === id; })[0];
       var ph = document.createElement('div'); ph.className = 'mcc-ph';
       var h = el.getAttribute('height'); if (h && /^\d+$/.test(h)) ph.style.minHeight = h + 'px';
-      ph.innerHTML = '<p></p><div><button type="button" data-a="once"></button><button type="button" data-a="always"></button></div>';
+      // "Always allow" only for a category the banner offers: one switched off in the admin cannot be granted (decide() drops it).
+      ph.innerHTML = '<p></p><div><button type="button" data-a="once"></button>' + (cat ? '<button type="button" data-a="always"></button>' : '') + '</div>';
+      cat = cat || { label: id };
       ph.querySelector('p').textContent = tx('phText', C.phText).replace('{host}', host(el.getAttribute('data-src')) || tx('phHost', C.phHost));
       ph.querySelector('[data-a=once]').textContent = tx('phOnce', C.phOnce);
-      ph.querySelector('[data-a=always]').textContent = tx('phAlways', C.phAlways).replace('{cat}', tx('cat.' + id + '.label', cat.label));
+      var always = ph.querySelector('[data-a=always]');
+      if (always) always.textContent = tx('phAlways', C.phAlways).replace('{cat}', tx('cat.' + id + '.label', cat.label));
       ph.addEventListener('click', function (e) {
         var a = e.target.getAttribute && e.target.getAttribute('data-a'); if (!a) return;
         if (a === 'once') load(el); else { decide((granted || []).concat([id])); }
@@ -351,23 +365,43 @@ const string Js = """
     });
   }
   function decide(cats) {
-    granted = cats.filter(function (c, i) { return cats.indexOf(c) === i && C.cats.some(function (x) { return x.id === c; }); });
-    write(granted); close(); activate(); placeholders();
+    var next = cats.filter(function (c, i) { return cats.indexOf(c) === i && C.cats.some(function (x) { return x.id === c; }); });
+    // Taking back a consent whose code already ran: what runs cannot be unloaded, so the page starts again without it.
+    var withdrawn = Object.keys(loaded).some(function (c) { return next.indexOf(c) < 0; });
+    granted = next; write(granted);
+    if (withdrawn) { gmode(); location.reload(); return; }
+    close(); activate(); placeholders();
   }
   var lastFocus = null;
+  function modal() { return root && root.classList.contains('mcc--modal'); }
   function open(detail) {
-    if (!root) return; lastFocus = document.activeElement;
+    if (!root) return;
+    var a = document.activeElement; lastFocus = a && a !== document.body ? a : null;
     root.classList.toggle('is-detail', !!detail);
     root.querySelectorAll('input[data-cat]').forEach(function (i) { i.checked = has(i.getAttribute('data-cat')); });
     root.classList.add('is-open'); if (reopen) reopen.classList.remove('is-on');
-    // Focus moves into the banner only when the visitor opened it; on page load it would just look odd.
-    if (detail) { var f = root.querySelector('input[data-cat]') || root.querySelector('.mcc__btn'); if (f) f.focus({ preventScroll: true }); }
+    // Focus moves into the banner when the visitor opened it, and into the window that dims the page (keyboard users would
+    // otherwise tab through the page behind it); a box or bar on page load leaves the focus where it is.
+    if (detail || modal()) { var f = (detail && root.querySelector('input[data-cat]')) || root.querySelector('.mcc__btn'); if (f) f.focus({ preventScroll: true }); }
   }
   function close() {
     if (!root) return; root.classList.remove('is-open');
     if (reopen && C.reopen) reopen.classList.add('is-on');
     if (lastFocus && lastFocus.focus) try { lastFocus.focus({ preventScroll: true }); } catch (e) { }
   }
+  document.addEventListener('keydown', function (e) {
+    if (!root || !root.classList.contains('is-open')) return;
+    // Escape closes the settings a visitor opened again; a first visit has to choose (closing would decide nothing).
+    if (e.key === 'Escape' && granted) { e.preventDefault(); close(); return; }
+    if (e.key !== 'Tab' || !modal()) return;
+    // The window keeps the focus inside while it is open.
+    var f = [].slice.call(root.querySelectorAll('input:not([disabled]),button,a[href]')).filter(function (x) { return x.offsetParent !== null; });
+    if (!f.length) return;
+    var first = f[0], last = f[f.length - 1];
+    if (!root.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+    else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
   if (root) root.addEventListener('click', function (e) {
     var b = e.target.closest && e.target.closest('[data-mcc]'); if (!b) return;
     var a = b.getAttribute('data-mcc');
@@ -378,17 +412,17 @@ const string Js = """
   });
   if (reopen) reopen.addEventListener('click', function () { open(true); });
   document.addEventListener('click', function (e) {
-    var t = e.target.closest && e.target.closest('[data-cookie-settings],a[href="#cookie-einstellungen"]');
+    var t = e.target.closest && e.target.closest('[data-cookie-settings],a[href$="#cookie-einstellungen"]');
     if (t) { e.preventDefault(); open(true); }
   });
-  window.MatConsent = { has: has, open: function () { open(true); }, reset: function () { granted = null; document.cookie = NAME + '=;path=/;max-age=0'; open(false); }, categories: function () { return (granted || []).slice(); } };
+  window.MatConsent = { has: has, open: function () { open(true); }, reset: function () { granted = null; document.cookie = NAME + '=;path=/;max-age=0'; if (Object.keys(loaded).length) { gmode(); location.reload(); } else open(false); }, categories: function () { return (granted || []).slice(); } };
   // White text on a light accent (gold, pastel) is unreadable: pick dark text when the accent is bright.
   function contrast() {
     var probe = root && root.querySelector('.mcc__btn'); if (!probe) return;
     var m = getComputedStyle(probe).backgroundColor.match(/\d+(\.\d+)?/g); if (!m) return;
     var l = function (v) { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); };
     var lum = .2126 * l(+m[0]) + .7152 * l(+m[1]) + .0722 * l(+m[2]);
-    if (lum > .4) document.documentElement.style.setProperty('--mcc-on', '#1b1b1b');
+    if (lum > .179) document.documentElement.style.setProperty('--mcc-on', '#1b1b1b');
   }
   function start() {
     translate();
@@ -398,6 +432,7 @@ const string Js = """
     else open(false);
     if (/[?&]cookie-vorschau\b/.test(location.search) || location.hash === '#cookie-einstellungen') open(true);
   }
+  window.addEventListener('hashchange', function () { if (location.hash === '#cookie-einstellungen') open(true); });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
 """;
@@ -445,7 +480,7 @@ if (Active(cfg0))
     sb.Append("<div class='mcc__btns'><button type='button' class='mcc__btn' data-mcc='reject' data-mcc-t='reject'>" + Enc(V("reject")) + "</button>" +
         "<button type='button' class='mcc__btn' data-mcc='accept' data-mcc-t='accept'>" + Enc(V("accept")) + "</button>" +
         (cats.Count > 0 ? "<button type='button' class='mcc__btn mcc__btn--link' data-mcc='settings' data-mcc-t='settings'>" + Enc(V("settings")) + "</button>" +
-            "<button type='button' class='mcc__btn mcc__btn--link' data-mcc='save' data-mcc-t='save'>" + Enc(V("save")) + "</button>" : "") + "</div>");
+            "<button type='button' class='mcc__btn' data-mcc='save' data-mcc-t='save'>" + Enc(V("save")) + "</button>" : "") + "</div>");
     sb.Append("</div></div>");
     sb.Append("<button type='button' id='mcc-reopen' class='mcc-reopen' aria-label='" + Enc(V("reopenLabel")) + "' title='" + Enc(V("reopenLabel")) + "'>" +
         "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M8 13v.01'/><path d='M12 17v.01'/><path d='M12 12v.01'/><path d='M16 14v.01'/><path d='M11 8v.01'/><path d='M13.148 3.476l2.667 1.104a4 4 0 0 0 4.656 6.14l.053 .132a3 3 0 0 1 0 2.296q -.745 1.18 -1.024 1.852q -.283 .684 -.66 2.216a3 3 0 0 1 -1.624 1.623q -1.572 .394 -2.216 .661q -.712 .295 -1.852 1.024a3 3 0 0 1 -2.296 0q -1.115 -.729 -1.852 -1.024q -.735 -.305 -2.216 -.66a3 3 0 0 1 -1.623 -1.624q -.39 -1.542 -.661 -2.216q -.271 -.676 -1.024 -1.852a3 3 0 0 1 0 -2.296q .73 -1.11 1.024 -1.852q .29 -.73 .66 -2.216a3 3 0 0 1 1.624 -1.623q 1.501 -.364 2.216 -.661q .647 -.268 1.852 -1.024a3 3 0 0 1 2.296 0'/></svg></button>");
@@ -505,8 +540,9 @@ AddAdminPage("cookie-consent", req =>
             Save(db, cfg);
             req.Log("Cookie-Banner: alle Besucher werden erneut gefragt (Version " + I(cfg, "version", 1) + ").");
         }
-        // The banner is built when plugins run, so a saved change only reaches the site after a re-run.
-        req.Service<PluginRunner>()?.RunAllAsync().GetAwaiter().GetResult();
+        // The banner is built when the plugin runs, so a saved change reaches the site after a re-run of THIS plugin (not all of them).
+        var self = db.Plugins.FirstOrDefault(p => p.Key == "cookie-consent");
+        if (self != null) req.Service<PluginRunner>()?.ReloadAsync(self.Id).GetAwaiter().GetResult();
         return "";
     }
 
@@ -528,6 +564,8 @@ AddAdminPage("cookie-consent", req =>
     sb.Append(Active(cfg)
         ? req.Ui.Alert((on.Count > 0 ? TF("cc.active", string.Join(", ", on), I(cfg, "version", 1)) : TF("cc.activeNone", I(cfg, "version", 1))) + saved, "success")
         : req.Ui.Alert(T("cc.hidden") + saved, "info"));
+    // The core writes its own GA snippet into <head> ahead of every plugin: nothing here can hold it back.
+    if (!string.IsNullOrWhiteSpace(db.SiteSettings.FirstOrDefault(x => x.Key == "analytics.ga4")?.Value)) sb.Append(req.Ui.Alert(T("cc.ga"), "warning"));
 
     var cats = new StringBuilder();
     foreach (var c in Optional)

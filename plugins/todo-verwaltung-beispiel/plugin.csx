@@ -1,101 +1,99 @@
 using System.Text;
 using System.Text.Json.Nodes;
 
-Log("Todo-Plugin geladen.");
-AddAdminMenu("Todos", "/admin/plugin/todos", "ti-checklist");
+// Todo-Verwaltung — the example of a script plugin on the older PluginContext API: an admin page, a block and operations, all on
+// ONE settings row ("plugin.todos"). What it shows on purpose:
+//   * every text in German AND English: one table of (key, German, English); Plugin.Strings hands it to the host, which translates
+//     the menu label and the block's name in the editor. A plugin text in one language only is a bug.
+//   * admin forms through req.Ui.Form / req.Ui.ActionButton — they carry the antiforgery token. A hand-written <form> does not,
+//     and the back office refuses its POST.
+//   * ONE lock for every write (admin page and operations alike), so two writers never lose each other's change. It is a string
+//     literal: the script runs again on every reload, and an object created here would exist once per run and lock nothing.
 
-JsonArray Load(PluginRequest req)
+(string Key, string De, string En)[] TodoRows =
 {
-    var db = req.Service<AppDbContext>();
-    var s = db.SiteSettings.FirstOrDefault(x => x.Key == "plugin.todos");
-    if (s == null || string.IsNullOrWhiteSpace(s.Value)) return new JsonArray();
-    try { return JsonNode.Parse(s.Value) as JsonArray ?? new JsonArray(); } catch { return new JsonArray(); }
-}
-void Save(PluginRequest req, JsonArray todos)
-{
-    var db = req.Service<AppDbContext>();
-    var s = db.SiteSettings.FirstOrDefault(x => x.Key == "plugin.todos");
-    if (s == null) db.SiteSettings.Add(new SiteSetting { Key = "plugin.todos", Value = todos.ToJsonString() });
-    else s.Value = todos.ToJsonString();
-    db.SaveChanges();
-}
+    ("todo.nav", "Todos", "Todos"),
+    ("todo.block.name", "Todo-Liste", "Todo list"),
+    ("todo.block.desc", "Zeigt die offenen Todos (Beispiel-Plugin).", "Shows the open todos (example plugin)."),
+    ("todo.block.heading", "Offene Todos", "Open todos"),
+    ("todo.block.none", "Keine offenen Todos.", "No open todos."),
+    ("todo.sub", "Beispiel-Plugin: eine einfache Aufgabenliste.", "Example plugin: a simple task list."),
+    ("todo.new", "Neues Todo", "New todo"),
+    ("todo.add", "Hinzufügen", "Add"),
+    ("todo.list", "Liste", "List"),
+    ("todo.done", "Erledigt", "Done"),
+    ("todo.reopen", "Wieder öffnen", "Reopen"),
+    ("todo.delete", "Löschen", "Delete"),
+    ("todo.deleteConfirm", "Dieses Todo löschen?", "Delete this todo?"),
+    ("todo.empty", "Noch keine Todos.", "No todos yet."),
+};
+var TodoDe = TodoRows.ToDictionary(r => r.Key, r => r.De);
+var TodoEn = TodoRows.ToDictionary(r => r.Key, r => r.En);
+Plugin.Strings("de", TodoDe);
+Plugin.Strings("en", TodoEn);
+// The request's language: the admin's choice in the back office, the page's language on the site.
+string T(string key) => (System.Globalization.CultureInfo.CurrentUICulture.Name.StartsWith("de") ? TodoDe : TodoEn).TryGetValue(key, out var v) ? v : key;
 string Enc(string? s) => System.Net.WebUtility.HtmlEncode(s ?? "");
+
+Log("Todo-Plugin geladen.");
+AddAdminMenu("todo.nav", "/admin/plugin/todos", "ti-checklist");
 
 AddAdminPage("todos", req =>
 {
-    var todos = Load(req);
+    var db = req.Service<AppDbContext>();
     if (req.IsPost)
     {
-        var action = req.F("action");
+        var action = req.Action;
         var id = int.TryParse(req.F("id"), out var pid) ? pid : 0;
-        if (action == "add")
+        lock (TodoGate())
         {
-            var text = req.F("text").Trim();
-            if (text.Length > 0)
+            var todos = LoadDb(db);
+            if (action == "add")
             {
-                int max = 0;
-                foreach (var t in todos) { var v = t?["id"]?.GetValue<int>() ?? 0; if (v > max) max = v; }
-                todos.Add(new JsonObject { ["id"] = max + 1, ["text"] = text, ["done"] = false });
+                var text = req.F("text").Trim();
+                if (CheckText(text) == null)
+                    todos.Add(new JsonObject { ["id"] = todos.Select(IdOf).DefaultIfEmpty(0).Max() + 1, ["text"] = text, ["done"] = false });
             }
+            else if (todos.FirstOrDefault(x => IdOf(x) == id) is JsonObject t)
+            {
+                if (action == "toggle") t["done"] = !DoneOf(t);
+                else if (action == "delete") todos.Remove(t);
+            }
+            SaveDb(db, todos);
         }
-        else if (action == "toggle")
-        {
-            foreach (var t in todos)
-                if ((t?["id"]?.GetValue<int>() ?? -1) == id)
-                    t!["done"] = !(t["done"]?.GetValue<bool>() ?? false);
-        }
-        else if (action == "delete")
-        {
-            JsonNode? rem = null;
-            foreach (var t in todos) if ((t?["id"]?.GetValue<int>() ?? -1) == id) rem = t;
-            if (rem != null) todos.Remove(rem);
-        }
-        Save(req, todos);
         Log($"Todo: {action} (id {id})");
-        return "";
+        return "";   // the host answers a POST with a redirect back to the page (a reload does not send it again)
     }
 
     var sb = new StringBuilder();
-    // Topbar already shows the plugin title ("Todos") — no duplicate <h1> here.
-    sb.Append("<div class='page-head'><p class='muted'>Beispiel-Plugin: einfache Aufgabenliste.</p></div>");
-    sb.Append("<div class='card'><form method='post' class='form-row' style='align-items:end;'><input type='hidden' name='action' value='add'/>");
-    sb.Append("<div class='form-field' style='flex:1;'><label>Neues Todo</label><input name='text' required/></div>");
-    sb.Append("<div><button class='btn' type='submit'>Hinzufügen</button></div></form>");
-    sb.Append("<div class='block-list' style='margin-top:16px;'>");
-    int count = 0;
-    foreach (var t in todos)
+    // The top bar already shows the plugin's title ("Todos") — no second heading here.
+    sb.Append(req.Ui.PageHead(T("todo.sub")));
+    sb.Append(req.Ui.Card(req.Ui.Form(
+        "<div class='form-row' style='align-items:end'><div class='form-field' style='flex:1'><label for='todo-text'>" + Enc(T("todo.new")) + "</label>" +
+        "<input id='todo-text' name='text' maxlength='500' required></div><div><button class='btn' type='submit'>" + Enc(T("todo.add")) + "</button></div></div>",
+        new Dictionary<string, string> { ["action"] = "add" })));
+    var rows = new StringBuilder();
+    foreach (var t in LoadDb(db))
     {
-        count++;
-        var id = t?["id"]?.GetValue<int>() ?? 0;
-        var text = Enc(t?["text"]?.GetValue<string>());
-        var done = t?["done"]?.GetValue<bool>() ?? false;
-        var style = done ? "text-decoration:line-through;color:#999;" : "";
-        sb.Append("<div class='block-item'>");
-        sb.Append($"<form method='post' class='inline-form'><input type='hidden' name='action' value='toggle'/><input type='hidden' name='id' value='{id}'/><button class='btn btn-sm btn-ghost' type='submit'>{(done ? "☑" : "☐")}</button></form>");
-        sb.Append($"<div class='b-info' style='flex:1;'><div class='b-type' style='{style}'>{text}</div></div>");
-        sb.Append($"<form method='post' class='inline-form'><input type='hidden' name='action' value='delete'/><input type='hidden' name='id' value='{id}'/><button class='btn btn-sm btn-danger' type='submit'>✕</button></form>");
-        sb.Append("</div>");
+        var f = new Dictionary<string, string> { ["id"] = IdOf(t).ToString() };
+        var done = DoneOf(t);
+        rows.Append("<tr><td>" + (done ? "<s class='muted'>" + Enc(TextOf(t)) + "</s>" : Enc(TextOf(t))) + "</td><td><div class='actions'>" +
+            req.Ui.ActionButton(T(done ? "todo.reopen" : "todo.done"), new Dictionary<string, string>(f) { ["action"] = "toggle" }, "btn-ghost") +
+            req.Ui.ActionButton(T("todo.delete"), new Dictionary<string, string>(f) { ["action"] = "delete" }, "btn-danger", T("todo.deleteConfirm")) +
+            "</div></td></tr>");
     }
-    if (count == 0) sb.Append("<p class='muted'>Noch keine Todos.</p>");
-    sb.Append("</div></div>");
+    if (rows.Length == 0) rows.Append("<tr><td colspan='2' class='muted'>" + Enc(T("todo.empty")) + "</td></tr>");
+    sb.Append(req.Ui.Card("<table class='data'><tbody>" + rows + "</tbody></table>", T("todo.list")));
     return sb.ToString();
 });
 
-AddBlock("todo-list", "Todo-Liste", "Zeigt offene Todos (Todo-Plugin).", req =>
+AddBlock("todo-list", "todo.block.name", "todo.block.desc", req =>
 {
-    var todos = Load(req);
-    var sb = new StringBuilder();
-    sb.Append("<section class='section'><div class='container'><h2>Offene Todos</h2><ul>");
-    int open = 0;
-    foreach (var t in todos)
-    {
-        if (t?["done"]?.GetValue<bool>() ?? false) continue;
-        open++;
-        sb.Append("<li>" + Enc(t?["text"]?.GetValue<string>()) + "</li>");
-    }
-    if (open == 0) sb.Append("<li>Keine offenen Todos 🎉</li>");
-    sb.Append("</ul></div></section>");
-    return sb.ToString();
+    var open = LoadDb(req.Service<AppDbContext>()).Where(t => !DoneOf(t)).ToList();
+    var sb = new StringBuilder("<section class='section'><div class='container'><h2>" + Enc(T("todo.block.heading")) + "</h2>");
+    if (open.Count == 0) sb.Append("<p>" + Enc(T("todo.block.none")) + "</p>");
+    else sb.Append("<ul>" + string.Concat(open.Select(t => "<li>" + Enc(TextOf(t)) + "</li>")) + "</ul>");
+    return sb.Append("</div></section>").ToString();
 });
 
 // ---- operations: the same list for the cloud, MCP and the site's AI assistant -------------------------------------------------

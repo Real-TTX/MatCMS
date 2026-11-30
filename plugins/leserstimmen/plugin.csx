@@ -7,9 +7,8 @@ using Microsoft.Extensions.DependencyInjection;
 // cards, a quote carousel, a list or a ticker, with a submission form, an average, moderation in the admin
 // and a mail notification on new reviews.
 //
-// Its own key on purpose: MatCMS seeds a plugin "bewertungen" and rewrites that one's code on every
-// start, so an improved version under the same key would silently be reverted by the next restart.
-// Storage is its own too (SiteSettings "plugin.leserstimmen.<collection>") so the two never mix.
+// Its own key on purpose: "bewertungen" (the plugin MatCMS once seeded) still exists on many sites with other code and another
+// block, so the two must never meet under one key. Storage is its own too (SiteSettings "plugin.leserstimmen.<collection>") so the two never mix.
 //
 // Configuration (Plugins → Leserstimmen → Konfiguration, all optional):
 //   autoPublish = true      publish without moderation
@@ -158,20 +157,24 @@ string UrlHost(string u)
     ("ls.thanks.sie", "Vielen Dank für Ihre Bewertung!", "Thank you for your review!"),
     ("ls.thanks.du", "Danke für deine Bewertung!", "Thanks for your review!"),
     ("ls.later.sie", "Sie erscheint nach einer kurzen Prüfung.", "It will appear after a short check."),
-    ("ls.later.du", "Sie erscheint, sobald ich sie freigegeben habe.", "It will appear as soon as I have approved it."),
+    ("ls.later.du", "Sie erscheint, sobald ich sie freigegeben habe.", "It will appear after a short check."),
     ("ls.empty.sie", "Noch keine Bewertungen – seien Sie die oder der Erste!", "No reviews yet – be the first!"),
     ("ls.empty.du", "Noch keine Stimmen – sei die oder der Erste!", "No reviews yet – be the first!"),
-    ("ls.slider", "Stimmen, zum Blättern wischen", "Reviews, swipe to browse"),
+    ("ls.emptyNoForm", "Noch keine Stimmen.", "No reviews yet."),
+    ("ls.slider", "Stimmen", "Reviews"),
+    ("ls.carousel", "Karussell", "carousel"),
+    ("ls.slideRole", "Stimme", "review"),
+    ("ls.pause", "Anhalten", "Pause"),
     ("ls.prev", "Vorherige Stimme", "Previous review"),
     ("ls.next", "Nächste Stimme", "Next review"),
-    ("ls.slide", "Stimme {0}", "Review {0}"),
+    ("ls.slide", "Stimme {0} von {1}", "Review {0} of {1}"),
     ("ls.symLabel", "{0} von 5 {1}", "{0} out of 5 {1}"),
-    ("ls.n.stern.1", "Stern", "star"), ("ls.n.stern.n", "Sterne", "stars"),
-    ("ls.n.herz.1", "Herz", "heart"), ("ls.n.herz.n", "Herzen", "hearts"),
-    ("ls.n.punkt.1", "Punkt", "dot"), ("ls.n.punkt.n", "Punkte", "dots"),
-    ("ls.n.flamme.1", "Flamme", "flame"), ("ls.n.flamme.n", "Flammen", "flames"),
+    ("ls.n.stern.1", "Stern", "star"), ("ls.n.stern.n", "Sterne", "stars"), ("ls.n.stern.d", "Sternen", "stars"),
+    ("ls.n.herz.1", "Herz", "heart"), ("ls.n.herz.n", "Herzen", "hearts"), ("ls.n.herz.d", "Herzen", "hearts"),
+    ("ls.n.punkt.1", "Punkt", "dot"), ("ls.n.punkt.n", "Punkte", "dots"), ("ls.n.punkt.d", "Punkten", "dots"),
+    ("ls.n.flamme.1", "Flamme", "flame"), ("ls.n.flamme.n", "Flammen", "flames"), ("ls.n.flamme.d", "Flammen", "flames"),
     ("ls.formTitle.sie", "Ihre Bewertung abgeben", "Submit your review"),
-    ("ls.formTitle.du", "Deine Bewertung", "Your review"),
+    ("ls.formTitle.du", "Deine Bewertung", "Leave a review"),
     ("ls.name.sie", "Name", "Name"),
     ("ls.name.du", "Name oder Account", "Name or account"),
     ("ls.namePh.sie", "Ihr Name", "Your name"),
@@ -186,7 +189,7 @@ string UrlHost(string u)
     ("ls.optional", "(optional)", "(optional)"),
     ("ls.linkPh", "Instagram, Blog, Shop …", "Instagram, blog, shop …"),
     ("ls.text.sie", "Ihre Bewertung", "Your review"),
-    ("ls.text.du", "Deine Bewertung", "Your review"),
+    ("ls.text.du", "Dein Text", "Your review"),
     ("ls.textPh.sie", "Was hat Ihnen gefallen?", "What did you like?"),
     ("ls.textPh.du", "Wie hat es dir gefallen?", "How did you like it?"),
     ("ls.button", "Bewertung absenden", "Submit review"),
@@ -296,11 +299,13 @@ string SymPath(string sym) => sym switch
     _ => "M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.5l-5.9 3.1 1.2-6.5L2.5 9.5l6.6-.9z"
 };
 string Svg(string sym) => "<svg viewBox='0 0 24 24' aria-hidden='true' focusable='false'><path d='" + SymPath(sym) + "'/></svg>";
-string Noun(string sym, int n) => T("ls.n." + (sym is "flamme" or "herz" or "punkt" ? sym : "stern") + (n == 1 ? ".1" : ".n"));
-string Symbols(int r, string sym)
+// The symbol's noun: ".1" one, ".n" several, ".d" several after "von" (German dative: "4 von 5 Sternen").
+string Noun(string sym, int n, bool dative = false) => T("ls.n." + (sym is "flamme" or "herz" or "punkt" ? sym : "stern") + (n == 1 ? ".1" : dative ? ".d" : ".n"));
+// decorative: the number is written beside it (the average), so a screen reader would hear it twice.
+string Symbols(int r, string sym, bool decorative = false)
 {
     if (sym == "keine" || r < 1) return "";
-    var sb = new StringBuilder("<span class='mls-sym' role='img' aria-label='" + Enc(T("ls.symLabel", r, Noun(sym, 5))) + "'>");
+    var sb = new StringBuilder("<span class='mls-sym'" + (decorative ? " aria-hidden='true'>" : " role='img' aria-label='" + Enc(T("ls.symLabel", r, Noun(sym, 5, dative: true))) + "'>"));
     for (int i = 1; i <= 5; i++) sb.Append("<span class='" + (i <= r ? "on" : "off") + "'>" + Svg(sym) + "</span>");
     return sb.Append("</span>").ToString();
 }
@@ -311,11 +316,19 @@ string Symbols(int r, string sym)
 // no valid token.
 ITimeLimitedDataProtector Protector(IServiceProvider sp) =>
     sp.GetRequiredService<IDataProtectionProvider>().CreateProtector("MatCMS.Plugin.Leserstimmen.v1").ToTimeLimitedDataProtector();
-string IssueToken(IServiceProvider sp) =>
-    Protector(sp).Protect(DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(), TimeSpan.FromDays(7));
-bool TokenOk(IServiceProvider sp, string token)
+// The token also names the collection its block shows, so a script cannot take one token and fill collections of its own
+// choosing (every new name would be a new settings row). A token from before 1.6 carries the time alone; it is still taken
+// for a collection that exists already, until it runs out.
+string IssueToken(IServiceProvider sp, string store) =>
+    Protector(sp).Protect(DateTimeOffset.UtcNow.ToUnixTimeSeconds() + "|" + store, TimeSpan.FromDays(7));
+bool TokenOk(IServiceProvider sp, string token, string store, Func<bool> exists)
 {
-    try { return long.TryParse(Protector(sp).Unprotect(token ?? ""), out var t) && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - t >= MinSeconds; }
+    try
+    {
+        var parts = Protector(sp).Unprotect(token ?? "").Split('|');
+        if (!long.TryParse(parts[0], out var t) || DateTimeOffset.UtcNow.ToUnixTimeSeconds() - t < MinSeconds) return false;
+        return parts.Length > 1 ? parts[1] == store : exists();
+    }
     catch { return false; }
 }
 
@@ -485,6 +498,7 @@ const string DesignCss = """
 @media(max-width:700px){.mls-c--row{grid-template-columns:1fr}.mls-c--row blockquote,.mls-c--row figcaption{grid-column:1;grid-row:auto}}
 .mls-slider{max-width:820px;margin:0 auto 44px}
 .mls-slider__track{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scroll-behavior:smooth;scrollbar-width:none;outline:none}
+.mls-slider__track:focus-visible{outline:2px solid var(--mls-accent);outline-offset:4px;border-radius:calc(var(--mls-radius) + 8px)}
 .mls-slider__track::-webkit-scrollbar{display:none}
 .mls-c--slide{flex:0 0 100%;scroll-snap-align:center;margin:0;text-align:center;padding:44px 40px 30px;border-radius:calc(var(--mls-radius) + 8px)}
 .mls-c--slide:hover{transform:none;box-shadow:none}
@@ -495,17 +509,26 @@ const string DesignCss = """
 .mls-slider__nav{display:flex;align-items:center;justify-content:center;gap:14px;margin-top:18px}
 .mls-slider__btn{width:40px;height:40px;border-radius:50%;border:1px solid var(--mls-line);background:var(--mls-card);color:var(--mls-head);font-size:22px;line-height:1;cursor:pointer}
 .mls-slider__btn:hover{border-color:var(--mls-accent);color:var(--mls-accent)}
-.mls-slider__dots{display:flex;gap:8px}
-.mls-slider__dots button{width:9px;height:9px;padding:0;border-radius:50%;border:0;background:var(--mls-off);cursor:pointer;transition:transform .2s,background .2s}
-.mls-slider__dots button[aria-current]{background:var(--mls-accent);transform:scale(1.35)}
+.mls-slider__dots{display:flex;gap:0}
+/* a dot is a 24 px target with the 9 px dot drawn inside */
+.mls-slider__dots button{width:24px;height:24px;padding:0;border:0;background:none;cursor:pointer;display:grid;place-items:center}
+.mls-slider__dots button::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--mls-off);transition:transform .2s,background .2s}
+.mls-slider__dots button:focus-visible{outline:2px solid var(--mls-accent);outline-offset:-2px;border-radius:50%}
+.mls-slider__dots button[aria-current]::before{background:var(--mls-accent);transform:scale(1.35)}
 .mls-marquee{overflow:hidden;margin:0 -24px 44px;-webkit-mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent);mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent)}
 .mls-marquee__track{display:flex;gap:22px;width:max-content;animation:mls-tick var(--mls-dur,40s) linear infinite}
 .mls-marquee__dup{display:contents}
-.mls-marquee:hover .mls-marquee__track{animation-play-state:paused}
+.mls-marquee:hover .mls-marquee__track,.mls-marquee:focus-within .mls-marquee__track,.mls-marquee.is-paused .mls-marquee__track{animation-play-state:paused}
+/* moving content needs a way to stop it (WCAG 2.2.2): hover and keyboard focus pause it, this button (outside the faded edges) stops it for touch too */
+.mls-ticker .mls-marquee{margin-bottom:10px}
+.mls-marquee__pause{margin:0 0 44px auto;width:32px;height:32px;border-radius:50%;border:1px solid var(--mls-line);background:var(--mls-card);color:var(--mls-head);display:grid;place-items:center;cursor:pointer;padding:0}
+.mls-marquee__pause svg{width:14px;height:14px;fill:currentColor}.mls-marquee__pause [data-play],.mls-marquee__pause[aria-pressed=true] [data-stop]{display:none}.mls-marquee__pause[aria-pressed=true] [data-play]{display:block}
+.mls-marquee__pause:focus-visible{outline:2px solid var(--mls-accent);outline-offset:2px}
 .mls-c--tick{width:340px;flex:none;margin:0}
 .mls-c--tick blockquote{display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}
 @keyframes mls-tick{to{transform:translateX(calc(-50% - 11px))}}
-@media(prefers-reduced-motion:reduce){.mls-marquee{overflow-x:auto}.mls-marquee__track{animation:none}.mls-marquee__dup{display:none}.mls-c{transition:none}}
+@media(prefers-reduced-motion:reduce){.mls-marquee{overflow-x:auto}.mls-marquee__track{animation:none}.mls-marquee__dup,.mls-marquee__pause{display:none}.mls-ticker .mls-marquee{margin-bottom:44px}.mls-c{transition:none}.mls-slider__track{scroll-behavior:auto}}
+.mls-vh{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 """;
 const string SliderJs = """
 (function(){if(window.__mlsSlider)return;window.__mlsSlider=1;
@@ -516,9 +539,13 @@ function mark(){dots.forEach(function(d,j){if(j===i)d.setAttribute('aria-current
 tr.addEventListener('scroll',function(){var k=Math.round(tr.scrollLeft/Math.max(1,tr.clientWidth));if(k!==i){i=k;mark();}},{passive:true});
 root.querySelectorAll('[data-dir]').forEach(function(b){b.addEventListener('click',function(){go(i+ +b.getAttribute('data-dir'));});});
 dots.forEach(function(d,j){d.addEventListener('click',function(){go(j);});});
-function start(){if(rm||n<2)return;stop();t=setInterval(function(){go(i+1);},7000);}function stop(){if(t)clearInterval(t);t=null;}
-root.addEventListener('mouseenter',stop);root.addEventListener('mouseleave',start);root.addEventListener('focusin',stop);start();}
-function scan(){document.querySelectorAll('[data-mls-slider]').forEach(init);}
+function start(){if(rm||n<2||held)return;stop();t=setInterval(function(){go(i+1);},7000);}function stop(){if(t)clearInterval(t);t=null;}
+// Turning on its own stops for good once the visitor takes over (a touch, a click, the keyboard): a swipe must not be yanked on.
+var held=false;function hold(){held=true;stop();}
+root.addEventListener('mouseenter',stop);root.addEventListener('mouseleave',start);root.addEventListener('focusin',hold);root.addEventListener('pointerdown',hold);root.addEventListener('touchstart',hold,{passive:true});start();}
+// The ticker's pause button.
+function pause(b){if(b.__mls)return;b.__mls=1;b.addEventListener('click',function(){var on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',on?'true':'false');var m=b.parentNode.querySelector('.mls-marquee');if(m)m.classList.toggle('is-paused',on);});}
+function scan(){document.querySelectorAll('[data-mls-slider]').forEach(init);document.querySelectorAll('[data-mls-pause]').forEach(pause);}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',scan);else scan();})();
 """;
 
@@ -528,10 +555,12 @@ AddPublicPage("leserstimmen", req =>
     if (!req.IsPost) return "";
     // Spam is dropped silently — the visitor still sees the thank-you, so a bot learns nothing.
     if (!string.IsNullOrWhiteSpace(req.F("website"))) return "";
-    if (!TokenOk(req.Services, req.F("t"))) return "";
-
     var store = Slug(req.F("store"));
-    var name = (req.F("name") ?? "").Trim();
+    var db = req.Service<AppDbContext>();
+    if (!TokenOk(req.Services, req.F("t"), store, () => db.SiteSettings.Any(x => x.Key == Prefix + store))) return "";
+
+    // A name is one line: no line breaks or other control characters (it also goes into the mail's subject).
+    var name = new string((req.F("name") ?? "").Where(c => !char.IsControl(c)).ToArray()).Trim();
     var text = (req.F("text") ?? "").Trim().Replace("\r\n", "\n");
     var email = (req.F("email") ?? "").Trim();
     var link = SafeUrl(req.F("link"));
@@ -544,7 +573,6 @@ AddPublicPage("leserstimmen", req =>
     if (text.Length > 3000) text = text.Substring(0, 3000);
     if (email.Length > 200 || !email.Contains('@')) email = "";
 
-    var db = req.Service<AppDbContext>();
     var auto = AutoPublish();
     lock (Gate())
     {
@@ -612,7 +640,11 @@ AddBlock("leserstimmen", "ls.block.name", "ls.block.desc", req =>
     var shown = Load(db, store).Where(Approved).ToList();
     shown.Sort((a, b) => string.CompareOrdinal(S(b, "date"), S(a, "date")));
 
-    var id = "mls-" + store;   // anchor + id prefix: two blocks on one page must not share radio ids
+    var id = "mls-" + store;
+    // The form fields' ids: a list block and a form block of the same collection often stand on one page, and a label must find
+    // ITS field (with one prefix per collection, a click on the second form's stars ticked the first one's).
+    var fid = id + "-" + Guid.NewGuid().ToString("N")[..6];
+    var showForm = D("showForm", "ja") == "ja";
     var sb = new StringBuilder();
     var cls = "mls" + (layout != "karten" ? " mls--" + layout : "") + (look != "template" ? " mls--" + look : "");
     sb.Append("<section class='section'><div class='" + cls + "' id='" + id + "' style='--mls-cols:" + cols + "'>");
@@ -625,10 +657,11 @@ AddBlock("leserstimmen", "ls.block.name", "ls.block.desc", req =>
         var avg = rated.Average(n => (double)Rating(n));
         var avgText = avg.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
         if (ReqLang() == "de") avgText = avgText.Replace(".", ",");
-        sb.Append("<p class='mls-avg'>" + Symbols((int)Math.Round(avg), sym) +
+        sb.Append("<p class='mls-avg'>" + Symbols((int)Math.Round(avg, MidpointRounding.AwayFromZero), sym, decorative: true) +
             string.Format(Enc(T("ls.avg")), "<strong>" + avgText + "</strong>", Enc(T(rated.Count == 1 ? "ls.votes.1" : "ls.votes.n", rated.Count))) + "</p>");
     }
-    if (req.Q("leserstimme") == "danke")
+    // Only in the block whose form was sent (the return address names its collection; an older one names none).
+    if (req.Q("leserstimme") == "danke" && showForm && (req.Q("s").Length == 0 || req.Q("s") == store))
         sb.Append("<div class='mls-ok' role='status'>" + Enc(TA(du, "ls.thanks")) +
             (AutoPublish() ? "" : " " + Enc(TA(du, "ls.later"))) + "</div>" +
             // The redirect cannot carry a #fragment (the endpoint refuses such a return URL), so the
@@ -636,7 +669,7 @@ AddBlock("leserstimmen", "ls.block.name", "ls.block.desc", req =>
             "<script>document.currentScript.previousElementSibling.scrollIntoView({block:'center'});</script>");
 
     if (shown.Count == 0)
-        sb.Append("<p class='mls-empty'>" + Enc(TA(du, "ls.empty")) + "</p>");
+        sb.Append("<p class='mls-empty'>" + Enc(showForm ? TA(du, "ls.empty") : T("ls.emptyNoForm")) + "</p>");
     else if (layout == "karten")
     {
         sb.Append("<div class='mls-list'>");
@@ -654,18 +687,19 @@ AddBlock("leserstimmen", "ls.block.name", "ls.block.desc", req =>
     else
     {
         // One card markup for the newer designs: quote mark, text, then who (initial, name, date/link) and rating.
-        string Card(JsonNode n, string extra)
+        string Card(JsonNode n, string extra, string attrs = "")
         {
             var link = SafeUrl(S(n, "link"));
             var date = DateTime.TryParse(S(n, "date"), null, System.Globalization.DateTimeStyles.RoundtripKind, out var dt) ? Month(dt) : "";
             var nm = S(n, "name").Trim();
             var bare = nm.TrimStart('@').Trim();
-            var initial = bare.Length > 0 ? bare.Substring(0, 1).ToUpperInvariant() : "?";
-            var hue = Math.Abs(nm.Aggregate(17, (h, ch) => unchecked(h * 31 + ch))) % 360;
+            // The first LETTER: an emoji or another character outside the basic plane is two chars, never cut in half.
+            var initial = bare.Length == 0 ? "?" : bare.Substring(0, char.IsHighSurrogate(bare[0]) && bare.Length > 1 ? 2 : 1).ToUpperInvariant();
+            var hue = (int)((uint)nm.Aggregate(17, (h, ch) => unchecked(h * 31 + ch)) % 360);   // (Math.Abs of int.MinValue throws)
             var meta = new List<string>();
             if (date.Length > 0) meta.Add(date);
             if (link.Length > 0) meta.Add("<a href='" + Enc(link) + "' target='_blank' rel='nofollow ugc noopener'>" + Enc(UrlHost(link)) + " ↗</a>");
-            return "<figure class='mls-c" + extra + "'><span class='mls-c__q' aria-hidden='true'>“</span>" +
+            return "<figure class='mls-c" + extra + "'" + attrs + "><span class='mls-c__q' aria-hidden='true'>“</span>" +
                 (layout == "zitat" ? Symbols(Rating(n), sym) : "") +
                 "<blockquote>" + Enc(S(n, "text")).Replace("\n", "<br>") + "</blockquote>" +
                 "<figcaption><span class='mls-c__av' style='--h:" + hue + "' aria-hidden='true'>" + Enc(initial) + "</span>" +
@@ -686,13 +720,15 @@ AddBlock("leserstimmen", "ls.block.name", "ls.block.desc", req =>
         }
         else if (layout == "zitat")
         {
-            sb.Append("<div class='mls-slider' data-mls-slider><div class='mls-slider__track' tabindex='0' aria-label='" + Enc(T("ls.slider")) + "'>");
-            foreach (var n in shown) sb.Append(Card(n, " mls-c--slide"));
+            // A carousel in the WAI pattern: a named region, each slide a group "Stimme 2 von 5"; the track scrolls by keyboard too.
+            sb.Append("<div class='mls-slider' data-mls-slider role='region' aria-roledescription='" + Enc(T("ls.carousel")) + "' aria-label='" + Enc(heading.Length > 0 ? heading : T("ls.slider")) + "'><div class='mls-slider__track' tabindex='0'>");
+            for (int i = 0; i < shown.Count; i++)
+                sb.Append(Card(shown[i], " mls-c--slide", " role='group' aria-roledescription='" + Enc(T("ls.slideRole")) + "' aria-label='" + Enc(T("ls.slide", i + 1, shown.Count)) + "'"));
             sb.Append("</div>");
             if (shown.Count > 1)
             {
                 sb.Append("<div class='mls-slider__nav'><button type='button' class='mls-slider__btn' data-dir='-1' aria-label='" + Enc(T("ls.prev")) + "'>‹</button><div class='mls-slider__dots'>");
-                for (int i = 0; i < shown.Count; i++) sb.Append("<button type='button' aria-label='" + Enc(T("ls.slide", i + 1)) + "'" + (i == 0 ? " aria-current='true'" : "") + "></button>");
+                for (int i = 0; i < shown.Count; i++) sb.Append("<button type='button' aria-label='" + Enc(T("ls.slide", i + 1, shown.Count)) + "'" + (i == 0 ? " aria-current='true'" : "") + "></button>");
                 sb.Append("</div><button type='button' class='mls-slider__btn' data-dir='1' aria-label='" + Enc(T("ls.next")) + "'>›</button></div>");
             }
             sb.Append("</div>");
@@ -702,48 +738,51 @@ AddBlock("leserstimmen", "ls.block.name", "ls.block.desc", req =>
             // Ticker: the cards twice in a row, the track moves by exactly one half — a seamless loop.
             var cards = string.Join("", shown.Select(n => Card(n, " mls-c--tick")));
             var secs = Math.Max(30, shown.Count * 9);
-            sb.Append("<div class='mls-marquee'><div class='mls-marquee__track' style='--mls-dur:" + secs + "s'>" + cards +
-                "<div class='mls-marquee__dup' aria-hidden='true'>" + cards + "</div></div></div>");
+            // The copy is inert: hidden from screen readers AND out of the tab order (aria-hidden alone left its links focusable).
+            sb.Append("<div class='mls-ticker'><div class='mls-marquee'><div class='mls-marquee__track' style='--mls-dur:" + secs + "s'>" + cards +
+                "<div class='mls-marquee__dup' aria-hidden='true' inert>" + cards + "</div></div></div>" +
+                "<button type='button' class='mls-marquee__pause' data-mls-pause aria-pressed='false' aria-label='" + Enc(T("ls.pause")) + "'>" +
+                "<svg data-stop viewBox='0 0 24 24' aria-hidden='true'><path d='M6 4h4v16H6zM14 4h4v16h-4z'/></svg><svg data-play viewBox='0 0 24 24' aria-hidden='true'><path d='M7 4l13 8-13 8z'/></svg></button></div>");
         }
     }
 
-    if (D("showForm", "ja") == "ja")
+    if (showForm)
     {
         // Back to this page with the thank-you flag. No "#anchor": /plugin/{key} only redirects to a
         // return URL that Uri.IsWellFormedUriString accepts, and with a fragment it does not — the
         // visitor would land on the home page instead.
-        var ret = (string.IsNullOrEmpty(req.Path) ? "/" : req.Path) + "?leserstimme=danke";
+        var ret = (string.IsNullOrEmpty(req.Path) ? "/" : req.Path) + "?leserstimme=danke&s=" + store;
         sb.Append("<form class='mls-form' method='post' action='/plugin/leserstimmen'>");
         sb.Append("<input type='hidden' name='__return' value='" + Enc(ret) + "'/>");
         sb.Append("<input type='hidden' name='store' value='" + Enc(store) + "'/>");
-        sb.Append("<input type='hidden' name='t' value='" + Enc(IssueToken(req.Services)) + "'/>");
+        sb.Append("<input type='hidden' name='t' value='" + Enc(IssueToken(req.Services, store)) + "'/>");
         sb.Append("<div class='mls-hp' aria-hidden='true'><label>Website<input type='text' name='website' tabindex='-1' autocomplete='off'/></label></div>");
         sb.Append("<h3>" + Enc(D("formTitle", TA(du, "ls.formTitle"))) + "</h3>");
         var intro = D("intro", "");
         if (intro.Length > 0) sb.Append("<p class='mls-intro'>" + Enc(intro).Replace("\n", "<br>") + "</p>");
-        sb.Append("<label for='" + id + "-name'>" + Enc(TA(du, "ls.name")) + "</label>");
-        sb.Append("<input type='text' id='" + id + "-name' name='name' maxlength='80' required autocomplete='name' placeholder='" + Enc(TA(du, "ls.namePh")) + "'/>");
+        sb.Append("<label for='" + fid + "-name'>" + Enc(TA(du, "ls.name")) + "</label>");
+        sb.Append("<input type='text' id='" + fid + "-name' name='name' maxlength='80' required autocomplete='name' placeholder='" + Enc(TA(du, "ls.namePh")) + "'/>");
         if (askEmail != "nein")
         {
-            sb.Append("<label for='" + id + "-email'>" + Enc(T("ls.email")) + " <span class='mls-opt'>" + Enc(T(askEmail == "pflicht" ? "ls.emailNote.req" : "ls.emailNote.opt")) + "</span></label>");
-            sb.Append("<input type='email' id='" + id + "-email' name='email' maxlength='200' autocomplete='email'" + (askEmail == "pflicht" ? " required" : "") + "/>");
+            sb.Append("<label for='" + fid + "-email'>" + Enc(T("ls.email")) + " <span class='mls-opt'>" + Enc(T(askEmail == "pflicht" ? "ls.emailNote.req" : "ls.emailNote.opt")) + "</span></label>");
+            sb.Append("<input type='email' id='" + fid + "-email' name='email' maxlength='200' autocomplete='email'" + (askEmail == "pflicht" ? " required" : "") + "/>");
         }
         if (noRating) sb.Append("<input type='hidden' name='nr' value='1'/>");
         else
         {
             sb.Append("<fieldset><legend>" + Enc(TA(du, "ls.legend", Noun(sym, 5))) + "</legend><div class='mls-rate'>");
             for (int i = 5; i >= 1; i--)
-                sb.Append("<input type='radio' id='" + id + "-r" + i + "' name='rating' value='" + i + "'" + (i == 5 ? " required" : "") + "/>" +
-                    "<label for='" + id + "-r" + i + "' title='" + i + " " + Enc(Noun(sym, i)) + "'>" + Svg(sym) + "</label>");
+                sb.Append("<input type='radio' id='" + fid + "-r" + i + "' name='rating' value='" + i + "'" + (i == 5 ? " required" : "") + "/>" +
+                    "<label for='" + fid + "-r" + i + "' title='" + i + " " + Enc(Noun(sym, i)) + "'>" + Svg(sym) + "<span class='mls-vh'>" + i + " " + Enc(Noun(sym, i)) + "</span></label>");
             sb.Append("</div></fieldset>");
         }
         if (D("askLink", "nein") == "ja")
         {
-            sb.Append("<label for='" + id + "-link'>" + Enc(TA(du, "ls.link")) + " <span class='mls-opt'>" + Enc(T("ls.optional")) + "</span></label>");
-            sb.Append("<input type='url' id='" + id + "-link' name='link' maxlength='300' inputmode='url' placeholder='" + Enc(T("ls.linkPh")) + "'/>");
+            sb.Append("<label for='" + fid + "-link'>" + Enc(TA(du, "ls.link")) + " <span class='mls-opt'>" + Enc(T("ls.optional")) + "</span></label>");
+            sb.Append("<input type='url' id='" + fid + "-link' name='link' maxlength='300' inputmode='url' placeholder='" + Enc(T("ls.linkPh")) + "'/>");
         }
-        sb.Append("<label for='" + id + "-text'>" + Enc(TA(du, "ls.text")) + "</label>");
-        sb.Append("<textarea id='" + id + "-text' name='text' maxlength='3000' required placeholder='" + Enc(TA(du, "ls.textPh")) + "'></textarea>");
+        sb.Append("<label for='" + fid + "-text'>" + Enc(TA(du, "ls.text")) + "</label>");
+        sb.Append("<textarea id='" + fid + "-text' name='text' maxlength='3000' required placeholder='" + Enc(TA(du, "ls.textPh")) + "'></textarea>");
         sb.Append("<button class='btn' type='submit'>" + Enc(D("buttonText", T("ls.button"))) + "</button>");
         sb.Append("</form>");
     }
@@ -799,7 +838,7 @@ AddAdminPage("leserstimmen", req =>
             {
                 var name = (req.F("name") ?? "").Trim();
                 var text = (req.F("text") ?? "").Trim().Replace("\r\n", "\n");
-                int rating = int.TryParse(req.F("rating"), out var r) ? Math.Clamp(r, 1, 5) : 5;
+                int rating = int.TryParse(req.F("rating"), out var r) ? Math.Clamp(r, 0, 5) : 5;   // 0 = without a rating
                 if (name.Length > 0 && text.Length > 0)
                 {
                     arr.Add(new JsonObject
@@ -864,8 +903,8 @@ AddAdminPage("leserstimmen", req =>
         var email = S(r, "email");
         // Plain characters here: the block's stylesheet is only injected into the public site, and an
         // unstyled inline SVG in the admin would render at full width.
-        var stars = new string('★', Rating(r)) + new string('☆', 5 - Rating(r));
-        var b = new StringBuilder("<tr><td style='white-space:nowrap;color:#c98a2b' title='" + Enc(T("ls.a.ofFive", Rating(r))) + "'>" + stars + "</td>");
+        var stars = Rating(r) > 0 ? new string('★', Rating(r)) + new string('☆', 5 - Rating(r)) : "–";   // 0 = without a rating
+        var b = new StringBuilder("<tr><td style='white-space:nowrap;color:#c98a2b' title='" + Enc(Rating(r) > 0 ? T("ls.a.ofFive", Rating(r)) : T("ls.o.keine")) + "'>" + stars + "</td>");
         b.Append("<td><strong>" + Enc(S(r, "name")) + "</strong>" +
             (email.Length > 0 ? "<div class='muted' style='font-size:12px'>" + Enc(email) + "</div>" : "") +
             (link.Length > 0 ? "<div style='font-size:12px'><a href='" + Enc(link) + "' target='_blank' rel='noopener'>" + Enc(UrlHost(link)) + "</a></div>" : "") + "</td>");
@@ -893,7 +932,8 @@ AddAdminPage("leserstimmen", req =>
     sb.Append(req.Ui.Card(Table(pend, true, T("ls.a.nothingPending")), T("ls.a.pending", pend.Count)));
     sb.Append(req.Ui.Card(Table(pub, false, T("ls.a.nothingPublished")), T("ls.a.published", pub.Count)));
 
-    var opts = string.Join("", Enumerable.Range(1, 5).Reverse().Select(i => "<option value='" + i + "'>" + Enc(T("ls.a.ofFive", i)) + "</option>"));
+    var opts = string.Join("", Enumerable.Range(1, 5).Reverse().Select(i => "<option value='" + i + "'>" + Enc(T("ls.a.ofFive", i)) + "</option>")) +
+        "<option value='0'>" + Enc(T("ls.o.keine")) + "</option>";
     var storeList = "<datalist id='mls-stores'>" + string.Join("", stores.Select(s => "<option value='" + Enc(s) + "'>")) + "</datalist>";
     var add =
         "<div class='form-grid'>" +

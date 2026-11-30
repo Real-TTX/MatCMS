@@ -60,3 +60,20 @@ Gespeichert wird getrennt: `SiteSettings` `plugin.leserstimmen.<sammlung>` (JSON
   invariante Kultur selbst).
 - `/plugin/{key}` lehnt einen `__return` mit `#anker` ab (Rücksprung auf „/“), deshalb scrollt ein
   kleines Skript zur Danke-Meldung.
+
+## Seit 1.6
+- **Spamschutz an die Sammlung gebunden:** Das Formular-Token nennt die Sammlung seines Blocks. Mit einem Token lassen sich keine
+  beliebigen neuen Sammlungen (= neue Einstellungs-Zeilen) mehr anlegen. Ein Token von vor 1.6 gilt noch für eine schon vorhandene
+  Sammlung, bis es abläuft (7 Tage).
+- Ein Name ist eine Zeile: Zeilenumbrüche und Steuerzeichen werden entfernt (er steht auch im Betreff der Mail).
+- **Zwei Blöcke derselben Sammlung auf einer Seite** (Liste + Formular) bekommen eigene Feld-IDs – vorher setzte ein Klick auf
+  die Sterne des zweiten Formulars die des ersten.
+- Die Danke-Meldung erscheint nur im Block, dessen Formular abgeschickt wurde (`?leserstimme=danke&s=<sammlung>`).
+- Ohne Formular heißt der leere Zustand „Noch keine Stimmen.“ statt „seien Sie die oder der Erste!“.
+- Barrierefreiheit: Die Sterne des Formulars haben einen vorlesbaren Namen („3 Sterne“), die Wertung heißt „4 von 5 Sternen“
+  (Dativ), die Symbole neben dem Durchschnitt sind Schmuck (die Zahl steht daneben), der Durchschnitt rundet 4,5 auf 5.
+  Das **Laufband** hat einen Pause-Knopf und hält bei Tastatur-Fokus an; seine Kopie ist `inert` (ihre Links waren per Tab
+  erreichbar). Das **Karussell** ist eine benannte Region mit Folien „Stimme 2 von 5“, hört nach der ersten Berührung/Bedienung
+  auf, von selbst weiterzublättern, und seine Punkte sind 24 px große Ziele.
+- Admin „Von Hand hinzufügen“: auch „Ohne Wertung“; eine Stimme ohne Wertung zeigt in der Liste „–“ statt fünf leerer Sterne.
+- Abfangen zweier seltener Abstürze beim Zeichnen (Farbe aus dem Namen bei `int.MinValue`, Emoji als erster Buchstabe).

@@ -63,6 +63,24 @@ public static class CovPlugin
         return list;
     }
 
+    /// <summary>The mainland of the few countries whose generated box also holds far islands or the far north (Norway with Svalbard,
+    /// Portugal with the Azores, Spain with the Canaries) or whose box centre lies in a neighbour (Croatia's lies in Bosnia): its box
+    /// for "zoom to the marked countries" and the point for its label, in the map's units (Mercator of map.csx, worked out by hand —
+    /// map.csx itself is generated and stays untouched).</summary>
+    private static readonly Dictionary<string, (int X0, int Y0, int X1, int Y1, int Lx, int Ly)> Mainland = new()
+    {
+        ["NO"] = (423, 45, 800, 486, 491, 395),
+        ["PT"] = (221, 841, 269, 939, 241, 890),
+        ["ES"] = (224, 810, 404, 956, 304, 880),
+        ["HR"] = (550, 756, 634, 837, 584, 778),
+    };
+
+    private static (int X0, int Y0, int X1, int Y1) Box((string Iso, string De, string En, int X0, int Y0, int X1, int Y1, string Path) c) =>
+        Mainland.TryGetValue(c.Iso, out var m) ? (m.X0, m.Y0, m.X1, m.Y1) : (c.X0, c.Y0, c.X1, c.Y1);
+
+    private static (double X, double Y) LabelAt((string Iso, string De, string En, int X0, int Y0, int X1, int Y1, string Path) c) =>
+        Mainland.TryGetValue(c.Iso, out var m) ? (m.Lx, m.Ly) : ((c.X0 + c.X1) / 2.0, (c.Y0 + c.Y1) / 2.0);
+
     private static string E(string s) => WebUtility.HtmlEncode(s);
     private static string N(double v) => v.ToString("0.#", CultureInfo.InvariantCulture);
 
@@ -81,8 +99,8 @@ public static class CovPlugin
         var (vx, vy, vw, vh) = CovMap.Europe;
         if (F("view") == "fit" && entries.Count > 0)
         {
-            double x0 = entries.Min(e => shapes[e.Code].X0), y0 = entries.Min(e => shapes[e.Code].Y0);
-            double x1 = entries.Max(e => shapes[e.Code].X1), y1 = entries.Max(e => shapes[e.Code].Y1);
+            double x0 = entries.Min(e => Box(shapes[e.Code]).X0), y0 = entries.Min(e => Box(shapes[e.Code]).Y0);
+            double x1 = entries.Max(e => Box(shapes[e.Code]).X1), y1 = entries.Max(e => Box(shapes[e.Code]).Y1);
             var w = Math.Max(x1 - x0, 220) * 1.3; var h = Math.Max(y1 - y0, 220) * 1.3;
             (vx, vy, vw, vh) = ((int)((x0 + x1 - w) / 2), (int)((y0 + y1 - h) / 2), (int)w, (int)h);
         }
@@ -102,14 +120,14 @@ public static class CovPlugin
         {
             var s = shapes[e.Code];
             var fill = e.Status == "planned" ? $" style=\"fill:url(#{id}-hatch)\"" : "";
-            sb.Append($"<a href=\"#{id}-{e.Code}\" class=\"cov-area cov-{e.Status}\" data-cov=\"{e.Code}\" aria-label=\"{E(Name(e.Code))}: {E(ctx.T("cov.s." + e.Status))}\">")
+            sb.Append($"<a href=\"#{id}-{e.Code}\" tabindex=\"-1\" class=\"cov-area cov-{e.Status}\" data-cov=\"{e.Code}\" aria-label=\"{E(Name(e.Code))}: {E(ctx.T("cov.s." + e.Status))}\">")
               .Append($"<path d=\"{s.Path}\"{fill}><title>{E(Name(e.Code))} – {E(ctx.T("cov.s." + e.Status))}</title></path></a>");
         }
         if (F("labels") != "no")
             foreach (var e in entries)
             {
-                var s = shapes[e.Code];
-                sb.Append($"<text class=\"cov-label\" x=\"{N((s.X0 + s.X1) / 2.0)}\" y=\"{N((s.Y0 + s.Y1) / 2.0)}\" text-anchor=\"middle\" dominant-baseline=\"middle\">{E(e.Code[..2])}</text>");
+                var (lx, ly) = LabelAt(shapes[e.Code]);
+                sb.Append($"<text class=\"cov-label\" x=\"{N(lx)}\" y=\"{N(ly)}\" text-anchor=\"middle\" dominant-baseline=\"middle\">{E(e.Code[..2])}</text>");
             }
         sb.Append("</svg>");
 
@@ -120,7 +138,9 @@ public static class CovPlugin
         sb.Append("</figcaption></figure>");
 
         // The list beside the map: what a click on the map selects (and what a screen reader and a phone get without the map).
-        sb.Append("<div class=\"cov-side\"><p class=\"cov-hint\">").Append(E(ctx.T("cov.hint"))).Append("</p><ul class=\"cov-list\">");
+        sb.Append("<div class=\"cov-side\">");
+        if (entries.Count > 0) sb.Append("<p class=\"cov-hint\">").Append(E(ctx.T("cov.hint"))).Append("</p>");
+        sb.Append("<ul class=\"cov-list\">");
         foreach (var e in entries)
         {
             sb.Append($"<li id=\"{id}-{e.Code}\" data-cov=\"{e.Code}\"><a href=\"#{id}-{e.Code}\" data-cov=\"{e.Code}\"><i class=\"cov-sw cov-{e.Status}\"></i>")
@@ -168,7 +188,9 @@ public static class CovPlugin
         + ".cov .cov-list li.is-on,.cov .cov-list li:target{border-color:var(--accent,#2563eb);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent,#2563eb) 35%,transparent)}"
         + ".cov .cov-badge{font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;white-space:nowrap;background:color-mix(in srgb,var(--ink,#111827) 7%,transparent)}"
         + ".cov .cov-asof{margin:12px 0 0;font-size:13px;color:var(--muted,#6b7280)}.cov .cov-none{padding:12px 14px;color:var(--muted,#6b7280)}"
-        + "@media (max-width:860px){.cov .cov-wrap{grid-template-columns:minmax(0,1fr)}.cov .cov-list{max-height:none}}</style>";
+        + "@media (max-width:860px){.cov .cov-wrap{grid-template-columns:minmax(0,1fr)}.cov .cov-list{max-height:none}}"
+        // On a phone the codes would be a few pixels tall: the list beside the map names every place anyway.
+        + "@media (max-width:600px){.cov .cov-label{display:none}}</style>";
 }
 
 /// <summary>The plugin's texts.</summary>
@@ -178,7 +200,7 @@ public static class CovText
     {
         ["cov.block.name"] = "Abdeckungskarte", ["cov.block.desc"] = "Eine Europakarte, auf der die Länder und Regionen markiert sind, in denen etwas verfügbar ist – anklickbar, mit Liste.",
         ["cov.f.heading"] = "Überschrift", ["cov.f.intro"] = "Einleitung", ["cov.f.list"] = "Länder und Regionen",
-        ["cov.f.listHelp"] = "Eine Zeile je Land: Code | Status | Hinweis. Code = Ländercode (DE, AT, CH, FR …) oder IT-N für Norditalien. Status: available (verfügbar), partial (teilweise), soon (demnächst), planned (geplant).",
+        ["cov.f.listHelp"] = "Eine Zeile je Land oder Region: Code | Status | Hinweis. Code = Ländercode (DE, AT, CH, FR …) oder IT-N für Norditalien. Status: available (verfügbar), partial (teilweise), soon (demnächst), planned (geplant).",
         ["cov.f.view"] = "Kartenausschnitt", ["cov.o.europe"] = "Europa", ["cov.o.fit"] = "Auf die markierten Länder zoomen",
         ["cov.f.labels"] = "Ländercodes auf der Karte", ["cov.o.yes"] = "Ja", ["cov.o.no"] = "Nein",
         ["cov.f.asOf"] = "Stand", ["cov.f.asOfHelp"] = "Kleine Zeile unter der Liste, z. B. „Stand: Oktober 2026“.",
@@ -191,11 +213,11 @@ public static class CovText
     {
         ["cov.block.name"] = "Coverage map", ["cov.block.desc"] = "A map of Europe marking the countries and regions where something is available – clickable, with a list.",
         ["cov.f.heading"] = "Heading", ["cov.f.intro"] = "Introduction", ["cov.f.list"] = "Countries and regions",
-        ["cov.f.listHelp"] = "One line per country: code | status | note. Code = country code (DE, AT, CH, FR …) or IT-N for northern Italy. Status: available, partial, soon, planned.",
+        ["cov.f.listHelp"] = "One line per country or region: code | status | note. Code = country code (DE, AT, CH, FR …) or IT-N for northern Italy. Status: available, partial, soon, planned.",
         ["cov.f.view"] = "Map section", ["cov.o.europe"] = "Europe", ["cov.o.fit"] = "Zoom to the marked countries",
         ["cov.f.labels"] = "Country codes on the map", ["cov.o.yes"] = "Yes", ["cov.o.no"] = "No",
         ["cov.f.asOf"] = "As of", ["cov.f.asOfHelp"] = "Small line below the list, e.g. “As of October 2026”.",
-        ["cov.s.available"] = "Available", ["cov.s.partial"] = "Partly", ["cov.s.soon"] = "Coming soon", ["cov.s.planned"] = "Planned",
+        ["cov.s.available"] = "Available", ["cov.s.partial"] = "Partial", ["cov.s.soon"] = "Coming soon", ["cov.s.planned"] = "Planned",
         ["cov.hint"] = "Choose a country on the map or in the list.", ["cov.none"] = "No countries entered yet.",
         ["cov.aria"] = "Map of coverage in Europe",
     };

@@ -102,4 +102,23 @@ public class CoverageMapTests : IClassFixture<AppFactory>
         var html = await _app.Browser().GetStringAsync("/abdeckung-leer");
         foreach (var code in new[] { "DE", "AT", "CH", "FR", "IT-N" }) Assert.Contains($"data-cov=\"{code}\"", html);
     }
+
+    [Fact]
+    public async Task Labels_and_zoom_use_the_mainland_and_the_map_leaves_the_keyboard_to_the_list()
+    {
+        await InstallAsync();
+        await PageAsync("abdeckung-nord", new JsonObject { ["list"] = "NO | available\nHR | soon", ["view"] = "fit" });
+        var html = await _app.Browser().GetStringAsync("/abdeckung-nord");
+        Assert.Contains("x=\"584\" y=\"778\"", html);                              // Croatia's label on Croatia (its box centre lies in Bosnia)
+        Assert.Contains("x=\"491\" y=\"395\"", html);                              // Norway's on southern Norway, not on Svalbard's latitude
+        Assert.DoesNotContain("viewBox=\"200 371", html);
+        Assert.DoesNotMatch("viewBox=\"[-0-9]+ -[0-9]{3}", html);                  // zoomed to the mainland, not up to Svalbard
+        // The map is a picture (role=img); its areas are not tab stops — the list beside it is the keyboard's way.
+        Assert.Contains("tabindex=\"-1\" class=\"cov-area cov-available\" data-cov=\"NO\"", html);
+        Assert.Contains("<a href=\"#", html[html.IndexOf("cov-list", StringComparison.Ordinal)..]);
+
+        await PageAsync("abdeckung-nichts", new JsonObject { ["list"] = "" });
+        var empty = await _app.Browser().GetStringAsync("/abdeckung-nichts");
+        Assert.DoesNotContain("cov-hint", empty[empty.IndexOf("<section class=\"section cov\"", StringComparison.Ordinal)..].Split("<style>")[0]);
+    }
 }

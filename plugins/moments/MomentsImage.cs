@@ -22,15 +22,16 @@ public static class MomentsImage
     public static string ContentType(string ext) => ext switch { ".png" => "image/png", ".webp" => "image/webp", _ => "image/jpeg" };
 
     /// <summary>The APP segments of a JPEG before the image data: (marker, start of the payload, end of the segment).</summary>
-    private static IEnumerable<(byte Marker, int Payload, int End)> Segments(byte[] b)
+    private static IEnumerable<(byte Marker, int Payload, int End)> Segments(byte[] b, int start = 0)
     {
-        if (b.Length < 4 || b[0] != 0xFF || b[1] != 0xD8) yield break;
-        var p = 2;
+        if (start < 0 || b.Length < start + 4 || b[start] != 0xFF || b[start + 1] != 0xD8) yield break;
+        var p = start + 2;
         while (p + 4 <= b.Length && b[p] == 0xFF)
         {
             var marker = b[p + 1];
             if (marker == 0xFF) { p++; continue; }                     // fill byte
-            if (marker is 0xD8 or 0x01 || marker is >= 0xD0 and <= 0xD7) { p += 2; continue; }   // markers without a length
+            if (marker == 0xD8) yield break;                          // a second start before the image data: not a JPEG we read on
+            if (marker is 0x01 || marker is >= 0xD0 and <= 0xD7) { p += 2; continue; }   // markers without a length
             if (marker is 0xDA or 0xD9) yield break;                   // image data starts: nothing more of interest
             var len = (b[p + 2] << 8) | b[p + 3];
             if (len < 2 || p + 2 + len > b.Length) yield break;
@@ -93,21 +94,58 @@ public static class MomentsImage
     /// </summary>
     public static bool StripLocation(byte[] b)
     {
+        var removed = StripLocation(b, 0);
+        // Pictures inside the picture: a phone's JPEG often carries more after its own image data (MPF — an HDR gain map, a preview, a depth map),
+        // each a JPEG with an EXIF block of its own, and the camera writes the position into those too. Their start (FF D8 FF) cannot occur inside
+        // image data, where every FF is followed by 00 or a restart marker.
+        // The scan goes on AFTER the header just read, and looks at a handful at most: a file made of nothing but such starts must cost one pass,
+        // not one pass per start (a guest's upload could otherwise keep a processor busy for hours).
+        var sos = HeaderEnd(b, 0);
+        if (sos > 0 && b[sos + 1] == 0xDA)
+            for (int i = sos, found = 0; i + 3 < b.Length && found < MaxEmbedded; i++)
+            {
+                if (b[i] != 0xFF || b[i + 1] != 0xD8 || b[i + 2] != 0xFF) continue;
+                found++;
+                removed |= StripLocation(b, i);
+                i = Math.Max(i, HeaderEnd(b, i) - 1);
+            }
+        return removed;
+    }
+
+    /// <summary>How many pictures inside the picture are looked at (MPF carries two or three).</summary>
+    private const int MaxEmbedded = 16;
+
+    /// <summary>Where the header of the JPEG starting at <paramref name="start"/> ends (the position after its last segment), or 0.</summary>
+    private static int HeaderEnd(byte[] b, int start)
+    {
+        try
+        {
+            var last = 0;
+            foreach (var (_, _, end) in Segments(b, start)) last = end;
+            return last > 0 && last + 1 < b.Length && b[last] == 0xFF ? last : 0;
+        }
+        catch { return 0; }
+    }
+
+    private static bool StripLocation(byte[] b, int start)
+    {
         var removed = false;
         try
         {
-            foreach (var (marker, payload, end) in Segments(b).ToList())
+            foreach (var (marker, payload, end) in Segments(b, start).ToList())
             {
                 if (marker != 0xE1) continue;
                 if (payload + 6 < end && Encoding.ASCII.GetString(b, payload, 4) == "Exif") removed |= StripGps(b, payload + 6, end);
-                else if (end - payload > 30 && Encoding.ASCII.GetString(b, payload, Math.Min(28, end - payload)).StartsWith("http://ns.adobe.com/xap/1.0/", StringComparison.Ordinal))
+                // the XMP packet, and the "extended XMP" a large one continues in (the same blanking: a reader drops an extension that does not add up)
+                else if (end - payload > 30 && Encoding.ASCII.GetString(b, payload, Math.Min(34, end - payload)) is var ns
+                         && (ns.StartsWith("http://ns.adobe.com/xap/1.0/", StringComparison.Ordinal) || ns.StartsWith("http://ns.adobe.com/xmp/extension/", StringComparison.Ordinal)))
                 {
                     var text = Encoding.UTF8.GetString(b, payload, end - payload);
                     if (text.Contains("GPSLatitude", StringComparison.Ordinal) || text.Contains("GPSLongitude", StringComparison.Ordinal))
                     {
                         // keep the namespace header (so the segment stays an XMP segment), turn the packet itself into spaces
-                        var start = Array.IndexOf(b, (byte)0, payload, end - payload);
-                        for (var i = start < 0 ? payload + 29 : start + 1; i < end; i++) b[i] = (byte)' ';
+                        var nul = Array.IndexOf(b, (byte)0, payload, end - payload);
+                        for (var i = nul < 0 ? payload + 29 : nul + 1; i < end; i++) b[i] = (byte)' ';
                         removed = true;
                     }
                 }
@@ -152,6 +190,73 @@ public static class MomentsImage
         Array.Clear(b, g + 2, Math.Min(n * 12 + 4, end - (g + 2)));
         b[g] = 0; b[g + 1] = 0;
         return true;
+    }
+
+    /// <summary>
+    /// The original of a PNG or WebP without its metadata — where those keep a position: PNG's <c>eXIf</c> chunk and text chunks holding EXIF or XMP,
+    /// WebP's <c>EXIF</c> and <c>XMP </c> chunks (with their flags in <c>VP8X</c> cleared and the RIFF size set anew). Nothing of the picture itself is
+    /// touched; a file that cannot be read chunk by chunk comes back as null — then the original is not kept (the browser's view stands in, as for HEIC).
+    /// </summary>
+    public static byte[]? WithoutMetadata(byte[] b, string ext)
+    {
+        try
+        {
+            return ext switch { ".png" => PngWithout(b), ".webp" => WebpWithout(b), _ => b };
+        }
+        catch { return null; }
+    }
+
+    private static byte[]? PngWithout(byte[] b)
+    {
+        using var o = new MemoryStream(b.Length);
+        o.Write(b, 0, 8);
+        var p = 8;
+        while (p + 12 <= b.Length)
+        {
+            var len = (b[p] << 24) | (b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3];
+            if (len < 0 || p + 12 + (long)len > b.Length) return null;
+            var type = Encoding.ASCII.GetString(b, p + 4, 4);
+            var drop = type == "eXIf";
+            if (type is "tEXt" or "zTXt" or "iTXt")
+            {
+                // the keyword before the first NUL: "XML:com.adobe.xmp", "Raw profile type exif" / "… xmp"
+                var key = Encoding.Latin1.GetString(b, p + 8, Math.Min(len, 80)).Split('\0')[0];
+                // ("Raw profile type APP1" is how ImageMagick keeps a whole EXIF block — such chunks only ever carry metadata profiles)
+                drop = key.Contains("xmp", StringComparison.OrdinalIgnoreCase) || key.Contains("exif", StringComparison.OrdinalIgnoreCase)
+                       || key.StartsWith("Raw profile type", StringComparison.OrdinalIgnoreCase);
+            }
+            if (!drop) o.Write(b, p, 12 + len);
+            p += 12 + len;
+            if (type == "IEND") return o.ToArray();
+        }
+        return null;
+    }
+
+    private static byte[]? WebpWithout(byte[] b)
+    {
+        if (b.Length < 20) return null;
+        using var o = new MemoryStream(b.Length);
+        o.Write(b, 0, 12);
+        var p = 12;
+        var vp8x = -1;
+        while (p + 8 <= b.Length)
+        {
+            var type = Encoding.ASCII.GetString(b, p, 4);
+            var len = b[p + 4] | (b[p + 5] << 8) | (b[p + 6] << 16) | (b[p + 7] << 24);
+            var padded = (long)len + (len & 1);
+            if (len < 0 || p + 8 + padded > b.Length) return null;
+            if (type is not ("EXIF" or "XMP "))
+            {
+                if (type == "VP8X") vp8x = (int)o.Position;
+                o.Write(b, p, 8 + (int)padded);
+            }
+            p += 8 + (int)padded;
+        }
+        var r = o.ToArray();
+        if (vp8x >= 0 && vp8x + 8 < r.Length) r[vp8x + 8] &= unchecked((byte)~(0x08 | 0x04));   // the flags "has EXIF", "has XMP"
+        var size = r.Length - 8;
+        r[4] = (byte)size; r[5] = (byte)(size >> 8); r[6] = (byte)(size >> 16); r[7] = (byte)(size >> 24);
+        return r;
     }
 
     /// <summary>Width and height from a JPEG's frame header or a PNG's IHDR; (0, 0) when not found.</summary>

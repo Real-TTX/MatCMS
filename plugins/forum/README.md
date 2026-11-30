@@ -17,6 +17,14 @@ Ein Diskussionsforum für eine MatCMS-Seite – die Grundfunktionen eines klassi
   bearbeiten und löschen direkt auf der Website. Im Admin: Übersicht, Foren, Themen, Meldungen (mit Zähler und Eintrag unter
   „Braucht Aufmerksamkeit“), Mitglieder (sperren, Signatur entfernen), Einstellungen. Mitglieder melden Beiträge.
 - **UI-Durchgang** (1.4): Themenliste startet auf „Alle Foren“, Status-Badges stehen am Thementitel, Mitglieder ohne Konto (z. B. nach einem Restore) erscheinen in der Mitgliederliste wie in der Übersicht, Erklärtexte und das Feld „Reihenfolge“ sind weg, Zeitzone ist eine Auswahl; öffentlich: geschlossenes Thema lädt nicht mehr zum Anmelden ein, Anmelde-Hinweis mit Knopf in einer Zeile, Kopfleiste auf dem Handy aufgeräumt, ein `[code]` ohne `[/code]` bleibt Text.
+- **Feinschliff** (1.6): Artikel-Diskussionen folgen dem Forum und Zustand ihres Themas (ein geschlossenes nimmt auch über
+  `/forum/artikel/…` nichts mehr an, ein in ein Team-Forum verschobenes steht nicht mehr öffentlich unter dem Artikel; zwei erste
+  Kommentare im selben Moment ergeben EIN Thema). Eine E-Mail-Adresse steht nie als Name an einem Beitrag (Konten ohne Anzeigenamen
+  heißen „Mitglied 17“, auch rückwirkend), Profilseiten gibt es nur für Mitglieder des Forums. `[img]`/`[url]` entstehen nur aus
+  einem geschlossenen Paar, ausgeschaltete Bilder erscheinen auch in alten Beiträgen und Signaturen nur als Link, das Entfernen von
+  Zitaten (Auszüge, Suche) läuft linear. Löschen eines Kontos nimmt den Namen auch aus Zitaten anderer; der Export enthält Meldungen
+  und Sperrgrund. Doppelte Meldungen zählen einmal, „Alles gelesen“ schreibt in einer Transaktion, Zahlen mit dem Tausenderpunkt
+  der Sprache, Einzahl („1 Antwort“), eindeutigere Texte („Schreibgeschützt“, „Wieder öffnen“), Handy-Spalten im Admin.
 - **Schutz**: Jeder Text wird kodiert, Markup entsteht nur aus dem erlaubten BBCode (Links nur http/https/mailto/lokal, Bilder
   nur https oder `/uploads/`), Antiforgery auf allen Formularen, Mindestabstand zwischen Beiträgen, Honeypot gegen Bots.
 - **Artikel-Diskussionen** (wie bei Golem.de): In den Einstellungen (Gruppe „Artikel-Diskussionen“) ein Forum nennen, z. B. `news`.
@@ -41,7 +49,9 @@ Ein Diskussionsforum für eine MatCMS-Seite – die Grundfunktionen eines klassi
 - Personenbezogen (nie für den KI-Assistenten): `report.list`, `report.update` (erledigt/offen), `member.list`, `member.update` (sperren, entsperren,
   Signatur entfernen).
 - Bewusst nicht: Themen/Beiträge schreiben (braucht ein Konto als Verfasser), Themen oder Beiträge löschen und ein Forum mit Themen löschen (nicht
-  rückgängig zu machen). Tests: `ForumOpsTests`.
+  rückgängig zu machen), Abos und Gelesen-Stände (gehören dem einzelnen Mitglied, kein Inhalt des Betreibers). Tests: `ForumOpsTests`.
+- 1.6: `thread.list` sagt mit `more`, ob es weitere Treffer gibt; `member.restore` setzt nur zurück, was die Änderung angefasst hat, und
+  entfernt ein Profil, das erst die Sperre angelegt hat.
 
 **Bauen und paketieren**: `./pack-native.ps1 -Path ./forum` → `dist/forum-<version>.zip`. Im Admin unter Plugins importieren;
 es läuft erst mit „Native Plugins erlauben“. Tests: `dotnet test tests/MatCMS.Plugins.Tests --filter Forum` (lädt die gebaute

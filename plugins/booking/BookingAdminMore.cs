@@ -94,7 +94,12 @@ public static class BookingAdminMore
         sb.Append("</tbody></table></div><p class=\"bk-plan-legend\">");
         foreach (var st in new[] { BookingStatus.Request, BookingStatus.Offer, BookingStatus.Confirmed })
             sb.Append("<span class=\"").Append(st).Append("\">").Append(B.H(BookingStatus.Label(ctx.T, st))).Append("</span>");
-        sb.Append("<span class=\"block\">").Append(B.H(ctx.T("booking.admin.blockedLower"))).Append("</span></p>");
+        sb.Append("<span class=\"block\">").Append(B.H(ctx.T("booking.admin.blockedLower"))).Append("</span>");
+        // what else the chart draws: a portal's calendar, a clash with it, and a whole house whose apartment is taken
+        sb.Append("<span class=\"feed\">").Append(B.H(ctx.T("booking.admin.legendFeed"))).Append("</span>")
+          .Append("<span class=\"conflict\">").Append(B.H(ctx.T("booking.admin.legendConflict"))).Append("</span>");
+        if (units.Any(u => u.Contains.Count > 0)) sb.Append("<span class=\"part\">").Append(B.H(ctx.T("booking.admin.partTaken"))).Append("</span>");
+        sb.Append("</p>");
         // the month goes into the page's title: the head's own title is hidden in the back office (the top bar names the page)
         var title = ctx.T("booking.admin.planTitle", B.Month(ctx.T, first));
         return PluginResult.Page(Ui.Stack(
@@ -102,7 +107,8 @@ public static class BookingAdminMore
                 Ui.Button("‹ " + B.MonthName(ctx.T, first.AddMonths(-1).Month), R + "plan?monat=" + Month(first.AddMonths(-1)), UiButtonKind.Ghost, small: true),
                 Ui.Button(ctx.T("booking.admin.today"), R + "plan", UiButtonKind.Ghost, small: true),
                 Ui.Button(B.MonthName(ctx.T, end.Month) + " ›", R + "plan?monat=" + Month(end), UiButtonKind.Ghost, small: true)),
-            units.Count == 0 ? Ui.Empty(ctx.T("booking.admin.noBookableUnit")) : Ui.Html(sb.ToString())), title);
+            units.Count == 0 ? Ui.Card(Ui.Empty(ctx.T("booking.admin.noBookableUnit")), Ui.Button(ctx.T("booking.admin.addUnit"), R + "units/new", icon: "ti-plus"))
+                : Ui.Html(sb.ToString())), title);
     }
 
     /// <summary>The chart's look — admin variables only, so it follows light and dark.</summary>
@@ -124,9 +130,11 @@ public static class BookingAdminMore
 .bk-plan td.part span{background:repeating-linear-gradient(135deg,transparent 0 5px,var(--hover) 5px 10px);color:var(--text-muted);border:1px dashed var(--line);font-weight:500}
 .bk-plan td.block span{background:repeating-linear-gradient(135deg,var(--surface-2) 0 6px,var(--hover) 6px 12px);color:var(--text-2);border:1px dashed var(--border-strong);font-weight:500}
 .bk-plan-legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--text-muted);margin-top:10px}
-.bk-plan-legend span.request,.bk-plan-legend span.offer,.bk-plan-legend span.confirmed,.bk-plan-legend span.block{padding:2px 8px;border-radius:6px}
+.bk-plan-legend span.request,.bk-plan-legend span.offer,.bk-plan-legend span.confirmed,.bk-plan-legend span.block,.bk-plan-legend span.feed,.bk-plan-legend span.conflict,.bk-plan-legend span.part{padding:2px 8px;border-radius:6px}
 .bk-plan-legend .request{background:var(--warn-bg);color:var(--warn-fg)}.bk-plan-legend .offer{background:var(--info-bg);color:var(--info-fg)}
 .bk-plan-legend .confirmed{background:var(--ok-bg);color:var(--ok-fg)}.bk-plan-legend .block{background:var(--surface-2);color:var(--text-2);border:1px dashed var(--border-strong)}
+.bk-plan-legend .feed{background:var(--surface-2);color:var(--text-2);border:1px solid var(--border-strong)}.bk-plan-legend .conflict{background:var(--err-bg);color:var(--err-fg);border:1px solid var(--err-line)}
+.bk-plan-legend .part{background:repeating-linear-gradient(135deg,transparent 0 5px,var(--hover) 5px 10px);color:var(--text-muted);border:1px dashed var(--line)}
 @media (max-width:600px){.bk-plan .bk-plan-unit{width:110px;padding:0 8px}}
 """;
 
@@ -144,7 +152,7 @@ public static class BookingAdminMore
         return PluginResult.Page(Ui.Stack(
             Ui.PageHead(null, ctx.T("booking.admin.navGuests")),
             // e-mail and phone share one column: the phone is often empty and had a column of its own
-            Ui.Table(new[] { Ui.Column(ctx.T("booking.admin.colGuest")), Ui.Column(ctx.T("booking.admin.colContact")), Ui.Column(ctx.T("booking.admin.stays"), right: true), Ui.Column(ctx.T("booking.admin.colLast")), Ui.Column(ctx.T("booking.admin.colTurnover"), right: true) },
+            Ui.Table(new[] { Ui.Column(ctx.T("booking.admin.colGuest")), Ui.Column(ctx.T("booking.admin.colContact")), Ui.Column(ctx.T("booking.admin.stays"), right: true), BookingAdmin.NotOnPhone(Ui.Column(ctx.T("booking.admin.colLast"))), BookingAdmin.NotOnPhone(Ui.Column(ctx.T("booking.admin.colTurnover"), right: true)) },
                 guests.Select(g =>
                 {
                     var mine = bookings.Where(b => b.GuestId == g.Id).ToList();
@@ -163,7 +171,10 @@ public static class BookingAdminMore
         if (!long.TryParse(ctx.Request.R("id"), out var id) || await ctx.Data.Table(BookingStore.TGuests).GetAsync(id, ct) is not { } row) return PluginResult.NotFound();
         var g = G(row);
         var self = R + "guests/" + g.Id;
-        var bookings = (await BookingFlow.ListAsync(ctx.Data, null, ct)).Where(b => b.GuestId == g.Id).OrderByDescending(b => b.Arrival).ToList();
+        // the guest's stays: by the card, and by the address (a stay whose card was made later, or never)
+        var bookings = (await ctx.Data.Table(BookingStore.TBookings).QueryAsync(DataQuery.Everything.Eq("guest_id", g.Id), ct))
+            .Concat(g.Email.Length > 0 ? await ctx.Data.Table(BookingStore.TBookings).QueryAsync(DataQuery.Everything.Eq("email", g.Email), ct) : new List<DataRow>())
+            .DistinctBy(r => r.Id).Select(BookingFlow.Map).OrderByDescending(b => b.Arrival).ToList();
         if (ctx.Request.IsPost)
         {
             if (ctx.Request.Action == "erase")
@@ -171,15 +182,28 @@ public static class BookingAdminMore
                 var today = B.Today;
                 if (bookings.Any(b => b.Holds && b.Departure >= today))
                     return PluginResult.Redirect(self, ctx.T("booking.admin.guestHasBooking"), true);
+                // on the central site of a federation: also not while another house reports a coming stay of this guest (its next report would write
+                // the data back into the mirror)
+                if (g.Email.Length > 0 && (await ctx.Data.Table(BookingStore.TRemoteStays).QueryAsync(DataQuery.Everything.Eq("email", g.Email)
+                        .Where("departure", DataOp.Ge, B.Iso(today)).Where("status", DataOp.In, new List<string> { BookingStatus.Request, BookingStatus.Offer, BookingStatus.Confirmed }), ct)).Count > 0)
+                    return PluginResult.Redirect(self, ctx.T("booking.admin.guestHasBooking"), true);
                 foreach (var b in bookings)
                 {
+                    // the history names the address too ("verschickt an …")
                     await ctx.Data.Table(BookingStore.TBookings).UpdateAsync(b.Id, new Dictionary<string, object?>
                     {
-                        ["name"] = "(gelöscht)", ["email"] = "", ["phone"] = "", ["message"] = "", ["guest_id"] = 0, ["updated"] = DateTime.UtcNow
+                        ["name"] = "(gelöscht)", ["email"] = "", ["phone"] = "", ["message"] = "", ["guest_id"] = 0, ["updated"] = DateTime.UtcNow,
+                        ["history"] = BookingFlow.HistoryWithout(b, g.Email)
                     }, ct);
                     await ctx.Data.Table(BookingStore.TKeys).DeleteWhereAsync(DataQuery.Everything.Eq("booking_id", b.Id), ct);
                     await BookingFlow.NoteAsync(ctx.Data, b.Id, "Daten des Gastes gelöscht (Name, Kontakt, Nachricht); die Buchung bleibt für die Buchhaltung.", ct);
                 }
+                // what the houses of a federation reported about this guest (the central site's mirror)
+                if (g.Email.Length > 0)
+                    await ctx.Data.Table(BookingStore.TRemoteStays).UpdateWhereAsync(DataQuery.Everything.Eq("email", g.Email), new Dictionary<string, object?>
+                    {
+                        ["name"] = "(gelöscht)", ["email"] = "", ["phone"] = "", ["message"] = ""
+                    }, ct);
                 await ctx.Data.Table(BookingStore.TGuests).DeleteAsync(g.Id, ct);
                 return PluginResult.Redirect(R + "guests", ctx.T("booking.admin.guestErased", bookings.Count));
             }

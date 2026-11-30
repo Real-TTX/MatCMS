@@ -110,23 +110,40 @@ internal static class BlogText
             ? u.ToString() : null;
     }
 
+    /// <summary>A teaser as plain text: what an outside caller (an AI, the cloud) sends may carry markup or entities, but a teaser is
+    /// printed encoded everywhere (cards, lead, og:description) — markup would show as text and "&amp;amp;" as "&amp;amp;".</summary>
+    public static string PlainLine(string? s) => Regex.Replace(Plain(s ?? ""), @"\s+", " ").Trim();
+
+    /// <summary>True for an address a post may link or show: a local path (not <c>//host</c>) or an http(s) address, with nothing that
+    /// could break out of an attribute — never <c>javascript:</c> or <c>data:</c>.</summary>
+    public static bool IsSafeUrl(string? u) =>
+        !string.IsNullOrWhiteSpace(u)
+        && ((u.StartsWith('/') && !u.StartsWith("//")) || u.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || u.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        && u.IndexOfAny(new[] { '"', '\'', '<', '>', '\\' }) < 0;
+
     /// <summary>Keeps only well-formed gallery entries pointing at a local or http(s) image.</summary>
-    public static string CleanGallery(string? json)
+    public static string CleanGallery(string? json) => CleanList(json, "alt");
+
+    /// <summary>Keeps only well-formed attachments (<c>{url,name}</c>) pointing at a local or http(s) file.</summary>
+    public static string CleanAttachments(string? json) => CleanList(json, "name");
+
+    private static string CleanList(string? json, string labelField)
     {
         var list = new JsonArray();
         try
         {
             using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? "[]" : json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return "[]";
             foreach (var el in doc.RootElement.EnumerateArray())
             {
-                var u = el.TryGetProperty("url", out var uv) ? uv.GetString() ?? "" : "";
-                if (!(u.StartsWith('/') || u.StartsWith("https://") || u.StartsWith("http://"))
-                    || u.IndexOfAny(new[] { '"', '\'', '<', '>' }) >= 0) continue;
-                var alt = el.TryGetProperty("alt", out var av) ? av.GetString() ?? "" : "";
-                list.Add(new JsonObject { ["url"] = u, ["alt"] = alt });
+                if (el.ValueKind != JsonValueKind.Object) continue;
+                var u = el.TryGetProperty("url", out var uv) && uv.ValueKind == JsonValueKind.String ? (uv.GetString() ?? "").Trim() : "";
+                if (!IsSafeUrl(u)) continue;
+                var label = el.TryGetProperty(labelField, out var lv) && lv.ValueKind == JsonValueKind.String ? lv.GetString() ?? "" : "";
+                list.Add(new JsonObject { ["url"] = u, [labelField] = label });
             }
         }
-        catch (JsonException) { /* malformed → empty gallery */ }
+        catch (JsonException) { /* malformed → empty list */ }
         return list.ToJsonString();
     }
 }

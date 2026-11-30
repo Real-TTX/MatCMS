@@ -109,7 +109,8 @@ internal static class BotAdmin
 
         return PluginResult.Page(Ui.Stack(new UiNode?[]
         {
-            Ui.PageHead(rows[0].Int("member_id") > 0 ? ctx.T("bot.chats.member", rows[0].Int("member_id")) : ctx.T("bot.chats.guest"), ctx.T("bot.tab.chats"),
+            // the member the conversation belongs to, also when its first turns were asked before signing in
+            Ui.PageHead(rows.Max(r => r.Int("member_id")) is var m && m > 0 ? ctx.T("bot.chats.member", m) : ctx.T("bot.chats.guest"), ctx.T("bot.tab.chats"),
                 Ui.Button(ctx.T("bot.chats.back"), Section + "/chats", UiButtonKind.Ghost, "ti-arrow-left", small: true),
                 Ui.Action(ctx.T("bot.chats.delete"), "delete", session, UiButtonKind.Danger, confirm: ctx.T("bot.chats.confirmDelete"), icon: "ti-trash"))
         }.Concat(turns).ToArray()), ctx.T("bot.tab.chats"));

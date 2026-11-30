@@ -62,7 +62,7 @@ public sealed class BookingStore(IPluginData data)
             // 0.16: a stay that came from a channel manager (Rentlio): its reservation there ("rentlio:{id}"), the portal it was sold on, and the nights it
             // could NOT take here because they were taken already (a double booking the portal made — written down, never silently dropped)
             .Text("ext_ref").Text("ext_channel").Text("conflict")
-            .Index("unit_id").Index("status").Index("arrival").Index("guest_id").Index("ext_ref"));
+            .Index("unit_id").Index("status").Index("arrival").Index("guest_id").Index("ext_ref").Index("email").Index("updated"));
         b.Table(TGuests, t => t.Text("name").Text("email", required: true).Text("phone").Text("country").Text("locale").Text("note")
             .Json("checkin").Json("stamps").Timestamp("created").Timestamp("updated").UniqueIndex("email").Index("updated"));
         // the leading site of a federation (BookingFederation): the stays the attached sites reported, as summaries — no registration data
@@ -152,6 +152,22 @@ public sealed class BookingStore(IPluginData data)
         return rows.Select(r => B.Day(r.Text("night")) is { } n ? new Night(r.Int("unit_id"), n, r.Int("booking_id"), r.Int("block_id"), r.Int("origin")) : null).OfType<Night>().ToList();
     }
 
+    /// <summary>
+    /// The days of [from, to) on which a night in <paramref name="unit"/> cannot be had: its taken nights and those of the units it contains (a house is
+    /// taken when one apartment is), widened by its buffer on both sides — exactly what <see cref="IsFreeAsync"/> refuses. The ONE list behind the date
+    /// picker, the calendar block and the days closed in Rentlio, so none of them shows a night free that a request would be refused.
+    /// </summary>
+    public async Task<HashSet<DateOnly>> TakenDaysAsync(Unit unit, IReadOnlyList<Unit> all, DateOnly from, DateOnly to, CancellationToken ct = default)
+    {
+        var buffer = Math.Max(0, unit.BufferDays);
+        var nights = await NightsAsync(Occupies(unit, all), from.AddDays(-buffer), to.AddDays(buffer), ct);
+        var days = new HashSet<DateOnly>();
+        foreach (var d in nights.Select(n => n.Day).Distinct())
+            for (var i = -buffer; i <= buffer; i++)
+                if (d.AddDays(i) is var x && x >= from && x < to) days.Add(x);
+        return days;
+    }
+
     /// <summary>The bill of a stay in a unit — everything read here, computed by <see cref="Pricing"/>.</summary>
     public async Task<Quote?> QuoteAsync(long unitId, Stay stay, string currency = "EUR", CancellationToken ct = default, Tr? tr = null)
     {
@@ -226,11 +242,16 @@ public sealed class BookingStore(IPluginData data)
             return (0, id);
         }, ct);
 
+    /// <remarks>A portal's block taken away by hand comes back with the portal's next read: the feed's fingerprint is cleared, so that read writes
+    /// again instead of finding "nothing changed" (BookingIcal.RunAsync).</remarks>
     public async Task RemoveBlockAsync(long id, CancellationToken ct = default) =>
         await data.InTransactionAsync(async tx =>
         {
+            var source = (await tx.Table(TBlocks).GetAsync(id, ct))?.Text("source") ?? "";
             await tx.Table(TNights).DeleteWhereAsync(DataQuery.Everything.Eq("block_id", id), ct);
             await tx.Table(TBlocks).DeleteAsync(id, ct);
+            if (source.StartsWith("feed:", StringComparison.Ordinal) && long.TryParse(source[5..], NumberStyles.None, CultureInfo.InvariantCulture, out var feed))
+                await tx.Table(TFeeds).UpdateAsync(feed, new Dictionary<string, object?> { ["hash"] = "" }, ct);
         }, ct);
 
     // ---- writing the setup ------------------------------------------------------------------------------------------

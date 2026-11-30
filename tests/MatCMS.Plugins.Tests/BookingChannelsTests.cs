@@ -3,7 +3,9 @@ using System.Runtime.Loader;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using MatCMS.Data;
 using MatCMS.Services.Plugins;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -25,6 +27,18 @@ internal static class BookingSeam
         await app.AdminAsync();
         using var scope = app.App.Services.CreateScope();
         return (JsonObject)(await scope.ServiceProvider.GetRequiredService<PluginContributions>().RunOperationAsync(scope.ServiceProvider, op, args, default, allowInternal))!;
+    }
+
+    public static void Sql(BookingApp app, string sql)
+    {
+        using var scope = app.App.Services.CreateScope();
+        scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.ExecuteSqlRaw(sql);
+    }
+
+    public static List<string> Values(BookingApp app, string sql)
+    {
+        using var scope = app.App.Services.CreateScope();
+        return scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.SqlQueryRaw<string>(sql).ToList();
     }
 
     public static async Task RunJobAsync(BookingApp app, string name)
@@ -149,6 +163,53 @@ public sealed class BookingIcalReliabilityTests(BookingApp app) : IClassFixture<
         var page = BookingSeam.Text(await admin.GetStringAsync(R + "channels"));
         Assert.Contains("Booking.com liest den Kalender dieser Seite", page);
         Assert.Contains("geändert", page);
+    }
+
+    [Fact]
+    public async Task The_job_believes_an_empty_calendar_only_an_hour_after_the_first_empty_read()
+    {
+        var admin = await app.AdminAsync();
+        Serve(Calendar(Event("20280901", "20280904", "Reserved", "h1@x"), Event("20280910", "20280912", "Reserved", "h2@x"), Event("20280920", "20280925", "Reserved", "h3@x")));
+        var feed = await AddFeedAsync(admin, "Apartment Garten", "Airbnb", "https://hour.example.org/airbnb.ics");
+        void Due() => BookingSeam.Sql(app, "UPDATE p_booking_feeds SET last_run = '2020-01-01 00:00:00' WHERE id = " + feed);
+        Serve(Calendar());
+        Due(); await BookingSeam.RunJobAsync(app, "ical-feeds");
+        Assert.False(await FreeAsync("apartment-garten", "2028-09-02", "2028-09-03"));
+        // the job's next read, still empty, minutes later: the portal may still be down — kept
+        Due(); await BookingSeam.RunJobAsync(app, "ical-feeds");
+        Assert.False(await FreeAsync("apartment-garten", "2028-09-02", "2028-09-03"));
+        // an hour after the first empty read it is believed
+        BookingSeam.Sql(app, "UPDATE p_booking_feeds SET empty_since = '2020-01-01 00:00:00' WHERE id = " + feed);
+        Due(); await BookingSeam.RunJobAsync(app, "ical-feeds");
+        Assert.True(await FreeAsync("apartment-garten", "2028-09-02", "2028-09-03"));
+    }
+
+    [Fact]
+    public async Task A_calendar_read_again_unchanged_is_not_written_again_and_utc_times_are_days_in_the_houses_time()
+    {
+        var admin = await app.AdminAsync();
+        static string Utc(string from, string to) => $"BEGIN:VEVENT\r\nDTSTART:{from}\r\nDTEND:{to}\r\nUID:utc1@x\r\nSUMMARY:Reserved\r\nEND:VEVENT\r\n";
+        // 22:00 UTC in summer is midnight in Croatia: the stay is the 2nd to the 4th of October, not the 1st to the 3rd
+        Serve(Calendar(Utc("20281001T220000Z", "20281003T220000Z")));
+        var feed = await AddFeedAsync(admin, "Apartment Meerblick", "Google Kalender", "https://utc.example.org/cal.ics");
+        Assert.True(await FreeAsync("apartment-meerblick", "2028-10-01", "2028-10-02"));
+        Assert.False(await FreeAsync("apartment-meerblick", "2028-10-02", "2028-10-03"));
+        Assert.False(await FreeAsync("apartment-meerblick", "2028-10-03", "2028-10-04"));
+        Assert.True(await FreeAsync("apartment-meerblick", "2028-10-04", "2028-10-05"));
+
+        // the job reads it again, the same calendar: the blocks are the same rows (nothing was rewritten)
+        string Blocks() => string.Join(",", BookingSeam.Values(app, "SELECT CAST(id AS TEXT) AS Value FROM p_booking_blocks WHERE source = 'feed:" + feed + "'"));
+        var before = Blocks();
+        BookingSeam.Sql(app, "UPDATE p_booking_feeds SET last_run = '2020-01-01 00:00:00' WHERE id = " + feed);
+        var calls = _cal.Calls;
+        await BookingSeam.RunJobAsync(app, "ical-feeds");
+        Assert.True(_cal.Calls > calls);                                                                     // it WAS read
+        Assert.Equal(before, Blocks());
+        // a change is written at once
+        Serve(Calendar(Utc("20281001T220000Z", "20281004T220000Z")));
+        BookingSeam.Sql(app, "UPDATE p_booking_feeds SET last_run = '2020-01-01 00:00:00' WHERE id = " + feed);
+        await BookingSeam.RunJobAsync(app, "ical-feeds");
+        Assert.False(await FreeAsync("apartment-meerblick", "2028-10-04", "2028-10-05"));
     }
 }
 
@@ -439,5 +500,45 @@ public sealed class BookingRentlioTests(BookingApp app) : IClassFixture<BookingA
         Assert.Equal("failed", taken["status"]!.GetValue<string>());
         var types = await BookingSeam.RunAsync(app, "booking.channel.types", new JsonObject());
         Assert.Equal(3, types["data"]!.AsArray().Count);
+    }
+
+    [Fact]
+    public async Task A_portal_stay_over_a_taken_night_takes_that_night_once_it_is_free_again()
+    {
+        var admin = await ConnectedAsync();
+        var res = await BookingApp.PostAsync(admin, R + "bookings/new", new()
+        {
+            ["unit"] = app.Ids["a1"].ToString(), ["arrival"] = "2028-11-01", ["departure"] = "2028-11-05", ["adults"] = "2", ["name"] = "Vorher Hier", ["email"] = "vorher@example.org"
+        });
+        var local = Regex.Match(res.Headers.Location!.OriginalString, "bookings/(\\d+)").Groups[1].Value;
+        Rentlio.Reservations[5006] = Reservation(5006, 1001, "2028-11-03", "2028-11-07", "Heil Gast", "heil@guest.airbnb.com", "Airbnb", 500);
+        await BookingSeam.RunJobAsync(app, "rentlio-pull");
+        var stay = await StayAsync("Heil Gast");
+        Assert.Contains("überschneidet sich", BookingSeam.Text(await admin.GetStringAsync(R + "bookings/" + stay!["id"])));
+
+        // the booking here is cancelled: the portal's guest gets the nights at once — never offered on the website, kept closed in Rentlio
+        await BookingApp.PostAsync(admin, R + "bookings/" + local, new() { ["action"] = "cancel", ["reason"] = "Test" });
+        Assert.False(await FreeAsync("apartment-meerblick", "2028-11-03", "2028-11-04"));
+        Assert.True(await FreeAsync("apartment-meerblick", "2028-11-01", "2028-11-03"));
+        Assert.DoesNotContain("überschneidet sich", BookingSeam.Text(await admin.GetStringAsync(R + "bookings/" + stay["id"])));
+        Assert.True(Rentlio.State(101)["2028-11-03"]);                                                // closed in Rentlio (the push looks 730 days ahead)
+        Rentlio.Reservations.Remove(5006);
+    }
+
+    [Fact]
+    public async Task A_stay_moved_in_rentlio_onto_a_unit_type_not_connected_here_frees_its_nights_here()
+    {
+        await ConnectedAsync();
+        Rentlio.Reservations[5007] = Reservation(5007, 1002, "2028-11-20", "2028-11-23", "Umzug Gast", "umzug@guest.booking.com", "Booking.com", 300);
+        await BookingSeam.RunJobAsync(app, "rentlio-pull");
+        Assert.False(await FreeAsync("apartment-garten", "2028-11-21", "2028-11-22"));
+        // Rentlio moves the guest to a unit (type 109) this site does not know
+        var moved = Reservation(5007, 1009, "2028-11-20", "2028-11-23", "Umzug Gast", "umzug@guest.booking.com", "Booking.com", 300);
+        moved["unitTypesId"] = 109;
+        Rentlio.Reservations[5007] = moved;
+        await BookingSeam.RunJobAsync(app, "rentlio-pull");
+        Assert.Equal("cancelled", (await StayAsync("Umzug Gast"))!["status"]!.GetValue<string>());
+        Assert.True(await FreeAsync("apartment-garten", "2028-11-20", "2028-11-23"));
+        Rentlio.Reservations.Remove(5007);
     }
 }

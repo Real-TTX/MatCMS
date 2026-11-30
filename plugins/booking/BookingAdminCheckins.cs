@@ -43,7 +43,7 @@ public static class BookingAdminCheckins
             // the range filter sits right above its list, without a card of its own; the button has the fields' height
             Ui.Form(Ui.Inline(Ui.Input("von", ctx.T("booking.admin.arrivalFrom"), B.Iso(from), UiInputType.Date), Ui.Input("bis", ctx.T("booking.admin.until"), B.Iso(to), UiInputType.Date),
                 Ui.Submit(ctx.T("booking.admin.show"), UiButtonKind.Ghost))) with { Action = R + "checkins" },
-            Ui.Table(new[] { Ui.Column(ctx.T("booking.admin.arrival")), Ui.Column(ctx.T("booking.admin.colStay")), Ui.Column(ctx.T("booking.admin.colGuest")), Ui.Column(ctx.T("booking.admin.colPersons"), right: true), Ui.Column(ctx.T("booking.admin.colCheckin")), Ui.Column("", actions: true) },
+            Ui.Table(new[] { Ui.Column(ctx.T("booking.admin.arrival")), Ui.Column(ctx.T("booking.admin.colStay")), Ui.Column(ctx.T("booking.admin.colGuest")), BookingAdmin.NotOnPhone(Ui.Column(ctx.T("booking.admin.colPersons"), right: true)), Ui.Column(ctx.T("booking.admin.colCheckin")), Ui.Column("", actions: true) },
                 stays.Select(s => Ui.Row(B.Weekday(ctx.T, s.B.Arrival) + " " + B.Date(ctx.T, s.B.Arrival), s.Unit, Ui.Link(s.B.Name, R + "bookings/" + s.B.Id),
                     B.Num(s.B.Adults + s.B.Children),
                     s.People.Count > 0 ? Ui.Badge(ctx.T("booking.admin.filledN", s.People.Count), UiTone.Success) : Ui.Badge(ctx.T("booking.admin.open"), UiTone.Warning),
@@ -79,6 +79,14 @@ public static class BookingAdminCheckins
         return BookingPrint.Result(pdf, ctx.T("booking.admin.regFormN", b.Number));
     }
 
+    /// <summary>The name of a guest mail already sent (the stored value is the template key).</summary>
+    private static string MailLabel(Tr t, string key) => key switch
+    {
+        BookingGuestMails.CheckinMail => t("booking.admin.mailCheckin"), BookingGuestMails.ArrivalMail => t("booking.admin.mailArrival"),
+        BookingGuestMails.DepartureMail => t("booking.admin.mailDeparture"), BookingGuestMails.ThanksMail => t("booking.admin.mailThanks"),
+        _ => key.Replace("booking.", "")
+    };
+
     /// <summary>The check-in card on a booking's page.</summary>
     public static async Task<UiNode?> CardAsync(IPluginContext ctx, Booking b, CancellationToken ct)
     {
@@ -91,13 +99,13 @@ public static class BookingAdminCheckins
         var profile = BookingCheckin.ProfileFor(ctx, house);
         var cols = BookingCheckin.Profiles[profile].All.Where(k => k is not ("first" or "last")).Take(4).ToList();
         return Ui.Card(ctx.T("booking.admin.onlineCheckin"), Ui.Stack(
-            Ui.Inline(people.Count == 0 ? Ui.Badge(ctx.T("booking.admin.notFilled"), UiTone.Warning) : Ui.Badge(ctx.T("booking.admin.filledAt", BookingMail.Local(row?.Timestamp("checkin_at"))), UiTone.Success)),
-            row?.Text("arrival_time") is { Length: > 0 } at ? Ui.Text(ctx.T("booking.admin.arrivalTime", at)) : null,
+            Ui.Inline(people.Count == 0 ? Ui.Badge(ctx.T("booking.admin.notFilled"), UiTone.Warning) : Ui.Badge(ctx.T("booking.admin.filledAt", BookingMail.Local(ctx.T, row?.Timestamp("checkin_at"))), UiTone.Success)),
+            row?.Text("arrival_time") is { Length: > 0 } at ? Ui.Text(ctx.T("booking.admin.arrivalTime", BookingCheckin.ArrivalText(ctx.T, at))) : null,
             row?.Text("travel") is { Length: > 0 } tr ? Ui.Text(ctx.T("booking.admin.travelBy", tr)) : null,
             people.Count == 0 ? null : Ui.Table(new[] { Ui.Column(ctx.T("booking.admin.name")) }.Concat(cols.Select(c => Ui.Column(BookingCheckin.Label(ctx.T, c)))),
-                people.Select(t => Ui.Row(new object?[] { t.Name }.Concat(cols.Select(c => (object?)(c == "born" ? B.Date(ctx.T, t.Get(c)) : t.Get(c)))).ToArray()))),
+                people.Select(t => Ui.Row(new object?[] { t.Name }.Concat(cols.Select(c => (object?)(c == "born" ? B.Date(ctx.T, t.Get(c)) : BookingCheckin.OptionText(ctx.T, t.Get(c))))).ToArray()))),
             people.Count == 0 ? null : Ui.Inline(Ui.Button("CSV", R + "bookings/" + b.Id + "/travellers.csv", UiButtonKind.Ghost, "ti-table-down", small: true),
                 Ui.Button(ctx.T("booking.admin.regFormPdf"), R + "bookings/" + b.Id + "/meldeschein", UiButtonKind.Ghost, "ti-file-type-pdf", small: true)),
-            Ui.Muted(ctx.T("booking.admin.sent", row?.Text("mails") is { Length: > 0 } m ? string.Join(", ", m.Split(',').Select(x => x.Replace("booking.", ""))) : ctx.T("booking.admin.noGuestMail")))));
+            Ui.Muted(ctx.T("booking.admin.sent", row?.Text("mails") is { Length: > 0 } m ? string.Join(", ", m.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => MailLabel(ctx.T, x))) : ctx.T("booking.admin.noGuestMail")))));
     }
 }

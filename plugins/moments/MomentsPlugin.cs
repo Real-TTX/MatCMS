@@ -59,6 +59,8 @@ public sealed class MomentsPlugin : IPlugin
         b.Lifecycle.OnLoad(ReleaseStaleAccountsAsync);
         // 1.8: the pieces of video uploads nobody finished
         b.Job("video-pieces", JobSchedule.EveryInterval(TimeSpan.FromHours(1)), MomentsVideo.CleanupAsync);
+        // 1.11: the originals stored before get the location taken out as new uploads do now (once, a hundred per run, then it only looks at a mark)
+        b.Job("strip-v2", JobSchedule.EveryInterval(TimeSpan.FromMinutes(10)), MomentsUpload.RescrubAsync);
         b.On(HostEvents.MemberExport, ExportAsync);
     }
 
@@ -111,7 +113,7 @@ public sealed class MomentsPlugin : IPlugin
             var count = int.TryParse(F("preview"), out var n) ? Math.Clamp(n, 0, 24) : 6;
             if (count > 0)
             {
-                var latest = (await store.PhotosAsync(MomentsStore.Approved, ct)).OrderByDescending(p => p.ApprovedAt ?? p.Created).ThenByDescending(p => p.Id).Take(count).ToList();
+                var latest = (await MomentsPublic.SnapshotAsync(store, ct)).Approved.OrderByDescending(p => p.ApprovedAt ?? p.Created).ThenByDescending(p => p.Id).Take(count).ToList();
                 if (latest.Count > 0) sb.Append("<div class=\"mo-preview\">").Append(string.Concat(latest.Select(p => MomentsPublic.Tile(ctx, p, "?sort=neu", null)))).Append("</div>");
             }
             if (v.Guest is null) sb.Append("<p class=\"mo-muted small\">").Append(ctx.T("moments.block.hostNote")).Append("</p>");
@@ -129,14 +131,20 @@ public sealed class MomentsPlugin : IPlugin
         var photos = new JsonArray();
         foreach (var p in await store.PhotosOfGuestAsync(g.Id, ct)) photos.Add(new JsonObject { ["file"] = p.FileName, ["caption"] = p.Caption, ["taken"] = p.Taken, ["status"] = p.Status, ["at"] = p.Created?.ToString("o") });
         var comments = new JsonArray();
-        foreach (var c in (await store.CommentsAsync(ct)).Where(c => c.GuestId == g.Id)) comments.Add(new JsonObject { ["photo"] = c.PhotoId, ["text"] = c.Text, ["at"] = c.Created?.ToString("o") });
+        foreach (var c in (await store.Comments.QueryAsync(DataQuery.Everything.Eq("guest_id", g.Id).OrderBy("created"), ct)))
+            comments.Add(new JsonObject { ["photo"] = c.Int("photo_id"), ["text"] = c.Text("text"), ["at"] = c.Timestamp("created")?.ToString("o") });
+        // 1.11: the hearts the household gave and what it marked on photos — its doing too
+        var hearts = new JsonArray((await store.Hearts.QueryAsync(DataQuery.Everything.Eq("guest_id", g.Id), ct)).Select(r => (JsonNode?)r.Int("photo_id")).ToArray());
+        var tags = (await store.TagsAsync(ct)).ToDictionary(t => t.Id, t => t.Name);
+        var marks = new JsonArray((await store.PhotoTags.QueryAsync(DataQuery.Everything.Eq("by", g.Id), ct))
+            .Select(r => (JsonNode?)new JsonObject { ["photo"] = r.Int("photo_id"), ["tag"] = tags.TryGetValue(r.Int("tag_id"), out var n) ? n : "" }).ToArray());
         return new JsonObject
         {
             ["plugin"] = "moments",
             ["data"] = new JsonObject
             {
                 ["guest"] = new JsonObject { ["name"] = g.Name, ["people"] = g.People, ["table"] = g.Table, ["lastSeen"] = g.LastSeen?.ToString("o") },
-                ["photos"] = photos, ["comments"] = comments
+                ["photos"] = photos, ["comments"] = comments, ["hearts"] = hearts, ["marks"] = marks
             }
         };
     }
@@ -155,7 +163,8 @@ public static class MomentsMenu
         var g = await new MomentsStore(ctx.Data).GuestOfMemberAsync(ctx.Member.Id, ctx.Member.Email, ct);
         if (g is null || !g.Active) return Array.Empty<MenuEntry>();
         const string B = MomentsPublic.Base;
-        var children = new List<MenuEntry> { new(ctx.T("moments.allPhotos"), B) { Icon = "photo", Order = 1 } };
+        // "Alle Fotos" is the stream of all photos — the entry above it already opens the start page (with albums, their overview)
+        var children = new List<MenuEntry> { new(ctx.T("moments.allPhotos"), B + "?alle=1") { Icon = "photo", Order = 1 } };
         if (ctx.Settings.GetBool(MomentsSettings.GuestUpload)) children.Add(new MenuEntry(ctx.T("moments.uploadPhotos"), B + "/hochladen") { Icon = "camera-plus", Order = 2 });
         children.Add(new MenuEntry(ctx.T("moments.myPhotos"), B + "/meine") { Icon = "user-heart", Order = 3 });
         return new[]

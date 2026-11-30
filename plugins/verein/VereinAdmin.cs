@@ -51,11 +51,11 @@ public static class VereinAdmin
             .Link("verein.admin.nav.uploads", "uploads", "ti-photo", badge: true)
             .Link("verein.admin.nav.templates", "templates", "ti-template", also: new[] { "templates/" })
             .Link("verein.admin.nav.settings", "_settings", "ti-settings")
-            .Badge(async (c, ct) => (await new VereinStore(c.Data).UploadsAsync(ct: ct)).Count(u => !u.Approved) is var n and > 0 ? n.ToString(CultureInfo.InvariantCulture) : null);
+            .Badge(async (c, ct) => await PendingUploadsAsync(new VereinStore(c.Data), ct) is var n and > 0 ? n.ToString(CultureInfo.InvariantCulture) : null);
         b.Admin.DashboardCard(VereinDashboard.CardAsync);
         b.Admin.Attention(async (c, ct) =>
         {
-            var n = (await new VereinStore(c.Data).UploadsAsync(ct: ct)).Count(u => !u.Approved);
+            var n = await PendingUploadsAsync(new VereinStore(c.Data), ct);
             return n == 0 ? Array.Empty<AttentionNote>() : new[] { new AttentionNote(c.T("verein.admin.section"), n == 1 ? c.T("verein.admin.attention.one") : c.T("verein.admin.attention.many", n), Root + "uploads?status=offen") { Tone = UiTone.Warning } };
         });
     }
@@ -91,6 +91,13 @@ public static class VereinAdmin
         new[] { Ui.Option(VereinStore.AudienceAll, ctx.T("verein.admin.aud.allMembers")), Ui.Option(VereinStore.AudienceActive, ctx.T("verein.admin.aud.activeOnly")), Ui.Option(VereinStore.AudienceBoard, ctx.T("verein.admin.aud.boardOnly")) }
             .Concat(VereinSettings.RoleList(ctx).Select(r => Ui.Option("role:" + r, ctx.T("verein.admin.roleX", r)))).ToArray();
 
+    /// <summary>How an accepted answer reads, by the kind of the document: read, signed or confirmed.</summary>
+    internal static string AcceptedLabel(IPluginContext ctx, string kind) =>
+        ctx.T(kind == VereinStore.Read ? "verein.admin.ans.read" : kind == VereinStore.Sign ? "verein.admin.ans.signed" : "verein.admin.ans.confirmed");
+
+    /// <summary>Uploads waiting for release — counted in the database (the badge and the attention line ask on every admin page).</summary>
+    internal static async Task<int> PendingUploadsAsync(VereinStore store, CancellationToken ct) => (int)await store.Uploads.CountAsync(DataQuery.Everything.Eq("approved", false), ct);
+
     private static string AudienceLabel(IPluginContext ctx, string a) => a == VereinStore.AudienceAll ? ctx.T("verein.admin.aud.all") : a == VereinStore.AudienceActive ? ctx.T("verein.admin.aud.active") : a == VereinStore.AudienceBoard ? ctx.T("verein.admin.aud.board") : a.StartsWith("role:") ? a[5..] : a;
 
     private static string Sent(IPluginContext ctx, int sent, int failed) => failed == 0 ? ctx.T("verein.admin.sent", sent) : ctx.T("verein.admin.sentFailed", sent, failed);
@@ -106,7 +113,8 @@ public static class VereinAdmin
         var board = VereinSettings.BoardList(ctx);
         var docs = await store.DocsAsync(false, ct);
         var answers = await store.AllAnswersAsync(ct);
-        int OpenOf(Person p) => p.Child || !p.HasAccount ? 0 : docs.Count(d => VereinStore.InAudience(p, d.Audience, board) && !answers.Any(a => a.DocId == d.Id && a.MemberId == p.MemberId));
+        var answered = answers.Select(a => (a.DocId, a.MemberId)).ToHashSet();
+        int OpenOf(Person p) => p.Child || !p.HasAccount ? 0 : docs.Count(d => VereinStore.InAudience(p, d.Audience, board) && !answered.Contains((d.Id, p.MemberId)));
         var byId = people.ToDictionary(p => p.Id);
         string Guardians(Person c) => string.Join(", ", c.Guardians.Select(g => byId.TryGetValue(g, out var x) ? x.Name : "").Where(n => n.Length > 0));
 
@@ -169,9 +177,9 @@ public static class VereinAdmin
         var activeCount = people.Count(p => p.Active);
         var kids = people.Count(p => p.Active && p.Child);
         var passive = people.Count(p => p.Active && p.Passive);
-        var of = new[] { kids > 0 ? ctx.T("verein.admin.members.nKids", kids) : null, passive > 0 ? ctx.T("verein.admin.members.nPassive", passive) : null }.Where(x => x is not null).ToList();
+        var of = new[] { kids == 1 ? ctx.T("verein.admin.members.oneKid") : kids > 0 ? ctx.T("verein.admin.members.nKids", kids) : null, passive > 0 ? ctx.T("verein.admin.members.nPassive", passive) : null }.Where(x => x is not null).ToList();
         return Page(Ui.Stack(
-            Ui.PageHead(ctx.T("verein.admin.members.count", activeCount) + (of.Count > 0 ? ctx.T("verein.admin.members.ofWhich", string.Join(", ", of)) : "") + (people.Count > activeCount ? " · " + ctx.T("verein.admin.members.nFormer", people.Count - activeCount) : ""), ctx.T("verein.admin.nav.members"),
+            Ui.PageHead((activeCount == 1 ? ctx.T("verein.admin.members.one") : ctx.T("verein.admin.members.count", activeCount)) + (of.Count > 0 ? ctx.T("verein.admin.members.ofWhich", string.Join(", ", of)) : "") + (people.Count > activeCount ? " · " + ctx.T("verein.admin.members.nFormer", people.Count - activeCount) : ""), ctx.T("verein.admin.nav.members"),
                 Ui.Button(ctx.T("verein.admin.members.csv"), Root + "members/csv", UiButtonKind.Ghost, "ti-file-spreadsheet")),
             Ui.Tabs(tabs.Select(t => Ui.Tab(t.Label + " (" + people.Count(t.Fits) + ")", Root + "members" + (t.Key == "aktiv" ? "" : "?status=" + t.Key), t.Key == chosen.Key)).ToArray()),
             table), ctx.T("verein.admin.nav.members"));
@@ -214,6 +222,8 @@ public static class VereinAdmin
             if (c is not null && ctx.Request.Action == "remove")
             {
                 if (c.Photo.Length > 0) await ctx.Files.DeleteAsync(c.Photo, ct);
+                // the confirmation says so: the child's replies go with it (keyed by its own placeholder number, so nobody else's are touched)
+                await store.Replies.DeleteWhereAsync(DataQuery.Everything.Eq("member_id", c.MemberId), ct);
                 await store.People.DeleteAsync(c.Id, ct);
                 return PluginResult.Redirect(Root + "members", ctx.T("verein.admin.removed", c.Name));
             }
@@ -319,9 +329,11 @@ public static class VereinAdmin
             }
             if (ctx.Request.Action == "setpw" && p is not null && p.HasAccount)
             {
-                var ok = await ctx.Members.SetPasswordAsync(p.MemberId, ctx.Request.F("newpw"), ct);
+                var newPw = ctx.Request.F("newpw");
+                if (newPw.Length < 8) return PluginResult.Redirect(Root + "members/" + p.Id, ctx.T("verein.admin.pw.tooShort"), true);
+                var ok = await ctx.Members.SetPasswordAsync(p.MemberId, newPw, ct);
                 if (ok) ctx.Log($"Passwort für {p.Name} gesetzt von {ctx.User.Name}");
-                return PluginResult.Redirect(Root + "members/" + p.Id, ok ? ctx.T("verein.admin.pw.set", p.Name, VereinPublic.Base) : ctx.T("verein.admin.pw.tooShort"), !ok);
+                return PluginResult.Redirect(Root + "members/" + p.Id, ok ? ctx.T("verein.admin.pw.set", p.Name, VereinPublic.Base) : ctx.T("verein.admin.pw.failed"), !ok);
             }
             if (ctx.Request.Action is "photo" or "nophoto" && p is not null) return await PhotoPostAsync(ctx, store, p, Root + "members/" + p.Id, ct);
             if (ctx.Request.Action == "remove" && p is not null)
@@ -363,6 +375,7 @@ public static class VereinAdmin
                 var account = invite.Account;
                 if (await store.PersonOfMemberAsync(account.Id, ct) is Person existing)
                     return PluginResult.Redirect(Root + "members/" + existing.Id, ctx.T("verein.admin.err.emailExists"), true);
+                if (RefuseUnconfirmed(ctx, invite, Root + "members/new", email) is { } refused) return refused;
                 var id = await store.SavePersonAsync(0, account.Id, first, last, email, phone, chosen, joined, true, note, ct);
                 await store.SetPassiveAsync(id, PostedPassive(ctx), ct);
                 await store.SaveDetailsAsync(id, V.CleanDate(ctx.Request.F("born")), V.Clip(ctx.Request.F("street"), 120), V.Clip(ctx.Request.F("zip"), 10), V.Clip(ctx.Request.F("city"), 80), PostedFields(ctx), ct);
@@ -443,7 +456,7 @@ public static class VereinAdmin
                 Ui.FormActions(Ui.Submit(ctx.T("verein.admin.pw.setTitle"), UiButtonKind.Ghost, "action", "setpw", confirm: ctx.T("verein.admin.pw.confirm"))))) : null,
             Ui.Card(ctx.T("verein.admin.confirmations"), answers.Count == 0 ? Ui.Muted(ctx.T("verein.admin.noneYet")) : Ui.Table(new[] { Ui.Column(ctx.T("verein.admin.col.doc")), Ui.Column(ctx.T("verein.admin.col.answer")), Ui.Column(ctx.T("verein.admin.col.when")) },
                 answers.OrderByDescending(a => a.At).Select(a => Ui.Row(docs.TryGetValue(a.DocId, out var d) ? Ui.Link(d.Title, Root + "docs/" + d.Id) : "#" + a.DocId,
-                    a.Status == VereinStore.Accepted ? Ui.Badge(a.Signature.Length > 0 ? ctx.T("verein.admin.ans.signed") : ctx.T("verein.admin.ans.confirmed"), UiTone.Success) : Ui.Badge(ctx.T("verein.admin.ans.declined"), UiTone.Error), V.Stamp(ctx, a.At))))),
+                    a.Status == VereinStore.Accepted ? Ui.Badge(docs.TryGetValue(a.DocId, out var dk) ? AcceptedLabel(ctx, dk.Kind) : a.Signature.Length > 0 ? ctx.T("verein.admin.ans.signed") : ctx.T("verein.admin.ans.confirmed"), UiTone.Success) : Ui.Badge(ctx.T("verein.admin.ans.declined"), UiTone.Error), V.Stamp(ctx, a.At))))),
             Ui.Card(ctx.T("verein.admin.remove"), Ui.Form(
                 Ui.Checkbox("deleteAccount", ctx.T("verein.admin.deleteAccount")),
                 Ui.FormActions(Ui.Submit(ctx.T("verein.admin.removeFromClub"), UiButtonKind.Danger, "action", "remove", confirm: ctx.T("verein.admin.member.removeConfirm", p.Name)))))
@@ -452,7 +465,19 @@ public static class VereinAdmin
             Ui.Columns(new UiNode?[] { Ui.Card(form) }, side)), p.Name);
     }
 
-    /// <summary>The one invitation mail: with a welcome link it says "set your password", without one (the account had a password already) "sign in".</summary>
+    /// <summary>
+    /// An account that already exists UNCONFIRMED under the member's address (Reinvited) is never linked: anybody can make one by typing the address
+    /// (the site's registration, a shop checkout …), the site lets it sign in, and linked it would open the member area as this member. Replacing its
+    /// password is not enough — a session that is already open stays open (the host ties none to the password). A confirmed address proves the
+    /// mailbox: once the owner confirms ("Passwort vergessen" does that too), the account is linked like any confirmed one and keeps its password.
+    /// </summary>
+    private static PluginResult? RefuseUnconfirmed(IPluginContext ctx, MemberInviteResult invite, string back, string email)
+    {
+        if (invite.Status != MemberInviteStatus.Reinvited) return null;
+        ctx.Log($"Konto mit unbestätigter Adresse {email} nicht verknüpft (könnte von jemand anderem angelegt sein).");
+        return PluginResult.Redirect(back, ctx.T("verein.admin.err.unconfirmedAccount", email), true);
+    }
+
     /// <summary>A member taken over without an account gets one: the club's address must be a real one (not parked as xxx_…); a mail only on request.</summary>
     private static async Task<PluginResult> SetUpAccessAsync(IPluginContext ctx, VereinStore store, Person p, CancellationToken ct)
     {
@@ -462,7 +487,10 @@ public static class VereinAdmin
         if (invite.Status == MemberInviteStatus.InvalidEmail || invite.Account is null) return PluginResult.Redirect(back, ctx.T("verein.admin.err.emailInvalid"), true);
         if (await store.PersonOfMemberAsync(invite.Account.Id, ct) is Person other && other.Id != p.Id)
             return PluginResult.Redirect(back, ctx.T("verein.admin.err.emailExistsName", other.Name), true);
+        if (RefuseUnconfirmed(ctx, invite, back, p.Email.Trim()) is { } refused) return refused;
         await store.People.UpdateAsync(p.Id, new Dictionary<string, object?> { ["member_id"] = invite.Account.Id, ["email"] = p.Email.Trim() }, ct);
+        // replies the board entered for the person while they had no access (by phone) hang on the placeholder number: they move along
+        if (p.MemberId < 0) await MoveRepliesAsync(store, p.MemberId, invite.Account.Id, ct);
         var person = (await store.PersonAsync(p.Id, ct))!;
         var notice = ctx.T("verein.admin.access.done");
         if (ctx.Request.F("initpw") is { Length: > 0 } pw && invite.Status != MemberInviteStatus.EmailTaken)
@@ -476,6 +504,17 @@ public static class VereinAdmin
         return PluginResult.Redirect(back, notice);
     }
 
+    /// <summary>Moves event replies from one number to another; where the new number already answered for the same event (an account that was in the
+    /// club before), that answer stays and the old one goes — one reply per person and event.</summary>
+    private static async Task MoveRepliesAsync(VereinStore store, long from, long to, CancellationToken ct)
+    {
+        var taken = (await store.RepliesOfMemberAsync(to, ct)).Select(r => r.EventId).ToHashSet();
+        foreach (var r in await store.RepliesOfMemberAsync(from, ct))
+            if (taken.Contains(r.EventId)) await store.Replies.DeleteAsync(r.Id, ct);
+            else await store.Replies.UpdateAsync(r.Id, new Dictionary<string, object?> { ["member_id"] = to }, ct);
+    }
+
+    /// <summary>The one invitation mail: with a welcome link it says "set your password", without one (the account had a password already) "sign in".</summary>
     private static Task<(int, int)> SendInviteAsync(IPluginContext ctx, Person p, string? welcomeLink, CancellationToken ct) =>
         VereinMail.SendAsync(ctx, VereinMail.Invite, new[] { p }, _ => new Dictionary<string, string>
         {
@@ -562,7 +601,7 @@ public static class VereinAdmin
                 d.File.Length > 0 ? Ui.Button(d.FileName.Length > 0 ? d.FileName : ctx.T("verein.admin.file"), Root + "docs/" + d.Id + "/file", UiButtonKind.Ghost, "ti-download", small: true) : null),
             Ui.Card(ctx.T("verein.admin.doc.answersOf", done, target.Count), table),
             others.Count > 0 ? Ui.Card(ctx.T("verein.admin.doc.otherAnswers"), Ui.Table(new[] { Ui.Column(ctx.T("verein.admin.badge.member")), Ui.Column(ctx.T("verein.admin.col.answer")), Ui.Column(ctx.T("verein.admin.col.when")) },
-                others.Select(a => Ui.Row(people.FirstOrDefault(p => p.MemberId == a.MemberId)?.Name ?? ctx.T("verein.admin.deletedMember"), a.Status == VereinStore.Accepted ? ctx.T("verein.admin.yes") : ctx.T("verein.admin.ans.declined"), V.Stamp(ctx, a.At))))) : null
+                others.Select(a => Ui.Row(people.FirstOrDefault(p => p.MemberId == a.MemberId)?.Name ?? ctx.T("verein.admin.deletedMember"), a.Status == VereinStore.Accepted ? AcceptedLabel(ctx, d.Kind) : ctx.T("verein.admin.ans.declined"), V.Stamp(ctx, a.At))))) : null
         };
         var side = new List<UiNode?>
         {
@@ -676,7 +715,7 @@ public static class VereinAdmin
         if (d is null) return PluginResult.NotFound();
         var people = await store.PeopleAsync(ct);
         var answers = (await store.AnswersOfDocAsync(d.Id, ct)).ToDictionary(a => a.MemberId);
-        static string C(string s) { s ??= ""; if (s.Length > 0 && "=+-@".Contains(s[0])) s = "'" + s; return "\"" + s.Replace("\"", "\"\"") + "\""; }
+        static string C(string s) { s ??= ""; if (s.Length > 0 && "=+-@\t\r".Contains(s[0])) s = "'" + s; return "\"" + s.Replace("\"", "\"\"") + "\""; }
         var sb = new StringBuilder("﻿" + ctx.T("verein.admin.csv.docHeader") + "\r\n");
         foreach (var p in VereinStore.Audience(people, d.Audience, VereinSettings.BoardList(ctx)))
         {
@@ -701,10 +740,11 @@ public static class VereinAdmin
     {
         var store = new VereinStore(ctx.Data);
         var list = await store.MeetingsAsync(ct);
+        var rsvps = (await store.AllRsvpsAsync(ct)).ToLookup(x => x.MeetingId);
         var rows = new List<UiTableRow>();
         foreach (var m in list)
         {
-            var r = await store.RsvpsAsync(m.Id, ct);
+            var r = rsvps[m.Id].ToList();
             rows.Add(Ui.RowFor(m.Title + " " + m.Kind + " " + MeetingKindLabel(ctx, m.Kind), Ui.Link(m.Title, Root + "meetings/" + m.Id), V.When(ctx, m.Starts), MeetingKindLabel(ctx, m.Kind), AudienceLabel(ctx, m.Audience),
                 r.Count == 0 ? (UiNode)Ui.Muted("–") : Ui.Badge(ctx.T("verein.admin.rsvp.counts", r.Count(x => x.Answer == VereinStore.Yes), r.Count(x => x.Answer == VereinStore.No)), UiTone.Info),
                 m.Status switch { VereinStore.Cancelled => Ui.Badge(ctx.T("verein.admin.mstatus.cancelled"), UiTone.Error), VereinStore.Held => Ui.Badge(ctx.T("verein.admin.mstatus.held")), _ => Ui.Badge(ctx.T("verein.admin.mstatus.planned"), UiTone.Info) },
@@ -837,16 +877,18 @@ public static class VereinAdmin
         var store = new VereinStore(ctx.Data);
         var past = ctx.Request.Q("vergangen") == "1";
         var all = await store.EventsAsync(ct);
-        var list = past ? all.Where(e => string.CompareOrdinal(e.Day, V.Today) < 0).Reverse().ToList() : all.Where(e => string.CompareOrdinal((e.Ends.Length >= 10 ? e.Ends[..10] : e.Day), V.Today) >= 0).ToList();
+        var list = past ? all.Where(e => string.CompareOrdinal(e.LastDay, V.Today) < 0).Reverse().ToList() : all.Where(e => string.CompareOrdinal(e.LastDay, V.Today) >= 0).ToList();
         var replies = await store.AllRepliesAsync(ct);
         var people = await store.PeopleAsync(ct);
         var board = VereinSettings.BoardList(ctx);
         UiNode Participation(Event e)
         {
             if (!e.Ask) return Ui.Muted("–");
-            var mine = replies.Where(r => r.EventId == e.Id).ToList();
-            var open = Math.Max(0, VereinStore.Asked(people, e, board).Count() - mine.Count);
-            return Ui.Badge(ctx.T("verein.admin.ev.partCounts", mine.Count(r => r.Answer == VereinStore.Yes), open), open > 0 ? UiTone.Warning : UiTone.Success);
+            // counted over who is asked NOW: a reply of somebody no longer asked (audience changed, left the club) neither counts nor hides an open one
+            var mine = replies.Where(r => r.EventId == e.Id).GroupBy(r => r.MemberId).ToDictionary(g => g.Key, g => g.First().Answer);
+            var asked = VereinStore.Asked(people, e, board).ToList();
+            var open = asked.Count(p => !mine.ContainsKey(p.MemberId));
+            return Ui.Badge(ctx.T("verein.admin.ev.partCounts", asked.Count(p => mine.TryGetValue(p.MemberId, out var a) && a == VereinStore.Yes), open), open > 0 ? UiTone.Warning : UiTone.Success);
         }
         var kinds = all.Select(e => e.Kind).Where(k => k.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(k => k).ToList();
         return Page(Ui.Stack(
@@ -888,7 +930,8 @@ public static class VereinAdmin
                 && ctx.Request.F("answer") is VereinStore.Yes or VereinStore.No or VereinStore.Maybe or "")
             {
                 if (ctx.Request.F("answer") == "") await store.Replies.DeleteWhereAsync(DataQuery.Everything.Eq("event_id", e.Id).Eq("member_id", who), ct);
-                else await store.SetReplyAsync(e.Id, who, ctx.Request.F("answer"), "eingetragen vom Vorstand", 0, ct);
+                // the member's own note stays (it used to be replaced by "eingetragen vom Vorstand"); by = 0: nobody of the club answered
+                else await store.SetReplyAsync(e.Id, who, ctx.Request.F("answer"), (await store.RepliesAsync(e.Id, ct)).FirstOrDefault(r => r.MemberId == who) is { } old ? VereinStore.NoteOf(old) : "", 0, ct);
                 return PluginResult.Redirect(Root + "events/" + e.Id, ctx.T("verein.admin.ev.replySet"));
             }
             var title = V.Clip(ctx.Request.F("title"), 160);
@@ -898,7 +941,7 @@ public static class VereinAdmin
             if (link.Length > 0 && !(link.StartsWith("https://", StringComparison.Ordinal) || (link.StartsWith('/') && !link.StartsWith("//", StringComparison.Ordinal)))) link = "";
             var v = new Dictionary<string, object?>
             {
-                ["title"] = title, ["kind"] = V.Clip(ctx.Request.F("kind"), 60), ["starts"] = starts, ["ends"] = V.CleanDate(ctx.Request.F("ends")), ["place"] = V.Clip(ctx.Request.F("place"), 200),
+                ["title"] = title, ["kind"] = V.Clip(ctx.Request.F("kind"), 60), ["starts"] = starts, ["ends"] = VereinEvents.EndAfter(V.CleanDate(ctx.Request.F("ends")), starts), ["place"] = V.Clip(ctx.Request.F("place"), 200),
                 ["description"] = V.Clip(ctx.Request.F("description"), 2000), ["public"] = V.Checked(ctx.Request.F("public")), ["link"] = link, ["cancelled"] = V.Checked(ctx.Request.F("cancelled")),
                 // planning: a draft is seen only here; the running order and the practical notes are for members
                 ["draft"] = ctx.Request.F("status") == "draft", ["meeting"] = V.Clip(ctx.Request.F("meeting"), 500), ["parking"] = V.Clip(ctx.Request.F("parking"), 1000),
@@ -968,8 +1011,8 @@ public static class VereinAdmin
                 var by = r is null || r.By == 0 || r.By == p.MemberId ? "" : byId.TryGetValue(r.By, out var g) ? " (" + ctx.T("verein.admin.byX", g.First) + ")" : "";
                 return Ui.RowFor(p.Name, p.Name + (p.Child ? " (" + ctx.T("verein.admin.badge.child") + ")" : ""),
                     r is null ? Ui.Badge(ctx.T("verein.admin.ans.open"), UiTone.Warning) : r.Answer == VereinStore.Yes ? Ui.Badge(ctx.T("verein.admin.rep.yes"), UiTone.Success) : r.Answer == VereinStore.No ? Ui.Badge(ctx.T("verein.admin.rep.no"), UiTone.Error) : Ui.Badge(ctx.T("verein.admin.rep.maybe")),
-                    r?.Note ?? "", V.Stamp(ctx, r?.At) + by,
-                    Ui.Form(Ui.Hidden("action", "setreply"), Ui.Hidden("member", p.MemberId.ToString(CultureInfo.InvariantCulture)), Ui.Select("answer", "", r?.Answer ?? "", choices), Ui.Submit("OK", UiButtonKind.Ghost, small: true)));
+                    r is null ? "" : VereinStore.NoteOf(r), V.Stamp(ctx, r?.At) + by,
+                    Ui.Form(Ui.Hidden("action", "setreply"), Ui.Hidden("member", p.MemberId.ToString(CultureInfo.InvariantCulture)), Ui.Select("answer", ctx.T("verein.admin.col.answer"), r?.Answer ?? "", choices), Ui.Submit("OK", UiButtonKind.Ghost, small: true)));
             }), searchPlaceholder: ctx.T("verein.admin.searchNames"), emptyText: ctx.T("verein.admin.rep.nobodyAsked"));
         return Ui.Card(ctx.T("verein.admin.rep.title", Count(VereinStore.Yes), Count(VereinStore.Maybe), Count(VereinStore.No), open),
             Ui.Inline(
@@ -991,11 +1034,12 @@ public static class VereinAdmin
         var openPeople = VereinStore.Asked(people, e, VereinSettings.BoardList(ctx)).Where(p => !replied.Contains(p.MemberId)).ToList();
         var kidsFor = new Dictionary<long, List<string>>();
         var recipients = new Dictionary<long, Person>();
+        // only who can get a mail: a member taken over without access (or with a parked address) is asked by phone, not counted as "not sent"
         foreach (var p in openPeople)
         {
-            if (!p.Child) { recipients[p.Id] = p; continue; }
+            if (!p.Child) { if (VereinMail.Sendable(p)) recipients[p.Id] = p; continue; }
             foreach (var g in p.Guardians)
-                if (byId.TryGetValue(g, out var parent) && parent.Active && !parent.Child)
+                if (byId.TryGetValue(g, out var parent) && parent.Active && VereinMail.Sendable(parent))
                 {
                     recipients[parent.Id] = parent;
                     (kidsFor.TryGetValue(parent.Id, out var l) ? l : kidsFor[parent.Id] = new List<string>()).Add(p.First.Length > 0 ? p.First : p.Name);
@@ -1033,10 +1077,10 @@ public static class VereinAdmin
         var store = new VereinStore(ctx.Data);
         var e = await store.EventAsync(Id(ctx), ct);
         if (e is null) return PluginResult.NotFound();
-        static string C(string s) { s ??= ""; if (s.Length > 0 && "=+-@".Contains(s[0])) s = "'" + s; return "\"" + s.Replace("\"", "\"\"") + "\""; }
+        static string C(string s) { s ??= ""; if (s.Length > 0 && "=+-@\t\r".Contains(s[0])) s = "'" + s; return "\"" + s.Replace("\"", "\"\"") + "\""; }
         var sb = new StringBuilder("\uFEFF" + string.Join(";", new[] { ctx.T("verein.admin.f.last"), ctx.T("verein.admin.f.first"), ctx.T("verein.admin.badge.child"), ctx.T("verein.admin.col.answer"), ctx.T("verein.admin.col.remark"), ctx.T("verein.admin.col.when") }.Select(C)) + "\r\n");
         foreach (var (p, r) in await ReplyListAsync(ctx, store, e, ct))
-            sb.Append(string.Join(";", new[] { p.Last, p.First, p.Child ? ctx.T("verein.admin.yes") : "", r is null ? ctx.T("verein.admin.ans.open") : VereinPublic.ReplyLabel(ctx, r.Answer), r?.Note ?? "", V.Stamp(ctx, r?.At) }.Select(C))).Append("\r\n");
+            sb.Append(string.Join(";", new[] { p.Last, p.First, p.Child ? ctx.T("verein.admin.yes") : "", r is null ? ctx.T("verein.admin.ans.open") : VereinPublic.ReplyLabel(ctx, r.Answer), r is null ? "" : VereinStore.NoteOf(r), V.Stamp(ctx, r?.At) }.Select(C))).Append("\r\n");
         // an export only (nothing reads it back), so its head, values and file name follow the admin's language
         return PluginResult.File(Encoding.UTF8.GetBytes(sb.ToString()), "text/csv; charset=utf-8", ctx.T("verein.admin.file.participationCsv") + "-" + VereinPrint.FileName(e.Title) + ".csv");
     }
@@ -1081,8 +1125,9 @@ public static class VereinAdmin
             }
         }
         var pendingOnly = ctx.Request.Q("status") == "offen";
-        var list = (await store.UploadsAsync(ct: ct)).Where(x => !pendingOnly || !x.Approved).ToList();
-        var pendingCount = (await store.UploadsAsync(ct: ct)).Count(x => !x.Approved);
+        var all = await store.UploadsAsync(ct: ct);
+        var list = all.Where(x => !pendingOnly || !x.Approved).ToList();
+        var pendingCount = all.Count(x => !x.Approved);
         var people = (await store.PeopleAsync(ct)).ToDictionary(p => p.MemberId, p => p.Name);
         var events = (await store.EventsAsync(ct)).ToDictionary(e => e.Id);
         string Id(Upload x) => x.Id.ToString(CultureInfo.InvariantCulture);
@@ -1137,7 +1182,7 @@ public static class VereinAdmin
         {
             var options = new[] { Ui.Option("0", ctx.T("verein.admin.up.noEvent")) }.Concat(all.Where(e => !e.Draft || e.Id == current?.Id).OrderByDescending(e => e.Starts).Take(80)
                 .Select(e => Ui.Option(e.Id.ToString(CultureInfo.InvariantCulture), V.Date(ctx, e.Starts) + " " + e.Title))).ToArray();
-            return Ui.Inline(Ui.Select("event", "", (current?.Id ?? 0).ToString(CultureInfo.InvariantCulture), options), Ui.Submit("OK", UiButtonKind.Ghost, small: true));
+            return Ui.Inline(Ui.Select("event", ctx.T("verein.admin.col.event"), (current?.Id ?? 0).ToString(CultureInfo.InvariantCulture), options), Ui.Submit("OK", UiButtonKind.Ghost, small: true));
         }
     }
 
@@ -1168,7 +1213,7 @@ public static class VereinAdmin
             return (e.Title + " " + e.Kind + " " + e.Place + " " + V.Date(e.Starts) + " " + V.Date(ctx, e.Starts) + " " + month).ToLowerInvariant();
         }
         var all = (await new VereinStore(ctx.Data).EventsAsync(ct)).Where(e => words.All(w => Hay(e).Contains(w, StringComparison.Ordinal))).ToList();
-        bool Ahead(Event e) => string.CompareOrdinal(e.Ends.Length >= 10 ? e.Ends[..10] : e.Day, today) >= 0;
+        bool Ahead(Event e) => string.CompareOrdinal(e.LastDay, today) >= 0;
         var past = upcomingOnly ? new List<Event>() : all.Where(e => !Ahead(e)).OrderByDescending(e => e.Starts).ToList();
         var ahead = all.Where(Ahead).OrderBy(e => e.Starts).ToList();
         var ordered = past.Select(e => (e, ctx.T("verein.admin.lookup.past"))).Concat(ahead.Select(e => (e, ctx.T("verein.admin.lookup.upcoming")))).ToList();
@@ -1187,7 +1232,7 @@ public static class VereinAdmin
         var people = await new VereinStore(ctx.Data).PeopleAsync(ct);
         var byId = people.ToDictionary(p => p.Id);
         var fields = VereinSettings.Fields(ctx);
-        static string C(string s) { s ??= ""; if (s.Length > 0 && "=+-@".Contains(s[0])) s = "'" + s; return "\"" + s.Replace("\"", "\"\"") + "\""; }
+        static string C(string s) { s ??= ""; if (s.Length > 0 && "=+-@\t\r".Contains(s[0])) s = "'" + s; return "\"" + s.Replace("\"", "\"\"") + "\""; }
         // an export only (no import reads it back), so its head and values follow the admin's language; dates stay dd.MM.yyyy for spreadsheets
         var sb = new StringBuilder("﻿" + string.Join(";", new[] { ctx.T("verein.admin.f.last"), ctx.T("verein.admin.f.first"), ctx.T("verein.admin.col.kind"), ctx.T("verein.admin.roles"), ctx.T("verein.admin.csv.email"), ctx.T("verein.admin.f.phone"), ctx.T("verein.admin.f.born"), ctx.T("verein.admin.csv.street"), ctx.T("verein.admin.f.zip"), ctx.T("verein.admin.f.city"), ctx.T("verein.admin.col.joined"), ctx.T("verein.admin.membership"), ctx.T("verein.admin.col.status"), ctx.T("verein.admin.child.belongsTo") }
             .Concat(fields.Select(f => f.Label)).Select(C)) + "\r\n");

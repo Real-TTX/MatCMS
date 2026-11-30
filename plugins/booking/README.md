@@ -3,7 +3,49 @@
 Ferienhäuser, Villen und Apartments für eine MatCMS-Seite, gebaut nur gegen `MatCMS.Plugin.Abstractions`. Key `booking`, Admin unter
 Admin → Buchungen. Entwurf und Phasen: [`docs/booking-plugin.md`](../../docs/booking-plugin.md). Erste Seiten: Villa Nika, Villa Sogi.
 
-## Stand: 0.16 — Portale: iCal zuverlässiger, Rentlio-Anbindung
+## Stand: 0.17 — Feinschliff
+
+Keine neue Funktion. Ein Durchgang über Ablauf, Kanäle, Datenschutz, Texte und das Handy, mit Tests (`BookingPolishTests`, neue Fälle in
+`BookingChannelsTests`). Gespeicherte Werte, Einstellungen, Adressen und Operationen sind unverändert.
+
+- **Ablauf**:
+  - „Angebot erneut schicken“ ging nie: `Angebot → Angebot` fehlte in `BookingStatus.CanMove`. Das Annehmen-Formular trägt die Fassung des Angebots (Betrag + Frist, `BookingFlow.OfferVersion`), geprüft unter der Sperre (`MoveAsync(still:)`). Eine vorher geöffnete Seite bucht also nie ein inzwischen geändertes Angebot, und der Ablauf-Job lässt ein eben neu geschicktes Angebot nicht ablaufen.
+  - Ein Angebot gilt höchstens bis zum Ende des Anreisetags. Nach der Anreise lässt es sich weder annehmen noch neu schicken.
+  - Die Gästekarte wird erst geschrieben, wenn die Anfrage Nächte hält, und nur mit Feldern, die etwas sagen und sich geändert haben. Eine abgelehnte Anfrage oder ein Rentlio-Import ohne Telefon und Sprache leert keine Karte mehr. Vorher wanderte so eine Leerung als „neueste Änderung“ durch den Verbund.
+  - Der Status in einer Fehlermeldung erscheint in der Sprache des Lesers.
+- **Anfragen bremsen**: Eine Anfrage hält Nächte, auch bei den Portalen und in Rentlio. Darum gelten höchstens 6 je Minute und Adresse und höchstens 3 offene Anfragen oder Angebote je E-Mail-Adresse.
+- **Rentlio**:
+  - Ein Portal-Aufenthalt mit Überschneidung nimmt seine fehlenden Nächte, sobald sie hier frei werden (`HealAsync` vor jedem Abgleich). Vorher blieben sie frei und wurden auf der Website und in Rentlio wieder angeboten.
+  - Eine Umbuchung in Rentlio auf eine hier nicht verbundene Einheit gibt die alten Nächte frei, nur bei kommenden oder laufenden Aufenthalten.
+  - Der Webhook antwortet bei jedem Fehler mit 200; Rentlio sperrt ihn nach 50 Fehlschlägen.
+  - Eine Zeitüberschreitung bei einem Unit-Type hält die anderen nicht auf.
+- **iCal**:
+  - Ein unverändert gelesener Kalender ohne Konflikt wird nicht jedes Mal neu geschrieben (eine Schreibsperre, auf die jede Anfrage wartete). Neu geschrieben wird beim ersten Lesen am Tag, von Hand und nachdem eine Portal-Sperre von Hand entfernt wurde.
+  - Eine leere Antwort glaubt der Job erst eine Stunde nach der ersten; „Jetzt lesen“ glaubt sie sofort.
+  - UTC-Zeiten (`…T220000Z`) werden als Tag in der Zeit der Häuser gelesen.
+- **Ein Maß für „belegt“** (`BookingStore.TakenDaysAsync`, mit Puffertagen): Datumswähler, Belegungskalender-Block und Rentlio-Stopp-Verkauf. Der Kalender-Block zeigte vorher Pufferstage als frei.
+- **Datenschutz**:
+  - Gemerkte Meldedaten lassen sich nur über einen Link lesen, ändern oder löschen, der per Mail kam. Vorausfüllen und das Kästchen „merken“ gibt es nur dort. Den ersten Link einer Buchung bekommt, wer das Formular abschickt, mit welcher Adresse auch immer.
+  - „Daten löschen“ nimmt die Adresse auch aus dem Verlauf und anonymisiert den Spiegel einer Zentrale. Auf der Zentrale wird es abgelehnt, solange ein anderes Haus einen kommenden Aufenthalt des Gastes meldet.
+  - Zugang und WLAN stehen nur noch in der Mail vom Vortag.
+  - CSV-Formelschutz auch für Tab/CR.
+- **Netz**: Auch der Verbund nimmt `BookingNet.Handler()`. Antworten werden beim Lesen gezählt (`BookingNet.ReadAsync`), NAT64/6to4 mit privater IPv4, das lokale NAT64-Präfix, Teredo und SIIT werden abgewiesen.
+- **Zeit**: eine Stelle für die Zeit der Häuser (`B.Local`/`B.ToUtc`), ohne Zeitzonendaten nach EU-Regel statt UTC.
+- **Kleinere Fehler**:
+  - `B.ParseMoney` versteht das „−“, das das Plugin selbst schreibt.
+  - Eine Bestätigung ohne `confirmed_at` zählt den Zahlungsplan ab dem Anlegen statt ab heute.
+  - Eine weitere Einheit im „ganzen Haus“ wird abgelehnt, solange das Haus kommende Nächte hat.
+  - `/buchung/belegung` mit Jahr 9999 lief über.
+  - `stay.move` meldet Rentlio sofort.
+- **Texte und Oberfläche**:
+  - Mailvorlagen (nur Standards neuer Seiten): `{{naechte_text}}` („1 Nacht“), Zahlungserinnerung im Nominativ, die Zugangs-Mail nennt den Tag statt „morgen“.
+  - Englischer Admin ohne deutsche Uhrzeiten und Personen. Check-in-Werte und gesendete Gästemails stehen in Worten.
+  - Einheitliche Begriffe: „Einheit“, „Guests“, „booked period“, „Federation“.
+  - Leere Zustände mit nächstem Schritt. Der Verbund hat eine Tab-Leiste statt zwei, der Belegungsplan eine vollständige Legende.
+  - Nebenspalten sind auf dem Handy ausgeblendet. Das öffentliche CSS nimmt Variablen mit Rückfall statt fester Farben.
+  - „Zurück zum Formular“ behält die Eingaben. Der Merken-Hinweis nennt den Verbund.
+
+## Stand davor: 0.16 — Portale: iCal zuverlässiger, Rentlio-Anbindung
 
 Booking.com und Airbnb nehmen keine neuen API-Partner an (Booking.com: „pausing integrations with new connectivity providers“, keine
 Direktanbindung einzelner Unterkünfte; Airbnb: „not accepting new access requests“). Direkt geht also nur iCal — der Hebel ist **Rentlio**
@@ -77,7 +119,7 @@ Namensraum nennt sie `booking.house.list`. Beschreibungen sind deutsch (die KI l
   internen kann nur der Host selbst ausführen. `unit.remove` lehnt ab, sobald die Einheit belegte Nächte hat, `house.remove`, solange es Einheiten gibt.
 - **Anfragen und Buchungen** (`PersonalData`, also nie für den KI-Assistenten, dessen Antworten an einen Modell-Anbieter gehen): `stay.move` geht
   nur durch `BookingFlow.MoveAsync`/`OfferAsync` (erlaubte Wechsel, Nächte freigeben, Verlauf mit „(über eine Aktion)“), schickt beim Angebot IMMER die
-  Angebotsmail (wie der Knopf im Admin), sonst nur mit `notify: true`, und meldet den Stand gleich an die Zentrale eines Verbunds. Ein Wechsel ist
+  Angebotsmail (wie der Knopf im Admin), sonst nur mit `notify: true`, und meldet den Stand gleich an die Zentrale eines Verbunds und an Rentlio. Ein Wechsel ist
   nicht rückgängig zu machen (kein `undo`). Meldedaten der Reisenden kommen nie heraus.
 - **Nicht über Operationen**: Zugang (Türcode, Schlüsselbox) und WLAN einer Einheit — Gäste sehen sie erst am Tag vor der Anreise, und eine Antwort
   an den Assistenten geht nach außen. Ebenso nicht: Sperren, das Anlegen von iCal-Kanälen und der Rentlio-Schlüssel (0.16: Stand, Abgleich und Zuordnung über `channel.*`), Zahlungen, Check-in, Verbund-Einstellungen.
@@ -273,6 +315,9 @@ Nächte, eingefügter Kalender sperrt + meldet Überschneidung + neue Fassung er
 neue Adressen machen die alten ungültig. `BookingB5Tests`: Check-in mit eVisitor-Feldern (Fehler je Person, CSV, PDF, „merken“ füllt den nächsten vor),
 Zugang erst ab dem Vortag, jede Gästemail einmal und nur in ihrem Fenster, Reinigungsliste aus Buchungen + Airbnb samt Teamkalender, Löschfrist.
 `BookingFederationTests` (zwei ganze Seiten in einem Test): Gäste und Aufenthalte wandern, spätere Änderung gewinnt je Feld, führende Seite weg = Buchung geht, Abgleich später, API nur mit Personendaten-Recht und nur auf der führenden Seite, gemerkter Check-in nur mit bekannten Spalten.
+`BookingPolishTests` (0.17): Angebot erneut und nur bis zur Anreise, höchstens 3 offene Anfragen je Adresse, Gästekarte bei abgelehnter Anfrage und ohne Telefon,
+„Daten löschen“ auch im Verlauf, Puffertage im Datumswähler wie in der Anfrage; in `BookingChannelsTests` dazu: leerer Kalender erst nach einer Stunde (Job),
+unverändert gelesener Kalender ohne Neuschreiben, UTC-Zeiten, Rentlio-Aufenthalt nimmt frei gewordene Nächte, Umbuchung auf eine nicht verbundene Einheit.
 
 ## Nächste Phasen
 

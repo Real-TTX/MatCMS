@@ -126,7 +126,7 @@ public static class VereinPrint
         p.Facts((lh.T("verein.print.col.when"), V.When(lh.Ctx, e.Starts)), (lh.T("verein.print.where"), e.Place), (lh.T("verein.print.meetingPoint"), e.Meeting),
             (lh.T("verein.print.state"), lh.T("verein.print.counts", N(VereinStore.Yes), N(VereinStore.Maybe), N(VereinStore.No), list.Count(x => x.R is null))));
         p.Table(new[] { lh.T("verein.print.col.name"), lh.T("verein.print.col.answer"), lh.T("verein.print.col.note"), lh.T("verein.print.col.there") }, new[] { 0.36, 0.2, 0.36, 0.08 },
-            list.Select(x => new[] { x.P.Name + (x.P.Child ? lh.T("verein.print.child") : ""), x.R is null ? lh.T("verein.print.open") : Reply(lh, x.R.Answer), x.R?.Note ?? "", "[   ]" }).ToList());
+            list.Select(x => new[] { x.P.Name + (x.P.Child ? lh.T("verein.print.child") : ""), x.R is null ? lh.T("verein.print.open") : Reply(lh, x.R.Answer), x.R is null ? "" : VereinStore.NoteOf(x.R), "[   ]" }).ToList());
         return p.ToBytes();
     }
 

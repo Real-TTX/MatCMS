@@ -334,7 +334,7 @@ public class DocsVersionTests : IClassFixture<DocsApp>
         Assert.Contains("Version 1.0", old);                                    // "you are reading the documentation for version 1.0"
         Assert.Contains("noindex", old);
         var redirect = await guest.GetAsync("/docs/v/2.0/api");
-        Assert.Equal(HttpStatusCode.MovedPermanently, redirect.StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, redirect.StatusCode);                 // not 301: which version is the default changes
         Assert.Equal("/docs/api", redirect.Headers.Location!.ToString());
         Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync("/docs/v/9.9/api")).StatusCode);
     }
@@ -798,7 +798,7 @@ public class DocsTransferTests : IClassFixture<DocsApp>
 
         // the same ZIP again: nothing to do
         var plan = await CheckAsync(admin, zip);
-        Assert.Matches(@"0 neu · 0 geändert · \d+ unverändert · 0 mit Fehler", plan);
+        Assert.Matches(@"0 neu · 0 geändert · \d+ unverändert · 0 fehlerhaft", plan);
         Assert.DoesNotContain("value=\"apply\"", plan);
 
         // one text edited, one page new (front matter optional: the title comes from the file name), one without its parent
@@ -806,7 +806,7 @@ public class DocsTransferTests : IClassFixture<DocsApp>
         files["de/ex/kind/enkel-seite.md"] = "Nur Text.\n";
         files["de/ex/kind/unter/ohne-eltern.md"] = "x";
         plan = await CheckAsync(admin, Zip(files.Select(kv => (kv.Key, kv.Value)).ToArray()));
-        Assert.Matches(@"1 neu · 1 geändert · \d+ unverändert · 1 mit Fehler", plan);
+        Assert.Matches(@"1 neu · 1 geändert · \d+ unverändert · 1 fehlerhaft", plan);
         Assert.Contains("Enkel seite", plan);
         Assert.Contains("Die Elternseite „ex/kind/unter“ fehlt", plan);
         var after = await ApplyAsync(admin, plan);
@@ -817,7 +817,7 @@ public class DocsTransferTests : IClassFixture<DocsApp>
 
         // and a fresh export imported once more: idempotent
         var again = await (await admin.GetAsync("/admin/p/docs/transfer?export=1")).Content.ReadAsByteArrayAsync();
-        Assert.Matches(@"0 neu · 0 geändert · \d+ unverändert · 0 mit Fehler", await CheckAsync(admin, again));
+        Assert.Matches(@"0 neu · 0 geändert · \d+ unverändert · 0 fehlerhaft", await CheckAsync(admin, again));
     }
 
     [Fact]
@@ -830,11 +830,11 @@ public class DocsTransferTests : IClassFixture<DocsApp>
         var plan = await CheckAsync(admin, Zip(
             ("content/de/plain.md", "Alt\n\n\n"), ("content/de/plain/neu.md", "## Neu\n"), ("content/de/v/9.9/x.md", "x"), ("README.md", "nicht dabei"),
             ("content/xx/egal.md", "x"), ("content/de/suche.md", "reserviert")));
-        Assert.Contains("1 neu · 0 geändert · 1 unverändert · 2 mit Fehler", plan);      // trailing blank lines are no change
+        Assert.Contains("1 neu · 0 geändert · 1 unverändert · 2 fehlerhaft", plan);      // trailing blank lines are no change
         Assert.Contains("Schlichter Titel", plan);                                         // the existing title stays
         Assert.Contains("Es gibt keine Version „9.9“", plan);
         Assert.Contains("„suche“ ist eine Adresse der Doku selbst", plan);
-        Assert.Contains("2 Dateien liegen nicht in einem Sprachordner", plan);
+        Assert.Contains("Nicht in einem Sprachordner, übersprungen (2)", plan);
         await ApplyAsync(admin, plan);
         Assert.Contains("<h2 id=\"neu\">Neu", WebUtility.HtmlDecode(await _f.App.Browser().GetStringAsync("/docs/plain/neu")));
         Assert.Contains("Schlichter Titel", WebUtility.HtmlDecode(await _f.App.Browser().GetStringAsync("/docs/plain")));
@@ -964,9 +964,9 @@ public class DocsTransferMediaTests : IClassFixture<DocsApp>
 
         var plan = await CheckAsync(admin, zip);
         Assert.Contains("1 neu · 0 geändert", plan);
-        Assert.Contains("1 Bilder aus dem ZIP kommen in die Mediathek", plan);
+        Assert.Contains("Neue Bilder aus dem ZIP für die Mediathek: 1", plan);
         Assert.Contains("Bild fehlt: nicht-da.png", plan);
-        Assert.Contains("1 Bilder in die Mediathek gelegt", await ApplyAsync(admin, plan));
+        Assert.Contains("Neue Bilder in der Mediathek: 1", await ApplyAsync(admin, plan));
 
         // the page points at the library's file, which is the one in the ZIP
         var api = await _f.ApiAsync("docs:read");
@@ -994,7 +994,7 @@ public class DocsTransferMediaTests : IClassFixture<DocsApp>
             entry!.Open().CopyTo(ms);
             Assert.Equal(Png, ms.ToArray());
         }
-        Assert.Matches(@"0 neu · 0 geändert · \d+ unverändert · 0 mit Fehler", await CheckAsync(admin, export));
+        Assert.Matches(@"0 neu · 0 geändert · \d+ unverändert · 0 fehlerhaft", await CheckAsync(admin, export));
         using (var scope = _f.App.Services.CreateScope())
             Assert.Equal(1, await scope.ServiceProvider.GetRequiredService<AppDbContext>().Media.CountAsync(m => m.SizeBytes == Png.Length));
     }

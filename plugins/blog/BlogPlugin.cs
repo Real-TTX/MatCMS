@@ -94,7 +94,7 @@ public sealed class BlogPlugin : IPlugin
         {
             var posts = ctx.Data.Table("posts");
             var drafts = await posts.CountAsync(DataQuery.Everything.Eq("IsPublished", false), ct);
-            return Ui.Stat(ctx.T("dashboard.posts"), (await posts.CountAsync(null, ct)).ToString(CultureInfo.InvariantCulture), ctx.T("dashboard.drafts", drafts), href: BlogAdmin.Section);
+            return Ui.Stat(ctx.T("dashboard.posts"), (await posts.CountAsync(null, ct)).ToString(CultureInfo.InvariantCulture), ctx.T(drafts == 1 ? "dashboard.drafts.one" : "dashboard.drafts", drafts), href: BlogAdmin.Section);
         });
         b.Admin.RecentlyEdited(async (ctx, ct) =>
             (await ctx.Data.Table("posts").QueryAsync(DataQuery.Everything.OrderBy("UpdatedAt", descending: true).Page(0, 30), ct))

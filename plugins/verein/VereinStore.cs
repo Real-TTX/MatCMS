@@ -51,7 +51,11 @@ public sealed record Event(long Id, string Title, string Kind, string Starts, st
     bool Ask = false, string AskAudience = "", string AskDue = "", bool AskRequired = false, DateTime? AskedAt = null)
 {
     /// <summary>Replies are taken until the event's day is over (and never for a cancelled one).</summary>
-    public bool ReplyOpen(string today) => Ask && !Cancelled && !Draft && string.CompareOrdinal((Ends.Length >= 10 ? Ends[..10] : Day), today) >= 0;
+    public bool ReplyOpen(string today) => Ask && !Cancelled && !Draft && string.CompareOrdinal(LastDay, today) >= 0;
+
+    /// <summary>The last day of the event (yyyy-MM-dd): its end, or its start day when there is no end — or when the end was typed before the start,
+    /// which made an event that is still ahead drop out of every list of upcoming dates.</summary>
+    public string LastDay => Ends.Length >= 10 && string.CompareOrdinal(Ends[..10], Day) >= 0 ? Ends[..10] : Day;
 
     /// <summary>The day the event starts (yyyy-MM-dd), for ordering and „upcoming“.</summary>
     public string Day => Starts.Length >= 10 ? Starts[..10] : Starts;
@@ -213,10 +217,10 @@ public sealed class VereinStore(IPluginData data)
         return await People.InsertAsync(v, ct);
     }
 
-    /// <summary>A child: no account – a negative placeholder in member_id (unique, and no account ever has it), its guardians by their record ids.</summary>
     /// <summary>A placeholder for the unique member_id of a person without an account: negative, so no account lookup ever finds it.</summary>
     public static long Placeholder() => -(DateTime.UtcNow.Ticks / 10 + System.Security.Cryptography.RandomNumberGenerator.GetInt32(1, 1000));
 
+    /// <summary>A child: no account – a negative placeholder in member_id (unique, and no account ever has it), its guardians by their record ids.</summary>
     public async Task<long> SaveChildAsync(long id, string first, string last, string born, IEnumerable<string> roles, string joined, bool active, string note,
         IEnumerable<long> guardians, CancellationToken ct = default)
     {
@@ -265,15 +269,37 @@ public sealed class VereinStore(IPluginData data)
         (await Answers.QueryAsync(DataQuery.Everything.Eq("member_id", memberId), ct)).Select(A).ToList();
     public async Task<IReadOnlyList<Answer>> AllAnswersAsync(CancellationToken ct = default) => (await Answers.QueryAsync(DataQuery.Everything, ct)).Select(A).ToList();
 
-    /// <summary>Records an answer once: a document already answered keeps its first answer (that is the proof; a change goes through the club).</summary>
+    /// <summary>Records an answer once: a document already answered keeps its first answer (that is the proof; a change goes through the club).
+    /// A double tap sends the form twice — the second insert meets the unique index and is the "already answered" case, not an error page.</summary>
     public async Task<bool> AnswerAsync(long docId, long memberId, string status, string signature, string ip, CancellationToken ct = default)
     {
-        if (await Answers.FindAsync(DataQuery.Everything.Eq("doc_id", docId).Eq("member_id", memberId), ct) is not null) return false;
-        await Answers.InsertAsync(new Dictionary<string, object?>
+        var same = DataQuery.Everything.Eq("doc_id", docId).Eq("member_id", memberId);
+        if (await Answers.FindAsync(same, ct) is not null) return false;
+        try
         {
-            ["doc_id"] = docId, ["member_id"] = memberId, ["status"] = status, ["signature"] = signature, ["ip"] = ip, ["at"] = DateTime.UtcNow
-        }, ct);
+            await Answers.InsertAsync(new Dictionary<string, object?>
+            {
+                ["doc_id"] = docId, ["member_id"] = memberId, ["status"] = status, ["signature"] = signature, ["ip"] = ip, ["at"] = DateTime.UtcNow
+            }, ct);
+        }
+        catch (System.Data.Common.DbException)
+        {
+            if (await Answers.FindAsync(same, ct) is not null) return false;
+            throw;
+        }
         return true;
+    }
+
+    /// <summary>Inserts a row that is unique by <paramref name="same"/>, or updates it — also when a second request (a double tap) inserted it in between.</summary>
+    private static async Task UpsertAsync(IDataTable table, DataQuery same, Dictionary<string, object?> values, Dictionary<string, object?> keys, CancellationToken ct)
+    {
+        if (await table.FindAsync(same, ct) is DataRow r) { await table.UpdateAsync(r.Id, values, ct); return; }
+        try { await table.InsertAsync(new Dictionary<string, object?>(values.Concat(keys)), ct); }
+        catch (System.Data.Common.DbException)
+        {
+            if (await table.FindAsync(same, ct) is not DataRow r2) throw;
+            await table.UpdateAsync(r2.Id, values, ct);
+        }
     }
 
     // ---- uploads ------------------------------------------------------------------------------------------------
@@ -296,12 +322,11 @@ public sealed class VereinStore(IPluginData data)
     public async Task<IReadOnlyList<Rsvp>> RsvpsOfMemberAsync(long memberId, CancellationToken ct = default) =>
         (await Rsvps.QueryAsync(DataQuery.Everything.Eq("member_id", memberId), ct)).Select(R).ToList();
 
-    public async Task SetRsvpAsync(long meetingId, long memberId, string answer, CancellationToken ct = default)
-    {
-        var v = new Dictionary<string, object?> { ["answer"] = answer, ["at"] = DateTime.UtcNow };
-        if (await Rsvps.FindAsync(DataQuery.Everything.Eq("meeting_id", meetingId).Eq("member_id", memberId), ct) is DataRow r) await Rsvps.UpdateAsync(r.Id, v, ct);
-        else { v["meeting_id"] = meetingId; v["member_id"] = memberId; await Rsvps.InsertAsync(v, ct); }
-    }
+    public async Task<IReadOnlyList<Rsvp>> AllRsvpsAsync(CancellationToken ct = default) => (await Rsvps.QueryAsync(DataQuery.Everything, ct)).Select(R).ToList();
+
+    public Task SetRsvpAsync(long meetingId, long memberId, string answer, CancellationToken ct = default) =>
+        UpsertAsync(Rsvps, DataQuery.Everything.Eq("meeting_id", meetingId).Eq("member_id", memberId), new Dictionary<string, object?> { ["answer"] = answer, ["at"] = DateTime.UtcNow },
+            new Dictionary<string, object?> { ["meeting_id"] = meetingId, ["member_id"] = memberId }, ct);
 
     // ---- events -------------------------------------------------------------------------------------------------
 
@@ -311,14 +336,17 @@ public sealed class VereinStore(IPluginData data)
 
     /// <summary>Events from today on — never a draft (an event that started earlier but ends today or later counts too), soonest first.</summary>
     public async Task<IReadOnlyList<Event>> UpcomingAsync(string today, bool publicOnly, int max, CancellationToken ct = default) =>
-        (await EventsAsync(ct)).Where(e => !e.Draft && (!publicOnly || e.Public) && string.CompareOrdinal(e.Ends.Length >= 10 ? e.Ends[..10] : e.Day, today) >= 0)
+        (await EventsAsync(ct)).Where(e => !e.Draft && (!publicOnly || e.Public) && string.CompareOrdinal(e.LastDay, today) >= 0)
             .Take(Math.Max(1, max)).ToList();
 
-    /// <summary>Who is asked to reply: the current members of the chosen audience; with „alle“ / „aktive“ the (active) children too (their guardians answer for them).</summary>
+    /// <summary>Who is asked to reply: the current members of the chosen audience; with „alle“ / „aktive“ the (active) children too, with a role the
+    /// children who have it (a "Kindergruppe" only children carry) — their guardians answer for them. The board is never a child.</summary>
     public static IEnumerable<Person> Asked(IEnumerable<Person> people, Event e, IReadOnlyCollection<string> boardRoles)
     {
         var audience = e.AskAudience.Length > 0 ? e.AskAudience : AudienceAll;
-        return people.Where(p => p.Active && (p.Child ? audience == AudienceAll || (audience == AudienceActive && !p.Passive) : InAudience(p, audience, boardRoles)));
+        return people.Where(p => p.Active && (p.Child
+            ? audience == AudienceAll || (audience == AudienceActive && !p.Passive) || (audience.StartsWith("role:", StringComparison.Ordinal) && p.Has(audience[5..]))
+            : InAudience(p, audience, boardRoles)));
     }
 
     /// <summary>The people a member answers for: themself (when asked) and their asked children.</summary>
@@ -332,13 +360,17 @@ public sealed class VereinStore(IPluginData data)
         (await Replies.QueryAsync(DataQuery.Everything.Eq("event_id", eventId), ct)).Select(ER).ToList();
     public async Task<IReadOnlyList<EventReply>> AllRepliesAsync(CancellationToken ct = default) =>
         (await Replies.QueryAsync(DataQuery.Everything, ct)).Select(ER).ToList();
+    /// <summary>The replies given for one person (indexed by member_id) — not the whole table.</summary>
+    public async Task<IReadOnlyList<EventReply>> RepliesOfMemberAsync(long memberId, CancellationToken ct = default) =>
+        (await Replies.QueryAsync(DataQuery.Everything.Eq("member_id", memberId), ct)).Select(ER).ToList();
 
-    public async Task SetReplyAsync(long eventId, long memberId, string answer, string note, long by, CancellationToken ct = default)
-    {
-        var v = new Dictionary<string, object?> { ["answer"] = answer, ["note"] = note, ["by"] = by, ["at"] = DateTime.UtcNow };
-        if (await Replies.FindAsync(DataQuery.Everything.Eq("event_id", eventId).Eq("member_id", memberId), ct) is DataRow r) await Replies.UpdateAsync(r.Id, v, ct);
-        else { v["event_id"] = eventId; v["member_id"] = memberId; await Replies.InsertAsync(v, ct); }
-    }
+    public Task SetReplyAsync(long eventId, long memberId, string answer, string note, long by, CancellationToken ct = default) =>
+        UpsertAsync(Replies, DataQuery.Everything.Eq("event_id", eventId).Eq("member_id", memberId), new Dictionary<string, object?> { ["answer"] = answer, ["note"] = note, ["by"] = by, ["at"] = DateTime.UtcNow },
+            new Dictionary<string, object?> { ["event_id"] = eventId, ["member_id"] = memberId }, ct);
+
+    /// <summary>The note the board's "enter a reply" wrote before 1.22 (it now keeps the member's own note and leaves <c>by</c> = 0): never shown as a note.</summary>
+    public const string LegacyBoardNote = "eingetragen vom Vorstand";
+    public static string NoteOf(EventReply r) => r.Note == LegacyBoardNote ? "" : r.Note;
 
     // ---- templates ----------------------------------------------------------------------------------------------
 
@@ -369,5 +401,7 @@ public sealed class VereinStore(IPluginData data)
             await Uploads.DeleteAsync(u.Id, ct);
         }
         await Answers.UpdateWhereAsync(DataQuery.Everything.Eq("member_id", memberId), new Dictionary<string, object?> { ["signature"] = "", ["ip"] = "" }, ct);
+        // the replies this person gave for their children stay (they are the child's), without the number of the account that is gone
+        await Replies.UpdateWhereAsync(DataQuery.Everything.Eq("by", memberId), new Dictionary<string, object?> { ["by"] = 0 }, ct);
     }
 }

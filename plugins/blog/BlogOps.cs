@@ -6,7 +6,8 @@ namespace MatCMS.Plugin.Blog;
 /// <summary>
 /// The blog's operations for the cloud, MCP and the site's AI assistant: list, read, write, change and delete posts. Every write answers with
 /// an <c>undo</c> — the operation that puts things back (the assistant journals it, its "Rückgängig" runs it) — and every body an AI sends goes
-/// through the site's HTML cleaner (<see cref="IPluginSite.SanitizeHtml"/>), because posts are shown raw on the public site.
+/// through the site's HTML cleaner (<see cref="IPluginSite.SanitizeHtml"/>), because posts are shown raw on the public site. A teaser is
+/// stored as plain text: it is printed encoded everywhere, so markup or an entity from an AI would show as text.
 /// <para>Languages: without <c>locale</c> everything works in the site's default language, exactly as the cloud's <c>post.create</c> always did.
 /// <c>translationOf</c> (an id) makes the new post a translation of that one.</para>
 /// </summary>
@@ -58,12 +59,15 @@ internal static class BlogOps
         ["excerpt"] = p.Excerpt.Length > 160 ? p.Excerpt[..160] + "…" : p.Excerpt,
     };
 
-    /// <summary>Everything a post is — also what <c>post.restore</c> takes back.</summary>
+    /// <summary>Everything a post is — also what <c>post.restore</c> takes back. Gallery, attachments, source and the day it was written are
+    /// in it too: the undo of a DELETE has no row left to take them from.</summary>
     private static JsonObject Full(IPluginContext ctx, BlogPost p) => new()
     {
         ["id"] = p.Id, ["title"] = p.Title, ["slug"] = p.Slug, ["url"] = BlogUrls.Post(ctx, p), ["published"] = p.IsPublished,
         ["publishedAt"] = p.PublishedAt.ToString("o", CultureInfo.InvariantCulture), ["tags"] = p.Tags, ["excerpt"] = p.Excerpt,
         ["contentHtml"] = p.ContentHtml, ["titleImage"] = p.TitleImage, ["locale"] = p.Locale, ["translationGroup"] = p.TranslationGroup,
+        ["gallery"] = p.GalleryJson, ["galleryLayout"] = p.GalleryLayout, ["attachments"] = p.AttachmentsJson,
+        ["sourceUrl"] = p.SourceUrl, ["sourceName"] = p.SourceName, ["createdAt"] = p.CreatedAt.ToString("o", CultureInfo.InvariantCulture),
     };
 
     private static async Task<BlogPost?> FindAsync(IPluginContext ctx, IDataTable posts, JsonObject o, CancellationToken ct)
@@ -107,6 +111,9 @@ internal static class BlogOps
         if (string.IsNullOrWhiteSpace(title)) return Answer("failed", ctx.T("blog.noTitle"));
         if (string.IsNullOrWhiteSpace(slug)) return Answer("failed", ctx.T("blog.noSlug"));
         var posts = ctx.Data.Table("posts");
+        // A language named but not published here is refused — written into the default language instead, a French text would stand on the German blog.
+        if ((Str(o, "locale") ?? "").Trim().ToLowerInvariant() is { Length: > 0 } asked && !BlogUrls.Publishes(ctx, asked))
+            return Answer("failed", ctx.T("blog.localeOff", asked));
         var locale = LocaleOf(ctx, o);
         if (await BlogStore.SlugTakenAsync(posts, slug, locale, 0, ct)) return Answer("skipped-exists", ctx.T("blog.exists", slug));
 
@@ -123,9 +130,9 @@ internal static class BlogOps
         var post = new BlogPost
         {
             Title = title, Slug = slug,
-            Excerpt = ctx.Site.SanitizeHtml(Str(o, "excerpt")),
+            Excerpt = BlogText.PlainLine(Str(o, "excerpt")),
             ContentHtml = ctx.Site.SanitizeHtml(Str(o, "contentHtml")),
-            Tags = (Str(o, "tags") ?? "").Trim(),
+            Tags = BlogText.NormalizeTags(Str(o, "tags")),
             TitleImage = Image(Str(o, "titleImage")),
             Locale = locale, IsPublished = publish, PublishedAt = DateTime.UtcNow, TranslationGroup = group
         };
@@ -164,9 +171,9 @@ internal static class BlogOps
         var changed = p with
         {
             Title = title ?? p.Title, Slug = slug,
-            Excerpt = Str(o, "excerpt") is { } ex ? ctx.Site.SanitizeHtml(ex) : p.Excerpt,
+            Excerpt = Str(o, "excerpt") is { } ex ? BlogText.PlainLine(ex) : p.Excerpt,
             ContentHtml = Str(o, "contentHtml") is { } ch ? ctx.Site.SanitizeHtml(ch) : p.ContentHtml,
-            Tags = Str(o, "tags")?.Trim() ?? p.Tags,
+            Tags = Str(o, "tags") is { } tg ? BlogText.NormalizeTags(tg) : p.Tags,
             TitleImage = image, IsPublished = published,
             PublishedAt = published && !p.IsPublished ? DateTime.UtcNow : p.PublishedAt, UpdatedAt = DateTime.UtcNow,
         };
@@ -190,15 +197,30 @@ internal static class BlogOps
         var o = args as JsonObject ?? throw new InvalidOperationException("PayloadJson ist kein Objekt.");
         var posts = ctx.Data.Table("posts");
         var id = o["id"] is JsonValue v && v.TryGetValue<long>(out var i) ? i : 0;
+        var slug = Str(o, "slug") ?? "";
+        var locale = Str(o, "locale") ?? BlogUrls.Default(ctx);
+        static DateTime? When(string? s) => DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var d) ? d : null;
+        // The row as it is now: by id, else by address — an undo of a delete brought the post back under a NEW id, and an older undo of the
+        // same post must find it there. But only when it provably IS that post (the day it was written, which the record carries and the
+        // delete's undo put back): another post may have taken the free address meanwhile, and it must never be overwritten.
         var existing = id > 0 ? await BlogStore.GetAsync(posts, id, ct) : null;
-        var publishedAt = DateTime.TryParse(Str(o, "publishedAt"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var pa) ? pa : DateTime.UtcNow;
+        if (existing is null && slug.Length > 0 && await BlogStore.BySlugAsync(posts, slug, locale, ct) is { } atAddress)
+        {
+            if (When(Str(o, "createdAt")) is not { } written || Math.Abs((atAddress.CreatedAt - written).TotalSeconds) >= 1)
+                return Answer("failed", $"Die Adresse „{slug}“ gehört inzwischen einem anderen Beitrag – nichts geändert.");
+            existing = atAddress;
+        }
         var post = new BlogPost
         {
-            Id = existing?.Id ?? 0, Title = Str(o, "title") ?? "", Slug = Str(o, "slug") ?? "", Excerpt = Str(o, "excerpt") ?? "",
+            Id = existing?.Id ?? 0, Title = Str(o, "title") ?? "", Slug = slug, Excerpt = Str(o, "excerpt") ?? "",
             ContentHtml = Str(o, "contentHtml") ?? "", Tags = Str(o, "tags") ?? "", TitleImage = Str(o, "titleImage"),
-            Locale = Str(o, "locale") ?? BlogUrls.Default(ctx), IsPublished = Flag(o, "published") ?? false, PublishedAt = publishedAt,
-            AttachmentsJson = existing?.AttachmentsJson ?? "[]", GalleryJson = existing?.GalleryJson ?? "[]", GalleryLayout = existing?.GalleryLayout ?? "carousel",
-            SourceUrl = existing?.SourceUrl, SourceName = existing?.SourceName, CreatedAt = existing?.CreatedAt ?? DateTime.UtcNow,
+            Locale = locale, IsPublished = Flag(o, "published") ?? false, PublishedAt = When(Str(o, "publishedAt")) ?? DateTime.UtcNow,
+            // what a record written before these fields were journalled does not carry is taken from the row, as before
+            AttachmentsJson = Str(o, "attachments") ?? existing?.AttachmentsJson ?? "[]", GalleryJson = Str(o, "gallery") ?? existing?.GalleryJson ?? "[]",
+            GalleryLayout = BlogStore.NormaliseGalleryLayout(Str(o, "galleryLayout") ?? existing?.GalleryLayout),
+            SourceUrl = o.ContainsKey("sourceUrl") ? Str(o, "sourceUrl") : existing?.SourceUrl,
+            SourceName = o.ContainsKey("sourceName") ? Str(o, "sourceName") : existing?.SourceName,
+            CreatedAt = When(Str(o, "createdAt")) ?? existing?.CreatedAt ?? DateTime.UtcNow,
             TranslationGroup = Str(o, "translationGroup") ?? existing?.TranslationGroup ?? "",
         };
         await BlogStore.SaveAsync(posts, post, ct);

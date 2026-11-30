@@ -431,9 +431,12 @@ public class BlogPluginTests
         var original = (JsonObject)(await ops.RunOperationAsync(h.Services, "post.create", new JsonObject { ["title"] = "Hallo Welt", ["contentHtml"] = "<p>x</p>" }))!;
         var id = original["data"]!["id"]!.GetValue<long>();
 
-        // "en" is not a language this harness publishes in (it has no site behind it: only the default one) → the post stays German …
+        // "en" is not a language this harness publishes in (it has no site behind it: only the default one) → refused, not written in German
         var notPublished = (JsonObject)(await ops.RunOperationAsync(h.Services, "post.create", new JsonObject { ["title"] = "Hello", ["locale"] = "en", ["translationOf"] = id }))!;
-        Assert.Equal("failed", notPublished["status"]!.GetValue<string>());          // … and a translation into the original's own language is refused
+        Assert.Equal("failed", notPublished["status"]!.GetValue<string>());
+        Assert.Contains("en", notPublished["message"]!.GetValue<string>());
+        var sameLocale = (JsonObject)(await ops.RunOperationAsync(h.Services, "post.create", new JsonObject { ["title"] = "Hallo nochmal", ["translationOf"] = id }))!;
+        Assert.Equal("failed", sameLocale["status"]!.GetValue<string>());           // a translation into the original's own language is refused
         Assert.Single(await Posts(h));
 
         var read = (JsonObject)(await ops.RunOperationAsync(h.Services, "post.read", new JsonObject { ["id"] = id }))!;

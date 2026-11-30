@@ -58,12 +58,13 @@ public static class MomentsVideo
 
     // ---- the three steps of an upload --------------------------------------------------------------------------------------
 
-    private sealed record State(long Guest, bool Admin, string Name, long Size, long Received, int Parts, long Album, long Tag, long Modified, DateTime At);
+    /// <summary>An upload under way. <see cref="Joining"/> (1.11): "done" has taken it — no piece and no second "done" are accepted any more.</summary>
+    private sealed record State(long Guest, bool Admin, string Name, long Size, long Received, int Parts, long Album, long Tag, long Modified, DateTime At, bool Joining = false);
 
     private static JsonObject Json(State s) => new()
     {
         ["g"] = s.Guest, ["a"] = s.Admin, ["name"] = s.Name, ["size"] = s.Size, ["got"] = s.Received, ["n"] = s.Parts, ["album"] = s.Album, ["tag"] = s.Tag,
-        ["mod"] = s.Modified, ["at"] = s.At.Ticks
+        ["mod"] = s.Modified, ["at"] = s.At.Ticks, ["j"] = s.Joining
     };
 
     private static State? Read(string? value)
@@ -73,7 +74,7 @@ public static class MomentsVideo
             if (JsonNode.Parse(value ?? "") is not JsonObject o) return null;
             long L(string k) => o[k] is JsonValue v && v.TryGetValue<long>(out var x) ? x : 0;
             return new State(L("g"), o["a"] is JsonValue a && a.TryGetValue<bool>(out var ad) && ad, (string?)o["name"] ?? "", L("size"), L("got"), (int)L("n"), L("album"), L("tag"), L("mod"),
-                new DateTime(L("at"), DateTimeKind.Utc));
+                new DateTime(L("at"), DateTimeKind.Utc), o["j"] is JsonValue j && j.TryGetValue<bool>(out var joining) && joining);
         }
         catch { return null; }
     }
@@ -114,13 +115,16 @@ public static class MomentsVideo
     public static async Task<JsonObject> PartAsync(IPluginContext ctx, MomentsStore store, Viewer v, CancellationToken ct)
     {
         var r = ctx.Request;
-        if (await LoadAsync(store, v, r.F("id") ?? "", ct) is not var (row, s)) return Error(ctx.T("moments.video.lost"));
+        if (await LoadAsync(store, v, r.F("id") ?? "", ct) is not var (row, s) || s.Joining) return Error(ctx.T("moments.video.lost"));
         if (!int.TryParse(r.F("n"), NumberStyles.None, CultureInfo.InvariantCulture, out var n)) return Error(ctx.T("moments.video.lost"));
         if (n < s.Parts) return new JsonObject { ["ok"] = true };
         if (n != s.Parts || r.File("part") is not { Length: > 0 } part || part.Length > ChunkBytes || s.Received + part.Length > s.Size) return Error(ctx.T("moments.video.lost"));
         using (var stream = part.OpenRead()) await ctx.Files.SaveAsync(Part(r.F("id")!, n), stream, ct);
-        await store.Meta.UpdateAsync(row.Id, new Dictionary<string, object?> { ["value"] = Json(s with { Received = s.Received + part.Length, Parts = n + 1 }).ToJsonString() }, ct);
-        return new JsonObject { ["ok"] = true };
+        // written only over the state read above: the same piece sent twice at once counts once, and a "done" that took the upload meanwhile stays taken
+        var moved = await store.Meta.UpdateWhereAsync(DataQuery.Everything.Eq("name", Prefix + r.F("id")).Eq("value", row.Text("value")),
+            new Dictionary<string, object?> { ["value"] = Json(s with { Received = s.Received + part.Length, Parts = n + 1 }).ToJsonString() }, ct);
+        return moved == 1 ? new JsonObject { ["ok"] = true } : await LoadAsync(store, v, r.F("id") ?? "", ct) is var (_, now) && !now.Joining && n < now.Parts
+            ? new JsonObject { ["ok"] = true } : Error(ctx.T("moments.video.lost"));
     }
 
     /// <summary>Joins the pieces into the film (cleaned on the way), stores the poster and the row. Answers like a photo upload.</summary>
@@ -129,7 +133,15 @@ public static class MomentsVideo
         var r = ctx.Request;
         var id = r.F("id") ?? "";
         if (await LoadAsync(store, v, id, ct) is not var (row, s)) return (ctx.T("moments.video.lost"), false);
-        if (s.Received != s.Size) return (ctx.T("moments.video.lost"), false);
+        if (s.Received != s.Size || s.Joining) return (ctx.T("moments.video.lost"), false);
+        // The upload is claimed in its row (only while the row still says what was just read): a "done" sent twice (the answer got lost behind a
+        // proxy, the browser asked again) used to run twice — the first run's clean-up deleted the pieces while the second still read them, and a
+        // cut copy of the film was stored next to it. The row itself stays until the end, so a restart in the middle of joining still leaves the
+        // hourly job something to find the pieces by.
+        var before = row.Text("value");
+        if (await store.Meta.UpdateWhereAsync(DataQuery.Everything.Eq("name", Prefix + id).Eq("value", before),
+                new Dictionary<string, object?> { ["value"] = Json(s with { Joining = true }).ToJsonString() }, ct) != 1)
+            return (ctx.T("moments.video.lost"), false);
         var pending = ctx.Settings.GetBool(MomentsSettings.UploadApproval) && !v.Admin;
         try
         {
@@ -144,8 +156,17 @@ public static class MomentsVideo
             var key = Guid.NewGuid().ToString("N");
             var file = "v/" + key + (ext == ".webm" ? ".webm" : Path.GetExtension(s.Name).ToLowerInvariant() is ".mov" or ".qt" ? ".mov" : ext);
             var info = new FilmInfo();
-            await using (var joined = new ChunkStream(Join(ctx.Files, id, s.Parts, ext == ".mp4" ? info : null, ct)))
+            try
+            {
+                await using var joined = new ChunkStream(Join(ctx.Files, id, s.Parts, ext == ".mp4" ? info : null, ct));
                 await ctx.Files.SaveAsync(file, joined, ct);
+            }
+            catch (InvalidDataException)
+            {
+                // a piece is gone (the hourly clean-up, a disk problem): no cut film is kept
+                await ctx.Files.DeleteAsync(file, ct);
+                return (ctx.T("moments.video.lost"), false);
+            }
 
             // the poster: what the browser drew (only a picture the server recognises), else none
             async Task<string> Poster(string field, string suffix, long max)
@@ -230,7 +251,11 @@ public static class MomentsVideo
         finally { await all.DisposeAsync(); }
     }
 
-    /// <summary>Walks the top-level boxes; the <c>moov</c> box is read whole, cleaned and passed on, every other box is copied through.</summary>
+    /// <summary>
+    /// Walks the top-level boxes; the film's header (<c>moov</c>) — and the boxes some writers put the place into at the top level instead (<c>udta</c>,
+    /// <c>meta</c>, <c>uuid</c> for XMP) — are read whole, cleaned and passed on, every other box is copied through. (A header beyond 64 MB would be a
+    /// film of a day and more — far past the largest video the settings allow.)
+    /// </summary>
     internal static async IAsyncEnumerable<ReadOnlyMemory<byte>> Clean(PartsReader src, FilmInfo info, [EnumeratorCancellation] CancellationToken ct)
     {
         while (true)
@@ -255,7 +280,7 @@ public static class MomentsVideo
                 yield break;
             }
             var body = size - head.Length;
-            if (type == "moov" && body <= 64 * 1024 * 1024)
+            if (type is "moov" or "udta" or "meta" or "uuid" && body <= 64 * 1024 * 1024)
             {
                 var box = await src.ReadAsync((int)body, ct);
                 Scrub(box, info);
@@ -269,7 +294,11 @@ public static class MomentsVideo
         }
     }
 
-    private static readonly Regex Iso6709 = new(@"[+-]\d{2}(\.\d+)?[+-]\d{3}(\.\d+)?([+-]\d+(\.\d+)?)?/?", RegexOptions.CultureInvariant);
+    private static readonly Regex XmpGps = new(
+        "GPS(?:Latitude|Longitude|Altitude|DestLatitude|DestLongitude|AreaInformation|Coordinates)(?:\\s*=\\s*\"(?<v>[^\"]{0,200})\"|\\s*=\\s*'(?<v>[^']{0,200})'|>(?<v>[^<]{0,200})<)",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex Iso6709 =new(@"[+-]\d{2}(\.\d+)?[+-]\d{3}(\.\d+)?([+-]\d+(\.\d+)?)?/?", RegexOptions.CultureInvariant);
 
     /// <summary>Zeros every location in the header and reads the recording time and length from <c>mvhd</c>.</summary>
     internal static void Scrub(byte[] box, FilmInfo info)
@@ -280,6 +309,20 @@ public static class MomentsVideo
             // a real one has a decimal point (phones write "+48.8577+002.2950+035.000/"); digits alone could be anything in a binary header
             if (!m.Value.Contains('.')) continue;
             for (var i = m.Index; i < m.Index + m.Length; i++) if (box[i] is >= (byte)'0' and <= (byte)'9') box[i] = (byte)'0';
+        }
+        // XMP (a film exported from an editor, some cameras): exif:GPSLatitude="48,51.4N" or <exif:GPSLatitude>…</…> — the value becomes spaces, the
+        // same length, so every box keeps its size
+        foreach (Match m in XmpGps.Matches(text))
+        {
+            var v = m.Groups["v"];
+            for (var i = v.Index; i < v.Index + v.Length; i++) box[i] = (byte)' ';
+        }
+        // the 3GPP location box ("loci": the position as binary numbers, written by some Android cameras): everything after its type is zeroed
+        for (var li = text.IndexOf("loci", StringComparison.Ordinal); li >= 0; li = text.IndexOf("loci", li + 4, StringComparison.Ordinal))
+        {
+            if (li < 4) continue;
+            var size = BinaryPrimitives.ReadUInt32BigEndian(box.AsSpan(li - 4));
+            if (size >= 12 && li - 4 + size <= box.Length) Array.Clear(box, li + 4, (int)size - 8);
         }
         var at = text.IndexOf("mvhd", StringComparison.Ordinal);
         if (at < 0 || at + 32 > box.Length) return;
@@ -312,7 +355,9 @@ public static class MomentsVideo
         {
             while (_current is null && _next < parts)
             {
-                _current = await files.OpenAsync(Part(id, _next++), ct);
+                var n = _next++;
+                // every piece was stored before "done" was accepted — one that is missing now would silently cut the film short
+                _current = await files.OpenAsync(Part(id, n), ct) ?? throw new InvalidDataException("Stück " + n + " des Videos fehlt.");
             }
             return _current;
         }

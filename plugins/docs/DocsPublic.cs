@@ -29,11 +29,12 @@ internal sealed class DocsView
         var versions = await store.VersionsAsync(ct);
         var def = DocsStore.DefaultVersion(versions);
         var v = version ?? def;
-        var tree = await store.TreeAsync(locale, v, ct);
+        // A version that does not exist has no pages (and is not asked for them: an address a visitor made up is no reason to read or keep anything).
+        var known = v == def || versions.Any(x => x.Name == v);
+        var tree = !known ? DocTree.Build(Array.Empty<DocPage>()) : asAdmin ? await store.TreeAsync(locale, v, ct) : await store.VisibleTreeAsync(locale, v, ct);
         return new DocsView
         {
-            Ctx = ctx, Store = store, Locale = locale, Version = v, DefaultVersion = def, Versions = versions, IsAdmin = asAdmin,
-            Tree = asAdmin ? tree : DocsStore.Visible(tree)
+            Ctx = ctx, Store = store, Locale = locale, Version = v, DefaultVersion = def, Versions = versions, IsAdmin = asAdmin, Tree = tree
         };
     }
 
@@ -49,8 +50,26 @@ internal sealed class DocsView
         ResolveDoc = Resolve, AlertTitle = kind => Ctx.T("docs.alert." + kind), CopyLabel = Ctx.T("docs.copy"), CopiedLabel = Ctx.T("docs.copied")
     };
 
-    /// <summary>A page's text drawn (Markdown or the editor's rich text).</summary>
-    public RenderedDoc Render(DocPage p) => p.Format == "html" ? DocsMarkdown.FromHtml(p.Body) : DocsMarkdown.Render(p.Body, MarkdownOptions);
+    /// <summary>
+    /// A page's text drawn (Markdown or the editor's rich text). Kept per page, its last change and the docs' counter (a doc: link follows the
+    /// tree), and apart for administrators (a link to a draft is a link for them, struck out for a visitor): a page is drawn once per change,
+    /// not for every visitor.
+    /// </summary>
+    public RenderedDoc Render(DocPage p)
+    {
+        var key = (p.Id, IsAdmin);
+        var stamp = (p.UpdatedAt, Tree.Revision, Locale);
+        if (p.Id > 0 && Drawn.TryGetValue(key, out var hit) && hit.Stamp == stamp) return hit.Doc;
+        var doc = p.Format == "html" ? DocsMarkdown.FromHtml(p.Body) : DocsMarkdown.Render(p.Body, MarkdownOptions);
+        if (p.Id > 0)
+        {
+            if (Drawn.Count > 20000) Drawn.Clear();
+            Drawn[key] = (stamp, doc);
+        }
+        return doc;
+    }
+
+    private static readonly ConcurrentDictionary<(long, bool), ((DateTime, long, string) Stamp, RenderedDoc Doc)> Drawn = new();
 }
 
 /// <summary>What the visitor sees: the docs' start page, a page, the search — and the blocks, the menu pieces and the answers to <c>site.search</c>.</summary>
@@ -76,7 +95,8 @@ internal static class DocsPublic
         {
             if (!view.Versions.Any(x => x.Name == version)) return NotFound(view);
             // The default version has the plain addresses; its /v/… form is the same page under a second address.
-            if (version == view.DefaultVersion) return PluginResult.RedirectPermanent(DocsUrls.Home(ctx, locale, version, view.DefaultVersion) + (segs.Count > 0 ? "/" + string.Join("/", segs) : "") + Query(ctx));
+            // (302, not 301: which version is the default changes, and a cached permanent redirect would outlive that)
+            if (version == view.DefaultVersion) return PluginResult.Redirect(DocsUrls.Home(ctx, locale, version, view.DefaultVersion) + (segs.Count > 0 ? "/" + string.Join("/", segs) : "") + Query(ctx));
         }
 
         if (segs.Count == 0) return Home(view);
@@ -114,11 +134,13 @@ internal static class DocsPublic
     }
 
     /// <summary>On an older version: a line that says so and leads to the current one.</summary>
-    private static string OldVersionNotice(DocsView v)
+    /// <summary>On an older version: a line that says so and leads to the current one — to <paramref name="target"/> there (the same page) when given.</summary>
+    private static string OldVersionNotice(DocsView v, string? target = null)
     {
         if (v.Version == v.DefaultVersion || v.Versions.Count < 2) return "";
         var cur = v.Versions.FirstOrDefault(x => x.Name == v.DefaultVersion);
-        return $"<p class=\"docs-notice\">{E(v.Ctx.T("docs.oldVersion", v.Versions.First(x => x.Name == v.Version).Shown))} <a href=\"{E(DocsUrls.Home(v.Ctx, v.Locale, v.DefaultVersion, v.DefaultVersion))}\">{E(v.Ctx.T("docs.toCurrent", cur?.Shown ?? v.DefaultVersion))}</a></p>";
+        var href = target ?? DocsUrls.Home(v.Ctx, v.Locale, v.DefaultVersion, v.DefaultVersion);
+        return $"<p class=\"docs-notice\">{E(v.Ctx.T("docs.oldVersion", v.Versions.First(x => x.Name == v.Version).Shown))} <a href=\"{E(href)}\">{E(v.Ctx.T("docs.toCurrent", cur?.Shown ?? v.DefaultVersion))}</a></p>";
     }
 
     // ---- a page -------------------------------------------------------------------------------------------------------
@@ -129,7 +151,7 @@ internal static class DocsPublic
         var versionTargets = await SamePageInVersionsAsync(v, node, ct);
         var p = node.Page;
         var doc = v.Render(p);
-        var notice = new StringBuilder(OldVersionNotice(v));
+        var notice = new StringBuilder(OldVersionNotice(v, versionTargets.GetValueOrDefault(v.DefaultVersion)));
         if (!p.Published || node.Ancestors().Any(a => !a.Page.Published)) notice.Append($"<p class=\"docs-notice\">{E(ctx.T("docs.draftNotice"))}</p>");
         var edit = v.IsAdmin ? $"<a class=\"docs-edit\" href=\"{DocsAdmin.EditUrl(p.Id)}\">{E(ctx.T("docs.editPage"))}</a>" : "";
         var html = ctx.RenderPart("page", new Dictionary<string, string>
@@ -161,7 +183,7 @@ internal static class DocsPublic
         foreach (var x in v.Versions)
         {
             if (x.Name == v.Version) { map[x.Name] = v.PageUrl(node); continue; }
-            var other = DocsStore.Visible(await v.Store.TreeAsync(v.Locale, x.Name, ct));
+            var other = await v.Store.VisibleTreeAsync(v.Locale, x.Name, ct);
             map[x.Name] = other.ByPath(path) is { } n ? DocsUrls.Page(v.Ctx, v.Locale, x.Name, v.DefaultVersion, n.Path) : DocsUrls.Home(v.Ctx, v.Locale, x.Name, v.DefaultVersion);
         }
         return map;
@@ -174,7 +196,7 @@ internal static class DocsPublic
         if (p.GroupKey.Length == 0) return HomeAlternates(v);
         foreach (var l in DocsUrls.Languages(v.Ctx).Where(l => l != v.Locale))
         {
-            var tree = DocsStore.Visible(await v.Store.TreeAsync(l, v.Version, ct));
+            var tree = await v.Store.VisibleTreeAsync(l, v.Version, ct);
             var match = tree.Flat.FirstOrDefault(n => n.Page.GroupKey == p.GroupKey);
             list.Add(new(l, match is null ? DocsUrls.Home(v.Ctx, l, v.Version, v.DefaultVersion) : DocsUrls.Page(v.Ctx, l, v.Version, v.DefaultVersion, match.Path)));
         }
@@ -239,6 +261,7 @@ internal static class DocsPublic
     {
         if (PlainCache.TryGetValue(p.Id, out var hit) && hit.Updated == p.UpdatedAt) return hit.Text;
         var text = DocsMarkdown.Plain(v.Render(p).Html);
+        if (PlainCache.Count > 20000) PlainCache.Clear();             // deleted pages stay in it otherwise
         PlainCache[p.Id] = (p.UpdatedAt, text);
         return text;
     }
@@ -307,7 +330,7 @@ internal static class DocsPublic
             foreach (var t in terms)
             {
                 var k = text.IndexOf(t, i, StringComparison.OrdinalIgnoreCase);
-                if (k >= 0 && (best < 0 || k < best)) { best = k; len = t.Length; }
+                if (k >= 0 && (best < 0 || k < best || (k == best && t.Length > len))) { best = k; len = t.Length; }   // the longer term where two start
             }
             if (best < 0) { sb.Append(E(text[i..])); break; }
             sb.Append(E(text[i..best])).Append("<mark>").Append(E(text.Substring(best, len))).Append("</mark>");
@@ -350,10 +373,14 @@ internal static class DocsPublic
     {
         var locale = DocsUrls.Current(ctx);
         var action = DocsUrls.Prefix(ctx, locale) + DocsUrls.Root + "/" + DocsUrls.SearchSegment(locale);
-        return Task.FromResult<MenuEntry?>(new MenuEntry(ctx.T("docs.search"), action) { Icon = "search", Html = "<style>" + SearchElementCss + "</style>" + DocsHtml.SearchBox(ctx, action) });
+        return Task.FromResult<MenuEntry?>(new MenuEntry(ctx.T("docs.search"), action)
+        {
+            Icon = "search", Html = "<style>" + SearchElementCss + "</style><div class=\"docs-menu-search\">" + DocsHtml.SearchBox(ctx, action) + "</div>"
+        });
     }
 
-    private const string SearchElementCss = ".mat-menu .docs-search,.docs-search{display:flex;gap:6px;margin:0}.docs-search input{min-width:0;width:12em;padding:6px 10px;border:1px solid var(--line,rgba(127,127,127,.3));border-radius:8px;font:inherit;background:transparent;color:inherit}.docs-search button{padding:6px 12px;border-radius:8px;border:1px solid var(--accent,#2563eb);background:var(--accent,#2563eb);color:#fff;font:inherit;cursor:pointer}";
+    // Scoped to the menu's own box: unscoped, these rules also narrowed the search box of the docs pages whenever the element was in the menu.
+    private const string SearchElementCss = ".docs-menu-search .docs-search{display:flex;gap:6px;margin:0}.docs-menu-search .docs-search input{min-width:0;width:12em;padding:6px 10px;border:1px solid var(--line,rgba(127,127,127,.3));border-radius:8px;font:inherit;background:transparent;color:inherit}.docs-menu-search .docs-search button{padding:6px 12px;border-radius:var(--btn-radius,8px);border:1px solid var(--docs-accent,var(--accent,#2563eb));background:var(--docs-accent,var(--accent,#2563eb));color:var(--docs-on-accent,#fff);font:inherit;cursor:pointer}";
 
     /// <summary>The menu element "Dokumentation": a link to the docs with the sections as a dropdown.</summary>
     public static async Task<MenuEntry?> DocsElementAsync(IPluginContext ctx, CancellationToken ct)
@@ -374,7 +401,7 @@ internal static class DocsPublic
         var q = payload?["q"]?.GetValue<string>() ?? "";
         var max = payload?["max"] is JsonValue m && m.TryGetValue<int>(out var n) ? Math.Clamp(n, 1, 20) : 5;
         var locale = payload?["locale"]?.GetValue<string>() is { Length: > 0 } l ? l : DocsUrls.Default(ctx);
-        if (q.Trim().Length < 2) return null;
+        if (q.Trim().Length < 2 || !DocsUrls.Publishes(ctx, locale)) return null;
         var v = await DocsView.CreateAsync(ctx, locale, null, false, ct);
         var hits = Search(v, q, max);
         if (hits.Count == 0) return null;

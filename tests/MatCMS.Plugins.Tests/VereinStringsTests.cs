@@ -36,7 +36,7 @@ public class VereinStringsTests
         // keys the code puts together at run time (a literal prefix + one of a fixed list)
         foreach (var c in new[] { "title", "by", "event", "size", "date" }) used.Add("verein.pub.col." + c);
         foreach (var k in new[] { "sign", "read", "confirm" }) { used.Add("verein.pub.task." + k); used.Add("verein.pub.task." + k + "By"); }
-        foreach (var k in new[] { "left1", "leftN", "done1", "doneN", "pending", "thanks", "bad1", "badN", "error", "failed" }) used.Add("verein.upload.js." + k);
+        foreach (var k in new[] { "left1", "leftN", "done1", "doneN", "pending", "thanks", "bad1", "badN", "error", "failed", "wait" }) used.Add("verein.upload.js." + k);
         foreach (var k in new[] { "date", "weekday", "start", "end", "event", "kind", "place", "meetingPoint", "visible", "description" }) used.Add("verein.export.csv." + k);
         var missing = used.Where(k => !keys.Contains(k)).OrderBy(k => k).ToList();
         Assert.True(missing.Count == 0, "without text: " + string.Join(", ", missing));

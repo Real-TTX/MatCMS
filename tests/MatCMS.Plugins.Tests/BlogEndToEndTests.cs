@@ -256,6 +256,98 @@ public class BlogMultilingualTests : IClassFixture<AppFactory>
     }
 
     [Fact]
+    public async Task Saving_again_keeps_the_time_of_day_and_the_lists_keep_only_safe_addresses()
+    {
+        var admin = await AdminAsync();
+        var visitor = _app.Browser();
+        using var scope = _app.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var ops = sp.GetRequiredService<MatCMS.Services.Plugins.PluginContributions>();
+
+        // a post written at 14:30 (as the cloud or the old editor wrote it)
+        var made = (System.Text.Json.Nodes.JsonObject)(await ops.RunOperationAsync(sp, "post.create",
+            new System.Text.Json.Nodes.JsonObject { ["title"] = "Uhrzeit bleibt", ["contentHtml"] = "<p>x</p>" }))!;
+        var id = made["data"]!["id"]!.GetValue<long>();
+        var at = new DateTime(2026, 3, 4, 14, 30, 0, DateTimeKind.Utc);
+        await ops.RunOperationAsync(sp, "post.restore", new System.Text.Json.Nodes.JsonObject
+        {
+            ["id"] = id, ["title"] = "Uhrzeit bleibt", ["slug"] = "uhrzeit-bleibt", ["contentHtml"] = "<p>x</p>", ["published"] = true,
+            ["publishedAt"] = at.ToString("o"), ["locale"] = "de"
+        }, allowInternal: true);
+
+        // the editor knows only the day: saving with the same day keeps 14:30, the lists lose what is not an address of a page or a file
+        var url = $"/admin/p/blog/posts/{id}";
+        var form = BlogEndToEndTests.Post(AppFactory.Token(await admin.GetStringAsync(url))!, "Uhrzeit bleibt", "uhrzeit-bleibt");
+        form["date"] = "2026-03-04";
+        form["attachments"] = """[{"url":"javascript:alert(1)","name":"Böse"},{"url":"/uploads/plan.pdf","name":"Plan"},42,{"url":7}]""";
+        form["gallery"] = """[{"url":"data:image/png;base64,AAAA","alt":"x"},{"url":"/uploads/bild.jpg","alt":"Bild"}]""";
+        Assert.Equal(HttpStatusCode.Redirect, (await admin.PostAsync(url, BlogEndToEndTests.Form(form))).StatusCode);
+
+        var read = (System.Text.Json.Nodes.JsonObject)(await ops.RunOperationAsync(sp, "post.read", new System.Text.Json.Nodes.JsonObject { ["id"] = id }))!;
+        Assert.Equal(at, DateTime.Parse(read["data"]!["publishedAt"]!.GetValue<string>(), null, System.Globalization.DateTimeStyles.RoundtripKind).ToUniversalTime());
+
+        var page = await visitor.GetStringAsync("/blog/uhrzeit-bleibt");
+        Assert.Contains("/uploads/plan.pdf", page);
+        Assert.DoesNotContain("javascript:", page);
+        Assert.DoesNotContain("data:image", page);
+
+        // undo of a change, then a delete, then both undos (newest first, as the assistant's "Rückgängig" runs them): the post is back with its
+        // gallery and attachments — the delete's undo brings it under a new id, the older undo finds it by its address instead of adding a second
+        var change = (System.Text.Json.Nodes.JsonObject)(await ops.RunOperationAsync(sp, "post.update", new System.Text.Json.Nodes.JsonObject { ["id"] = id, ["title"] = "Geändert" }))!;
+        var delete = (System.Text.Json.Nodes.JsonObject)(await ops.RunOperationAsync(sp, "post.delete", new System.Text.Json.Nodes.JsonObject { ["id"] = id }))!;
+        Assert.Equal("applied", ((System.Text.Json.Nodes.JsonObject)(await ops.RunOperationAsync(sp, "post.restore", (System.Text.Json.Nodes.JsonObject)delete["undo"]!["args"]!.DeepClone(), allowInternal: true))!)["status"]!.GetValue<string>());
+        Assert.Equal("applied", ((System.Text.Json.Nodes.JsonObject)(await ops.RunOperationAsync(sp, "post.restore", (System.Text.Json.Nodes.JsonObject)change["undo"]!["args"]!.DeepClone(), allowInternal: true))!)["status"]!.GetValue<string>());
+        var back = (System.Text.Json.Nodes.JsonObject)(await ops.RunOperationAsync(sp, "post.read", new System.Text.Json.Nodes.JsonObject { ["slug"] = "uhrzeit-bleibt" }))!;
+        Assert.Equal("Uhrzeit bleibt", back["data"]!["title"]!.GetValue<string>());
+        Assert.Contains("/uploads/bild.jpg", back["data"]!["gallery"]!.GetValue<string>());
+        Assert.Contains("/uploads/plan.pdf", back["data"]!["attachments"]!.GetValue<string>());
+        Assert.Contains("/uploads/plan.pdf", await visitor.GetStringAsync("/blog/uhrzeit-bleibt"));
+        id = back["data"]!["id"]!.GetValue<long>();
+        url = $"/admin/p/blog/posts/{id}";
+
+        // an undo whose post is gone while ANOTHER post took its address meanwhile refuses — it never overwrites that other post
+        var gone = (System.Text.Json.Nodes.JsonObject)(await ops.RunOperationAsync(sp, "post.create",
+            new System.Text.Json.Nodes.JsonObject { ["title"] = "Adresse wird frei", ["contentHtml"] = "<p>alt</p>" }))!;
+        var goneDelete = (System.Text.Json.Nodes.JsonObject)(await ops.RunOperationAsync(sp, "post.delete", new System.Text.Json.Nodes.JsonObject { ["id"] = gone["data"]!["id"]!.GetValue<long>() }))!;
+        var staleUndo = (System.Text.Json.Nodes.JsonObject)goneDelete["undo"]!["args"]!.DeepClone();
+        staleUndo["createdAt"] = DateTime.UtcNow.AddDays(-30).ToString("o");      // the record of an older version of that post
+        staleUndo["id"] = 999_999;
+        await ops.RunOperationAsync(sp, "post.create", new System.Text.Json.Nodes.JsonObject { ["title"] = "Adresse wird frei", ["contentHtml"] = "<p>neu und anders</p>" });
+        var refused = (System.Text.Json.Nodes.JsonObject)(await ops.RunOperationAsync(sp, "post.restore", staleUndo, allowInternal: true))!;
+        Assert.Equal("failed", refused["status"]!.GetValue<string>());
+        Assert.Contains("neu und anders", await visitor.GetStringAsync("/blog/adresse-wird-frei"));
+
+        // another day is that day (its midnight): a post moved into the future is scheduled and gone for visitors
+        form = BlogEndToEndTests.Post(AppFactory.Token(await admin.GetStringAsync(url))!, "Uhrzeit bleibt", "uhrzeit-bleibt");
+        form["date"] = DateTime.UtcNow.AddDays(3).ToString("yyyy-MM-dd");
+        await admin.PostAsync(url, BlogEndToEndTests.Form(form));
+        Assert.Equal(HttpStatusCode.NotFound, (await visitor.GetAsync("/blog/uhrzeit-bleibt")).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_cloud_writes_a_teaser_as_plain_text_and_tags_once_each()
+    {
+        using var scope = _app.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var ops = sp.GetRequiredService<MatCMS.Services.Plugins.PluginContributions>();
+        var made = (System.Text.Json.Nodes.JsonObject)(await ops.RunOperationAsync(sp, "post.create", new System.Text.Json.Nodes.JsonObject
+        {
+            ["title"] = "Teaser als Text", ["contentHtml"] = "<p>x</p>", ["excerpt"] = "<p>Tom &amp; Jerry\n  <b>im</b> Garten</p>", ["tags"] = " Garten, garten ,Tiere,, "
+        }))!;
+        var id = made["data"]!["id"]!.GetValue<long>();
+        var read = (System.Text.Json.Nodes.JsonObject)(await ops.RunOperationAsync(sp, "post.read", new System.Text.Json.Nodes.JsonObject { ["id"] = id }))!;
+        Assert.Equal("Tom & Jerry im Garten", read["data"]!["excerpt"]!.GetValue<string>());
+        Assert.Equal("Garten, Tiere", read["data"]!["tags"]!.GetValue<string>());
+
+        await ops.RunOperationAsync(sp, "post.update", new System.Text.Json.Nodes.JsonObject { ["id"] = id, ["excerpt"] = "A &lt; B", ["tags"] = "x, X" });
+        read = (System.Text.Json.Nodes.JsonObject)(await ops.RunOperationAsync(sp, "post.read", new System.Text.Json.Nodes.JsonObject { ["id"] = id }))!;
+        Assert.Equal("A < B", read["data"]!["excerpt"]!.GetValue<string>());
+        Assert.Equal("x", read["data"]!["tags"]!.GetValue<string>());
+        // printed encoded once — not "&amp;lt;"
+        Assert.Contains("A &lt; B", await _app.Browser().GetStringAsync("/blog/teaser-als-text"));
+    }
+
+    [Fact]
     public async Task The_cloud_writes_a_translation_in_another_language_and_the_search_answers_per_language()
     {
         using var scope = _app.Services.CreateScope();

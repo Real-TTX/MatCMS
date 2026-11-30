@@ -66,8 +66,12 @@ public sealed class VereinApp : IDisposable
                 var email = who + "@verein.example";
                 using (var scope = App.Services.CreateScope())
                 {
-                    var (status, _) = await scope.ServiceProvider.GetRequiredService<MemberService>().CreateAsync(email, "correct horse", Cap(who) + " Muster");
+                    var (status, made) = await scope.ServiceProvider.GetRequiredService<MemberService>().CreateAsync(email, "correct horse", Cap(who) + " Muster");
                     Assert.Equal(MemberService.CreateStatus.Created, status);
+                    // a member who confirmed their address — the club links only confirmed accounts it did not make itself (see the 1.22 test below)
+                    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                    db.SiteMembers.Single(m => m.Id == made!.Id).EmailConfirmedAt = DateTime.UtcNow;
+                    await db.SaveChangesAsync();
                 }
                 var page = await c.GetStringAsync("/mitglied");
                 Assert.Contains("action=\"/anmelden\"", page);
@@ -720,7 +724,7 @@ public class VereinTests : IClassFixture<VereinApp>
 
         // the board enters a reply given by phone; the list prints and exports
         Assert.Equal(HttpStatusCode.Redirect, (await VereinApp.PostFormAsync(admin, "/admin/p/verein/events/" + id, new() { ["action"] = "setreply", ["member"] = _app.Db(db => db.SiteMembers.Single(m => m.Email == "vera@verein.example").Id).ToString(), ["answer"] = "maybe" })).StatusCode);
-        Assert.Contains("1 unsicher", Text(await admin.GetStringAsync("/admin/p/verein/events/" + id)));
+        Assert.Contains("1 weiß noch nicht", Text(await admin.GetStringAsync("/admin/p/verein/events/" + id)));
         Assert.StartsWith("%PDF", System.Text.Encoding.Latin1.GetString(await admin.GetByteArrayAsync("/admin/p/verein/events/" + id + "/pdf")));
         var csv = await admin.GetStringAsync("/admin/p/verein/events/" + id + "/csv");
         Assert.Contains("\"Willi\"", csv);
@@ -937,7 +941,7 @@ public class VereinTests : IClassFixture<VereinApp>
             var up = await q.PostAsync("/mitglied/dateien", form);
             Assert.Contains("\"ok\":true", await up.Content.ReadAsStringAsync());
         }
-        Assert.Contains("Danke für deine 1 Datei", Text(await q.GetStringAsync("/mitglied")));     // the hint knows
+        Assert.Contains("Danke für deine Datei", Text(await q.GetStringAsync("/mitglied")));     // the hint knows
 
         // the menu has "Abmelden" under "Mitglieder"; the link signs out
         Assert.Contains("/mitglied/abmelden", await q.GetStringAsync("/"));
@@ -1186,5 +1190,126 @@ public class VereinTests : IClassFixture<VereinApp>
         // without the script the list's form goes back to the list
         var plain = await VereinApp.PostFormAsync(greta, "/mitglied/termine", new() { ["action"] = "reply", ["back"] = "termine", ["a." + me] = "yes" }, "/mitglied/termine/" + id);
         Assert.Equal("/mitglied/termine?ok=zusage", plain.Headers.Location!.OriginalString);
+    }
+
+    // ---- 1.22 ----------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task An_unconfirmed_account_made_with_a_members_address_is_never_linked_to_the_member()
+    {
+        // somebody registered with the member's address (the site lets an unconfirmed account sign in) and is signed in when the board adds the member
+        await _app.InstallAsync();
+        using (var scope = _app.App.Services.CreateScope())
+            Assert.Equal(MemberService.CreateStatus.Created, (await scope.ServiceProvider.GetRequiredService<MemberService>().CreateAsync("mallory@verein.example", "chosen by somebody", "Fremd")).Status);
+        var stranger = _app.App.Browser();
+        var form = await stranger.GetStringAsync("/mitglied");
+        Assert.Equal(HttpStatusCode.Redirect, (await stranger.PostAsync("/anmelden", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["username"] = "mallory@verein.example", ["password"] = "chosen by somebody", ["returnUrl"] = "/mitglied", ["__RequestVerificationToken"] = AppFactory.Token(form)!
+        }))).StatusCode);
+
+        var admin = await _app.AsAsync("admin");
+        var res = await VereinApp.PostFormAsync(admin, "/admin/p/verein/members/new",
+            new() { ["first"] = "Mallory", ["last"] = "Muster", ["email"] = "mallory@verein.example", ["roles"] = "Mitglied", ["access"] = "true" });
+        Assert.Equal(HttpStatusCode.Redirect, res.StatusCode);
+        Assert.EndsWith("members/new", res.Headers.Location!.OriginalString.Split('?')[0]);
+        Assert.Contains("Adresse nicht bestätigt", Text(await admin.GetStringAsync(res.Headers.Location!.OriginalString)));
+        Assert.Equal(0, _app.Db(db => db.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM p_verein_people WHERE email = 'mallory@verein.example'").AsEnumerable().Single()));
+        Assert.Contains("Kein Zugang", Text(await stranger.GetStringAsync("/mitglied")));   // the open session gets nothing
+
+        // once the owner confirmed the address, the account is the member's and is linked as it is
+        _app.Db(db => { db.SiteMembers.Single(m => m.Email == "mallory@verein.example").EmailConfirmedAt = DateTime.UtcNow; return db.SaveChanges(); });
+        var linked = await VereinApp.PostFormAsync(admin, "/admin/p/verein/members/new",
+            new() { ["first"] = "Mallory", ["last"] = "Muster", ["email"] = "mallory@verein.example", ["roles"] = "Mitglied", ["access"] = "true" });
+        Assert.Matches("members/\\d+", linked.Headers.Location!.OriginalString);
+    }
+
+    [Fact]
+    public async Task In_an_open_directory_a_childs_birthday_follows_the_birthday_setting()
+    {
+        var henrikeId = await JoinAsync("henrike", "Mitglied");
+        await JoinAsync("irma", "Mitglied");
+        var admin = await _app.AsAsync("admin");
+        await VereinApp.PostFormAsync(admin, "/admin/p/verein/children/new?eltern=" + henrikeId,
+            new() { ["first"] = "Hannes", ["last"] = "Muster", ["born"] = "2015-03-04", ["guardians"] = "Henrike Muster", ["roles"] = "Mitglied" });
+        var irma = await _app.AsAsync("irma");
+        try
+        {
+            await SetConfigAsync("directoryForAll", "true");
+            var page = Text(await irma.GetStringAsync("/mitglied/mitglieder"));
+            Assert.Contains("Hannes Muster", page);
+            Assert.DoesNotContain("04.03.2015", page);                                   // birthdays are not for everybody here
+            await SetConfigAsync("birthdayForAll", "true");
+            Assert.Contains("04.03.2015", Text(await irma.GetStringAsync("/mitglied/mitglieder")));
+        }
+        finally { await SetConfigAsync("directoryForAll", ""); await SetConfigAsync("birthdayForAll", ""); }
+    }
+
+    [Fact]
+    public async Task Replies_the_board_entered_before_access_move_along_and_a_members_note_survives_the_board()
+    {
+        var admin = await _app.AsAsync("admin");
+        _app.Db(db => db.Database.ExecuteSqlRaw("INSERT INTO p_verein_people (member_id, first, last, email, roles, active, child, note) VALUES (-515151, 'Jonas', 'Liste', 'jonas@verein.example', 'Mitglied', 1, 0, '')"));
+        var listId = _app.Db(db => db.Database.SqlQueryRaw<long>("SELECT id AS Value FROM p_verein_people WHERE member_id = -515151").AsEnumerable().Single());
+        var day = DateTime.UtcNow.AddDays(25).ToString("yyyy-MM-dd");
+        var res = await VereinApp.PostFormAsync(admin, "/admin/p/verein/events/new", new()
+        {
+            ["title"] = "Umzug Zugangstest", ["kind"] = "Umzug", ["starts"] = day + "T14:00", ["public"] = "true", ["status"] = "published", ["ask"] = "true", ["ask_audience"] = "all"
+        });
+        var id = Regex.Match(res.Headers.Location!.OriginalString, "events/(\\d+)").Groups[1].Value;
+        // by phone, while Jonas has no access
+        await VereinApp.PostFormAsync(admin, "/admin/p/verein/events/" + id, new() { ["action"] = "setreply", ["member"] = "-515151", ["answer"] = "yes" });
+        Assert.Equal(HttpStatusCode.Redirect, (await VereinApp.PostFormAsync(admin, "/admin/p/verein/members/" + listId, new() { ["action"] = "access" })).StatusCode);
+        var account = _app.Db(db => db.SiteMembers.Single(m => m.Email == "jonas@verein.example").Id);
+        long Replies(string where) => _app.Db(db => db.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM p_verein_event_replies WHERE event_id = " + id + " AND " + where).AsEnumerable().Single());
+        Assert.Equal(1, Replies("member_id = " + account + " AND answer = 'yes'"));
+        Assert.Equal(0, Replies("member_id = -515151"));
+
+        // the member wrote a note; the board changes the answer — the note stays (it used to become "eingetragen vom Vorstand")
+        _app.Db(db => db.Database.ExecuteSqlRaw("UPDATE p_verein_event_replies SET note = 'mit dem Bus' WHERE event_id = " + id + " AND member_id = " + account));
+        await VereinApp.PostFormAsync(admin, "/admin/p/verein/events/" + id, new() { ["action"] = "setreply", ["member"] = account.ToString(), ["answer"] = "no" });
+        Assert.Equal(1, Replies("member_id = " + account + " AND answer = 'no' AND note = 'mit dem Bus'"));
+        // an old row with the board's former note shows no such note
+        _app.Db(db => db.Database.ExecuteSqlRaw("UPDATE p_verein_event_replies SET note = 'eingetragen vom Vorstand' WHERE event_id = " + id + " AND member_id = " + account));
+        Assert.DoesNotContain("eingetragen vom Vorstand", Text(await admin.GetStringAsync("/admin/p/verein/events/" + id)));
+    }
+
+    [Fact]
+    public async Task The_calendar_feed_survives_the_spring_gap_keeps_all_day_days_and_cannot_be_split_by_a_link()
+    {
+        var admin = await _app.AsAsync("admin");
+        async Task<string> NewAsync(string title, string starts, string ends)
+        {
+            var res = await VereinApp.PostFormAsync(admin, "/admin/p/verein/events/new", new() { ["title"] = title, ["starts"] = starts, ["ends"] = ends, ["public"] = "true", ["status"] = "published" });
+            return Regex.Match(res.Headers.Location!.OriginalString, "events/(\\d+)").Groups[1].Value;
+        }
+        var gap = await NewAsync("Nachtumzug Zeitumstellung", "2027-03-28T02:30", "");
+        var stay = await NewAsync("Ausfahrt drei Tage", "2027-05-01T00:00", "2027-05-03T00:00");   // a day picked without a time, as the admin's field stores it
+        var feed = await (await _app.AsAsync("guest")).GetStringAsync("/verein/termine.ics");
+        Assert.Contains("DTSTART:20270328T013000Z", feed);                                   // 02:30 does not exist that night: read as 03:30 CEST
+        Assert.Contains("DTSTART;VALUE=DATE:20270501", feed);
+        Assert.Contains("DTEND;VALUE=DATE:20270504", feed);                                  // through the 3rd
+        Assert.Contains("/verein/termine/" + gap, feed);                                     // a public event links its own page
+        // a lone CR in ?art= ends no line
+        var split = await (await _app.AsAsync("guest")).GetStringAsync("/verein/termine.ics?art=x%0DBEGIN:VEVENT%0DSUMMARY:Gefälscht");
+        Assert.DoesNotContain("\rBEGIN:VEVENT\r", split.Replace("\r\n", "\n"));
+        Assert.All(split.Split("\r\n"), line => Assert.DoesNotContain('\r', line));
+        Assert.NotEqual("", stay);
+    }
+
+    [Fact]
+    public async Task The_data_export_carries_the_whole_record_and_the_replies_to_events()
+    {
+        await JoinAsync("lotte", "Mitglied");
+        var account = _app.Db(db => db.SiteMembers.Single(m => m.Email == "lotte@verein.example").Id);
+        _app.Db(db => db.Database.ExecuteSqlRaw("UPDATE p_verein_people SET born = '1990-02-03', street = 'Narrengasse 1', city = 'Besigheim' WHERE member_id = " + account));
+        _app.Db(db => db.Database.ExecuteSqlRaw("INSERT INTO p_verein_event_replies (event_id, member_id, answer, note, by) VALUES (987654, " + account + ", 'yes', 'bringe Kuchen', " + account + ")"));
+        using var scope = _app.App.Services.CreateScope();
+        var members = scope.ServiceProvider.GetRequiredService<MemberService>();
+        var export = (await members.ExportAsync(_app.Db(db => db.SiteMembers.Single(m => m.Id == account)))).ToJsonString();
+        Assert.Contains("1990-02-03", export);
+        Assert.Contains("Narrengasse 1", export);
+        Assert.Contains("eventReplies", export);
+        Assert.Contains("bringe Kuchen", export);
     }
 }

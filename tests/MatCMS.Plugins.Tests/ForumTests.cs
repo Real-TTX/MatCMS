@@ -475,6 +475,157 @@ public class ForumTests : IClassFixture<ForumApp>
         await _f.SetAsync(("discussionBoard", ""));
     }
 
+    /// <summary>A board made in the back office; answers its id.</summary>
+    private async Task<long> MakeBoardAsync(string title, string slug, string read, string write)
+    {
+        var admin = await _f.AsAsync("admin");
+        var made = await SubmitAsync(admin, "/admin/p/forum/boards/new", new()
+        {
+            ["title"] = title, ["slug"] = slug, ["read"] = read, ["write"] = write, ["role"] = "", ["sort"] = "95"
+        });
+        Assert.Equal(HttpStatusCode.Redirect, made.StatusCode);
+        return long.Parse(Location(made).Split('/')[^1]);
+    }
+
+    private async Task InsertBlogPostAsync(string title, string slug)
+    {
+        using var scope = _f.App.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var when = DateTime.UtcNow.AddDays(-1).ToString("yyyy-MM-dd HH:mm:ss.fffffff", System.Globalization.CultureInfo.InvariantCulture);
+        await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO Posts (Title, Slug, Excerpt, ContentHtml, Tags, AttachmentsJson, GalleryJson, GalleryLayout, Locale, IsPublished, PublishedAt, CreatedAt, UpdatedAt) VALUES ({title}, {slug}, 'Kurz.', '<p>Text</p>', '', '[]', '[]', 'grid', 'de', 1, {when}, {when}, {when})");
+    }
+
+    [Fact]
+    public async Task A_discussion_moderators_closed_or_moved_away_is_neither_written_to_nor_shown_under_the_article()
+    {
+        await NoFloodAsync();
+        await MakeBoardAsync("Leserbriefe", "leserbriefe", "all", "members");
+        var teamId = await MakeBoardAsync("Team intern", "team-intern", "mods", "mods");
+        await InsertBlogPostAsync("Ein Artikel mit Streit", "artikel-mit-streit");
+        await _f.SetAsync(("discussionBoard", "leserbriefe"));
+        try
+        {
+            var anna = await _f.AsAsync("annadisc");
+            var mod = await _f.AsAsync("mod");
+            var guest = await _f.AsAsync("guest");
+            var first = await SubmitAsync(anna, "/forum/artikel/blog-artikel-mit-streit", new() { ["body"] = "Der erste Kommentar.", ["action"] = "save" });
+            Assert.Equal(HttpStatusCode.Redirect, first.StatusCode);
+            Assert.Contains("Der erste Kommentar.", WebUtility.HtmlDecode(await guest.GetStringAsync("/blog/artikel-mit-streit")));
+            var threadUrl = Location(await anna.GetAsync("/forum/artikel/blog-artikel-mit-streit")).Split('?')[0];
+
+            // Closed: the article's own address no longer takes a reply either (it used to — only the thread page checked).
+            await SubmitAsync(mod, threadUrl, new() { ["action"] = "close", ["on"] = "1" });
+            var forged = await SubmitAsync(anna, "/forum/artikel/blog-artikel-mit-streit", new() { ["body"] = "Trotzdem noch einer.", ["action"] = "save" }, formUrl: "/forum");
+            Assert.Equal((HttpStatusCode)422, forged.StatusCode);
+            Assert.Contains("Dieses Thema ist geschlossen.", WebUtility.HtmlDecode(await forged.Content.ReadAsStringAsync()));
+            Assert.DoesNotContain("Trotzdem noch einer.", await mod.GetStringAsync(threadUrl));
+            Assert.DoesNotContain(">Mitdiskutieren<", await guest.GetStringAsync("/blog/artikel-mit-streit"));
+
+            // Moved into the team's board: the posts no longer stand under the article for everybody.
+            await SubmitAsync(mod, threadUrl, new() { ["action"] = "move", ["board"] = teamId.ToString() });
+            var article = WebUtility.HtmlDecode(await guest.GetStringAsync("/blog/artikel-mit-streit"));
+            Assert.DoesNotContain("Der erste Kommentar.", article);
+            Assert.Contains("für angemeldete Mitglieder", article);
+        }
+        finally { await _f.SetAsync(("discussionBoard", "")); }
+    }
+
+    [Fact]
+    public async Task An_e_mail_address_never_signs_a_post_and_accounts_outside_the_forum_have_no_page()
+    {
+        await NoFloodAsync();
+        await _f.InstallAsync();
+        long eveId, quietId;
+        using (var scope = _f.App.Services.CreateScope())
+        {
+            var members = scope.ServiceProvider.GetRequiredService<MemberService>();
+            // an account without a display name (the site's sign-up leaves it optional): its user name is the address
+            Assert.Equal(MemberService.CreateStatus.Created, (await members.CreateAsync("eve.private@forum.example", "correct horse", "")).Status);
+            Assert.Equal(MemberService.CreateStatus.Created, (await members.CreateAsync("quiet.customer@forum.example", "correct horse", "Stille Kundin")).Status);
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            eveId = (await db.SiteMembers.FirstAsync(m => m.Email == "eve.private@forum.example")).Id;
+            quietId = (await db.SiteMembers.FirstAsync(m => m.Email == "quiet.customer@forum.example")).Id;
+        }
+        var eve = _f.App.Browser();
+        var signIn = await eve.GetStringAsync("/anmelden");
+        Assert.Equal(HttpStatusCode.Redirect, (await eve.PostAsync("/anmelden", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["username"] = "eve.private@forum.example", ["password"] = "correct horse", ["__RequestVerificationToken"] = AppFactory.Token(signIn)!
+        }))).StatusCode);
+        var thread = await StartThreadAsync(eve, "Ohne Anzeigenamen", "Wer bin ich?");
+
+        var guest = await _f.AsAsync("guest");
+        foreach (var url in new[] { thread, "/forum", "/forum/allgemeines", "/forum/aktuell", "/forum/mitglied/" + eveId })
+        {
+            var page = WebUtility.HtmlDecode(await guest.GetStringAsync(url));
+            Assert.DoesNotContain("eve.private", page);
+        }
+        Assert.Contains("Mitglied " + eveId, WebUtility.HtmlDecode(await guest.GetStringAsync(thread)));
+
+        // A shop customer or club member who never came near the forum is not listed by counting up numbers.
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync("/forum/mitglied/" + quietId)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Pictures_are_made_only_from_a_closed_pair_and_switched_off_they_become_links()
+    {
+        await NoFloodAsync();
+        var alice = await _f.AsAsync("alice");
+        var thread = await StartThreadAsync(alice, "Bilder und Links", "[img=1]https://tracker.example/x.png offen\n"
+            + "[url=https://a.example/][b]https://b.example/[/b][/url]\n[img]https://example.org/bild.png[/img]");
+        var html = await alice.GetStringAsync(thread);
+        Assert.DoesNotContain("src=\"https://tracker.example", html);                     // an unclosed [img=…] stays text
+        Assert.Contains("[img=1]https://tracker.example/x.png", WebUtility.HtmlDecode(html));
+        Assert.DoesNotContain("href=\"https://b.example/\"", html);                       // no link inside a link
+        Assert.Contains("<img class=\"forum-img\" src=\"https://example.org/bild.png\"", html);
+
+        await _f.SetAsync(("images", "false"));
+        try
+        {
+            html = await alice.GetStringAsync(thread);
+            Assert.DoesNotContain("<img class=\"forum-img\"", html);                       // older posts stop loading pictures too
+            Assert.Contains("href=\"https://example.org/bild.png\"", html);
+        }
+        finally { await _f.SetAsync(("images", "true")); }
+    }
+
+    [Fact]
+    public async Task Reporting_a_post_twice_files_one_report()
+    {
+        await NoFloodAsync();
+        var alice = await _f.AsAsync("alice");
+        var bob = await _f.AsAsync("bob");
+        var admin = await _f.AsAsync("admin");
+        var thread = await StartThreadAsync(alice, "Doppelt gemeldet", "Ein Beitrag zum Melden.");
+        var postId = Regex.Match(await bob.GetStringAsync(thread), "href=\"/forum/p/(\\d+)/melden\"").Groups[1].Value;
+        for (var i = 0; i < 2; i++)
+            Assert.Equal(HttpStatusCode.Redirect, (await SubmitAsync(bob, "/forum/p/" + postId + "/melden", new() { ["reason"] = "Zweimal geklickt, Grund 4711." })).StatusCode);
+        var reports = WebUtility.HtmlDecode(await admin.GetStringAsync("/admin/p/forum/reports"));
+        Assert.Single(Regex.Matches(reports, "Grund 4711"));
+    }
+
+    [Fact]
+    public async Task An_erased_account_also_leaves_the_quotes_of_others()
+    {
+        await NoFloodAsync();
+        var frida = await _f.AsAsync("frida");
+        var bob = await _f.AsAsync("bob");
+        var thread = await StartThreadAsync(frida, "Fridas Gedanke", "Ein zitierfähiger Satz.");
+        var fridaPost = Regex.Match(await bob.GetStringAsync(thread), "id=\"p(\\d+)\"").Groups[1].Value;
+        // the reply box is prefilled with the quote the way the site writes it
+        var quote = Regex.Match(WebUtility.HtmlDecode(await bob.GetStringAsync(thread.Split('?')[0] + "?zitat=" + fridaPost)), @"\[quote=Frida\|\d+\]").Value;
+        Assert.NotEmpty(quote);
+        Assert.Equal(HttpStatusCode.Redirect, (await ReplyAsync(bob, thread, quote + "Ein zitierfähiger Satz.[/quote]\nStimmt.")).StatusCode);
+        Assert.Contains(">Frida</a></cite>", await bob.GetStringAsync(thread));
+
+        using (var scope = _f.App.Services.CreateScope())
+            Assert.True(await scope.ServiceProvider.GetRequiredService<MemberService>().DeleteAsync(await _f.MemberIdAsync("frida")));
+        var page = WebUtility.HtmlDecode(await bob.GetStringAsync(thread));
+        Assert.DoesNotContain("Frida<", page);
+        Assert.Contains(">Gelöschtes Mitglied</a></cite>", page);
+        Assert.Contains("Stimmt.", page);
+    }
+
     [Fact]
     public async Task The_back_office_pages_render_and_the_dashboard_knows_the_forum()
     {

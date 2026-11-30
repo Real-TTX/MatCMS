@@ -24,7 +24,7 @@ public static class BookingStatus
     public static bool CanMove(string from, string to) => (from, to) switch
     {
         (Request, Offer or Confirmed or Declined or Expired or Cancelled) => true,
-        (Offer, Confirmed or Declined or Expired or Cancelled) => true,
+        (Offer, Offer or Confirmed or Declined or Expired or Cancelled) => true,        // offer → offer: sent again (another price or deadline)
         (Confirmed, Cancelled) => true,
         _ => false
     };
@@ -40,10 +40,12 @@ public static class BookingStatus
 }
 
 /// <summary>A refusal a guest or the host can read ("Belegt", "Die Anfrage ist abgelaufen").</summary>
-/// <remarks>Carries a key of <see cref="BookingStrings"/> (its German text is the Message) or a finished text; <see cref="Text"/> gives it in the request's language.</remarks>
-public sealed class BookingException(string key, params object[] args) : Exception(BookingStrings.German(key, args))
+/// <remarks>Carries a key of <see cref="BookingStrings"/> (its German text is the Message) or a finished text; <see cref="Text"/> gives it in the request's language.
+/// An argument may be an <see cref="BookingStrings.Item"/> (a key of its own, e.g. a state) — it is put into the reader's words too.</remarks>
+public sealed class BookingException(string key, params object[] args)
+    : Exception(BookingStrings.Has(key) ? BookingStrings.Shown(BookingStrings.German, BookingStrings.Pack(key, args)) : key)
 {
-    public string Text(IPluginContext ctx) => BookingStrings.Has(key) ? ctx.T(key, args) : Message;
+    public string Text(IPluginContext ctx) => BookingStrings.Has(key) ? BookingStrings.Shown(ctx.T, BookingStrings.Pack(key, args)) : Message;
 
     /// <summary>The key with its arguments for <see cref="BookingStrings.Shown"/> (the finished text when it carries none) — for a message stored and read later.</summary>
     public string Packed => BookingStrings.Has(key) ? BookingStrings.Pack(key, args) : Message;
@@ -96,6 +98,15 @@ public static class BookingFlow
         return arr.ToJsonString();
     }
 
+    /// <summary>The history with every mention of <paramref name="text"/> (a guest's address, when the guest's data is erased) taken out.</summary>
+    public static string HistoryWithout(Booking b, string text)
+    {
+        var arr = new JsonArray();
+        foreach (var (at, t) in b.History)
+            arr.Add(new JsonObject { ["at"] = at.ToString("o"), ["text"] = text.Length > 0 ? t.Replace(text, "(gelöscht)", StringComparison.OrdinalIgnoreCase) : t });
+        return arr.ToJsonString();
+    }
+
     // ---- the secret link ----------------------------------------------------------------------------------------
 
     /// <summary>A new guest key: 32 random bytes, url-safe. Only its hash is stored — a stolen database opens no guest page.</summary>
@@ -110,6 +121,17 @@ public static class BookingFlow
 
     public static async Task<Booking?> ByKeyAsync(IPluginData data, string key, CancellationToken ct = default) =>
         key.Length is < 20 or > 100 ? null : await data.Table(BookingStore.TKeys).FindAsync(DataQuery.Everything.Eq("hash", Hash(key)), ct) is { } k ? await GetAsync(data, k.Int("booking_id"), ct) : null;
+
+    /// <summary>
+    /// Whether <paramref name="key"/> reached its holder by MAIL. The first link of a booking is the one the request form redirects to — whoever typed
+    /// the form has it, whatever address they typed; every later one went out in a mail to the booking's address. What a guest let the site remember
+    /// (names, documents) is offered only behind a mailed link: a stranger who asks in another guest's name never sees it.
+    /// </summary>
+    public static async Task<bool> MailedKeyAsync(IPluginData data, long bookingId, string key, CancellationToken ct = default)
+    {
+        var first = (await data.Table(BookingStore.TKeys).QueryAsync(DataQuery.Everything.Eq("booking_id", bookingId).OrderBy("id").Page(0, 1), ct)).FirstOrDefault();
+        return first is not null && first.Text("hash") != Hash(key);
+    }
 
     /// <summary>A fresh secret link for a booking (for the next mail). Earlier links keep working.</summary>
     public static async Task<string> NewKeyAsync(IPluginData data, long bookingId, CancellationToken ct = default)
@@ -141,7 +163,11 @@ public static class BookingFlow
         // the host booking by phone may make an exception (a shorter stay in the high season); a guest may not. An impossible stay is refused for both.
         if (input.Stay.Nights <= 0 || input.Stay.Nights > Pricing.MaxNights || (enforceRules && !quote.Ok)) throw new BookingException(string.Join(" ", quote.Problems));
         var key = NewKey();
-        var guestId = input.Email.Contains('@') ? await GuestAsync(data, input.Name, input.Email, input.Phone, input.Locale, ct) : 0;
+        var email = B.Clip(input.Email, 200).ToLowerInvariant();
+        // a guest of the website may not hold half the calendar with made-up requests: a few open ones per address
+        if (input.Source == "website" && email.Length > 0
+            && (await data.Table(BookingStore.TBookings).QueryAsync(DataQuery.Everything.Eq("email", email).Where("status", DataOp.In, new List<string> { BookingStatus.Request, BookingStatus.Offer }), ct)).Count >= MaxOpenPerGuest)
+            throw new BookingException("booking.err.tooManyOpen");
         long id;
         try
         {
@@ -151,11 +177,11 @@ public static class BookingFlow
                 var n = await tx.Table(BookingStore.TSequences).NextNumberAsync("booking-" + year, ct: ct);
                 var bid = await tx.Table(BookingStore.TBookings).InsertAsync(new Dictionary<string, object?>
                 {
-                    ["number"] = year + "-" + n.ToString("0000", CultureInfo.InvariantCulture), ["unit_id"] = input.Unit.Id, ["guest_id"] = guestId,
+                    ["number"] = year + "-" + n.ToString("0000", CultureInfo.InvariantCulture), ["unit_id"] = input.Unit.Id, ["guest_id"] = 0,
                     ["arrival"] = B.Iso(input.Stay.Arrival), ["departure"] = B.Iso(input.Stay.Departure), ["adults"] = input.Stay.Adults, ["children"] = input.Stay.Children,
                     ["extras"] = string.Join(",", input.Stay.OptionalFees ?? Array.Empty<long>()), ["status"] = BookingStatus.Request, ["source"] = input.Source,
                     ["quote"] = QuoteJson(quote.Lines), ["total"] = quote.Total,
-                    ["name"] = B.Clip(input.Name, 120), ["email"] = B.Clip(input.Email, 200).ToLowerInvariant(), ["phone"] = B.Clip(input.Phone, 60),
+                    ["name"] = B.Clip(input.Name, 120), ["email"] = email, ["phone"] = B.Clip(input.Phone, 60),
                     ["message"] = B.Clip(input.Message, 3000), ["locale"] = B.Clip(input.Locale, 8),
                     ["hold_until"] = DateTime.UtcNow.AddHours(Math.Clamp(holdHours, 1, 24 * 14)), ["created"] = DateTime.UtcNow, ["updated"] = DateTime.UtcNow,
                     ["history"] = AddHistory(null, input.Source == "website" ? "Anfrage über die Website" : "Angelegt im Admin")
@@ -165,19 +191,39 @@ public static class BookingFlow
             }, ct);
         }
         catch (UnavailableException) { throw new BookingException("booking.err.noLongerFree"); }
+        // the guest card only for a request that holds nights — a refused one (taken, too many) must not touch anybody's card. A stay booked by the
+        // host by phone says nothing about the guest's language (the booking is kept in German), so the card keeps its own.
+        if (email.Contains('@') && await GuestAsync(data, input.Name, email, input.Phone, input.Source == "website" ? input.Locale : "", ct) is var guestId and > 0)
+            await data.Table(BookingStore.TBookings).UpdateAsync(id, new Dictionary<string, object?> { ["guest_id"] = guestId }, ct);
         return ((await GetAsync(data, id, ct))!, key);
     }
 
-    /// <summary>The guest card by e-mail: found and refreshed, or made. Returns its id.</summary>
+    /// <summary>Open requests and offers one e-mail address may have at a time on the website.</summary>
+    public const int MaxOpenPerGuest = 3;
+
+    /// <summary>
+    /// The guest card by e-mail: found and refreshed, or made. Returns its id. Only what was given (not empty) and differs is written — a source that
+    /// knows no phone or language (a portal, a request without a number) never empties the card, and the change would travel the whole federation
+    /// as the newest. Nothing to write = no write (the card's <c>updated</c> is what the federation sends on).
+    /// </summary>
     public static async Task<long> GuestAsync(IPluginData data, string name, string email, string phone, string locale, CancellationToken ct = default)
     {
         var t = data.Table(BookingStore.TGuests);
         email = B.Clip(email, 200).ToLowerInvariant();
         var row = await t.FindAsync(DataQuery.Everything.Eq("email", email), ct);
-        var values = new Dictionary<string, object?> { ["name"] = B.Clip(name, 120), ["phone"] = B.Clip(phone, 60), ["locale"] = B.Clip(locale, 8), ["updated"] = DateTime.UtcNow };
-        // each shared field gets its own time stamp when it changes — the federation's later-change-wins (BookingFederation)
-        if (row is not null) { await t.UpdateAsync(row.Id, BookingFederation.StampLocal(row, values, DateTime.UtcNow), ct); return row.Id; }
-        values["email"] = email; values["created"] = DateTime.UtcNow;
+        var given = new Dictionary<string, string> { ["name"] = B.Clip(name, 120), ["phone"] = B.Clip(phone, 60), ["locale"] = B.Clip(locale, 8) };
+        var values = new Dictionary<string, object?>();
+        foreach (var (k, v) in given)
+            if (v.Length > 0 && (row is null || row.Text(k) != v)) values[k] = v;
+        if (row is not null)
+        {
+            if (values.Count == 0) return row.Id;
+            values["updated"] = DateTime.UtcNow;
+            // each shared field gets its own time stamp when it changes — the federation's later-change-wins (BookingFederation)
+            await t.UpdateAsync(row.Id, BookingFederation.StampLocal(row, values, DateTime.UtcNow), ct);
+            return row.Id;
+        }
+        values["email"] = email; values["created"] = DateTime.UtcNow; values["updated"] = DateTime.UtcNow;
         BookingFederation.StampLocal(null, values, DateTime.UtcNow);
         try { return await t.InsertAsync(values, ct); }
         catch { return (await t.FindAsync(DataQuery.Everything.Eq("email", email), ct))?.Id ?? 0; }      // a parallel request made it first
@@ -187,16 +233,20 @@ public static class BookingFlow
 
     /// <summary>
     /// Moves a booking to <paramref name="to"/>: refused unless <see cref="BookingStatus.CanMove"/> allows it; a state that no longer holds the calendar
-    /// frees the nights in the same transaction. <paramref name="change"/> adds fields (an adjusted bill, the offer's deadline). Returns the new state.
+    /// frees the nights in the same transaction. <paramref name="change"/> adds fields (an adjusted bill, the offer's deadline). <paramref name="still"/>
+    /// is asked about the booking as it stands UNDER the lock — whatever the caller decided from an earlier read (the guest saw THIS offer, the job saw
+    /// it run out) is checked again there; false refuses (<c>booking.err.changed</c>). Returns the new state.
     /// </summary>
-    public static async Task<Booking> MoveAsync(IPluginData data, long id, string to, string history, Dictionary<string, object?>? change = null, CancellationToken ct = default)
+    public static async Task<Booking> MoveAsync(IPluginData data, long id, string to, string history, Dictionary<string, object?>? change = null, CancellationToken ct = default,
+        Func<Booking, bool>? still = null)
     {
         await data.InTransactionAsync(async tx =>
         {
             await tx.Table(BookingStore.TMeta).UpdateWhereAsync(DataQuery.Everything.Eq("name", "__lock"), new Dictionary<string, object?> { ["value"] = "" }, ct);
             var b = await GetAsync(tx, id, ct) ?? throw new BookingException("booking.err.noSuchBooking");
             if (!BookingStatus.CanMove(b.Status, to))
-                throw new BookingException("booking.err.cannotMove", BookingStatus.Label(b.Status));
+                throw new BookingException("booking.err.cannotMove", BookingStrings.Item("booking.status." + b.Status));
+            if (still is not null && !still(b)) throw new BookingException("booking.err.changed");
             var values = change ?? new Dictionary<string, object?>();
             values["status"] = to; values["updated"] = DateTime.UtcNow; values["history"] = AddHistory(b, history);
             if (to == BookingStatus.Confirmed) values["confirmed_at"] = DateTime.UtcNow;            // the payment plan counts from here
@@ -222,11 +272,17 @@ public static class BookingFlow
         if (adjustment != 0) lines.Add(new QuoteLine("adjust", adjustmentText.Length > 0 ? adjustmentText : (tr ?? BookingStrings.German)(adjustment < 0 ? "booking.price.discount" : "booking.price.surcharge"), 1, adjustment, adjustment));
         var total = lines.Sum(l => l.Amount);
         if (total < 0) throw new BookingException("booking.err.negativeTotal");
-        return MoveAsync(data, b.Id, BookingStatus.Offer, "Angebot geschickt" + (adjustment != 0 ? " (" + lines[^1].Text + ")" : ""), new Dictionary<string, object?>
-        {
-            ["quote"] = QuoteJson(lines), ["total"] = total, ["offer_until"] = DateTime.UtcNow.AddDays(Math.Clamp(validDays, 1, 30))
-        }, ct);
+        if (b.Arrival < B.Today) throw new BookingException("booking.err.arrivalPassed");
+        // an offer never outlives the day of arrival (its last minute — the deadline the guest reads is that day): accepted later, it would be a booking in the past
+        var until = DateTime.UtcNow.AddDays(Math.Clamp(validDays, 1, 30));
+        if (B.ToUtc(b.Arrival.AddDays(1)).AddMinutes(-1) is var lastMoment && lastMoment < until) until = lastMoment;
+        return MoveAsync(data, b.Id, BookingStatus.Offer, (b.Status == BookingStatus.Offer ? "Angebot erneut geschickt" : "Angebot geschickt") + (adjustment != 0 ? " (" + lines[^1].Text + ")" : ""),
+            new Dictionary<string, object?> { ["quote"] = QuoteJson(lines), ["total"] = total, ["offer_until"] = until }, ct);
     }
+
+    /// <summary>The version of an offer as the guest's page shows it (total and deadline) — the accept form carries it, so a page opened before the
+    /// host sent the offer again cannot confirm terms the guest never saw.</summary>
+    public static string OfferVersion(Booking b) => B.Num(b.Total) + "-" + (b.OfferUntil?.Ticks ?? 0).ToString(CultureInfo.InvariantCulture);
 
     /// <summary>Runs out what nobody answered in time: requests past their hold, offers past their deadline. Returns what ran out (to tell the guests).</summary>
     public static async Task<List<Booking>> ExpireAsync(IPluginData data, CancellationToken ct = default)
@@ -237,7 +293,9 @@ public static class BookingFlow
         var done = new List<Booking>();
         foreach (var b in due)
         {
-            try { done.Add(await MoveAsync(data, b.Id, BookingStatus.Expired, b.Status == BookingStatus.Request ? "Anfrage abgelaufen (keine Antwort)" : "Angebot abgelaufen (nicht angenommen)", null, ct)); }
+            // still due under the lock: an offer sent again a moment ago has a new deadline
+            try { done.Add(await MoveAsync(data, b.Id, BookingStatus.Expired, b.Status == BookingStatus.Request ? "Anfrage abgelaufen (keine Antwort)" : "Angebot abgelaufen (nicht angenommen)", null, ct,
+                    still: x => x.Status == BookingStatus.Request ? x.HoldUntil < now : x.OfferUntil < now)); }
             catch (BookingException) { /* answered in the meantime */ }
         }
         return done;

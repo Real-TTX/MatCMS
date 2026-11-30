@@ -70,5 +70,35 @@ Modus ist schlichter (contenteditable + `execCommand`), und ein Block, den man �
 - Grenzen: höchstens 5000 Dateien und 50 MB entpackt (beim Lesen gezählt). Das hochgeladene ZIP liegt bis zur Bestätigung als `import.zip` in den
   Plugin-Dateien; bestätigt wird mit seinem SHA-256 (ein zweiter Upload dazwischen wird nicht unbemerkt geschrieben).
 
+## Feinschliff (1.6)
+- **Renderer**: ein Link-Text mit Code, Bild oder Escape (`` [`docker run`](doc:x) ``) warf eine Ausnahme – die Seite antwortete 500, und weil die
+  Suche jede Seite zeichnet, fiel die Suche der ganzen Sprache mit aus. Behoben, dazu: keine verschachtelten Links mehr (Adresse als Link-Text),
+  `_` in nackten Adressen bleibt Unterstrich, `***fett kursiv***`, eine Trennlinie direkt nach einem Listenpunkt, **Tabs in Codeblöcken bleiben
+  Tabs** (Makefiles), `[Text](doc:#anker)` bleibt auf der Seite, ein Escape in einer Link-Adresse (`a\_b`) ließ den Link fallen. Jeder Schritt
+  der Inline-Muster hat ein Zeitbudget (ein Absatz voller `**` kostete Sekunden je Aufruf), und eine gezeichnete Seite wird je Änderung
+  gemerkt, nicht für jeden Besucher neu gezeichnet.
+- **Sicherheit** (schon in 1.5): ein `<https://…>`-Autolink, in dem ein Bild oder Link stand, schrieb dessen HTML samt Anführungszeichen in sein
+  `href` – ein eingeschleustes Attribut (`onmouseover`) für jeden Leser und im visuellen Modus. Ein Autolink nimmt jetzt nichts mehr auf, was schon
+  gezeichnet ist; Zeichenreferenzen wie `&#1;` werden in Alt-Text, Titel und Adresse nie zu Markup. Eine nackte Adresse endet nicht mehr mitten in
+  `&gt;`, `**http://…**` ist eine fette Adresse (wie bei GitHub). `\=` ist ein Escape: der visuelle Modus schrieb es seit 1.3 vor eine Zeile, die mit
+  `=` beginnt, und auf der Seite stand dann der Backslash.
+- **Visueller Modus**: beim Zurückschreiben wird `Wow!` + Link nicht mehr zum Bild, Kursiv mitten im Wort nicht mehr zu sichtbaren Unterstrichen,
+  ein Zeilenumbruch am Ende von Fett schließt den Fettdruck nicht mehr aus. Der Umschalter ist MatUis Segment-Schalter; der Markdown-Spickzettel
+  steht unter „Speichern“ (auf dem Handy rutschte der Knopf unter ihn) und verschwindet im visuellen Modus. Eingefügte Bildschirmfotos heißen
+  `image-…` und bekommen keinen erfundenen Alternativtext mehr.
+- **Formatwechsel**: formatierter Text → Markdown behält Überschriften, Listen und Links (wurde vorher eine Zeile Klartext); Markdown → formatierter
+  Text behält die `doc:`-Links (wurden vorher durchgestrichen).
+- **Baum**: beim Löschen rücken Unterseiten auf – trifft ihr Slug dort einen vorhandenen (oder oben `suche`/`search`/`v`), bekommen sie einen freien,
+  statt unerreichbar zu werden; Rückgängig gibt ihnen den alten zurück. Beim Verschieben zählt die Tiefe des ganzen Teilbaums. Rückgängig nach einem
+  zweiten Rückgängig (die Seite hat inzwischen eine neue id) legt keine Kopie mehr an.
+- **Leistung**: ein Import (und `PUT` mit vielen Seiten) las für jede Seite alle Seiten neu – jetzt einmal; der Leser-Baum wird bei Entwürfen nicht
+  mehr je Aufruf neu gebaut; erfundene `/docs/v/{x}` füllen keinen Cache; Seitenzahlen werden gezählt statt geladen.
+- `/docs/v/{standard}/…` leitet mit 302 statt 301 weiter (welche Version Standard ist, ändert sich). Der Hinweis auf einer älteren Version führt zur
+  selben Seite der aktuellen. Ein nicht angewandter Import-Probelauf wird beim nächsten Öffnen der Seite gelöscht (bis zu 50 MB in jedem Backup).
+- **Handy**: Tabellen scrollen statt Wörter Buchstabe für Buchstabe umzubrechen, das Suchfeld ist ohne Aufklappen der Navigation da. Das Suchfeld im
+  Menü verändert das Suchfeld der Doku-Seiten nicht mehr und nimmt `--docs-on-accent`.
+- Texte: Mehrzahl-Fehler („1 Bilder“, „1 Entwürfe“), Hilfetexte zu Reihenfolge, Format und Titel (gilt für alle Sprachen), Datum im Backoffice in
+  dessen Sprache, „Anker“ statt „Abschnitt“ im Link-Dialog, Import-Beispiel mit `translationOf` an der richtigen Datei.
+
 ## Bauen
 `./pack-native.ps1 -Path ./docs` → `dist/docs-<version>.zip`, dann `tools/StoreSign sign-code` (Matthias). Tests: `DocsTests.cs`.

@@ -196,18 +196,160 @@ public class MomentsTests : IClassFixture<MomentsApp>
         Assert.EndsWith("@moments.invalid", account);
         Assert.Equal("Zoe & Fabian", _app.Db(db => db.SiteMembers.Single(m => m.Email == account).DisplayName));
 
-        // the personal link of the card signs in a second phone into the same account
+        // the personal link of the card signs in a second phone into the same account — through the small form it answers with (sent by its script)
         var phone = _app.App.Browser();
-        var res = await phone.GetAsync("/moments/z/" + code);
+        var res = await ViaLinkAsync(phone, code);
         Assert.Equal(HttpStatusCode.Redirect, res.StatusCode);
         Assert.Contains("Zoe & Fabian", Text(await phone.GetStringAsync("/moments")));
         Assert.Equal(1, _app.Db(db => db.SiteMembers.Count(m => m.Email == account)));
+        // scanned again on the signed-in phone: straight to the photos
+        Assert.Equal(HttpStatusCode.Redirect, (await phone.GetAsync("/moments/z/" + code)).StatusCode);
 
         // a new code throws the old phones out and makes the old link useless
         var admin = await _app.AdminAsync();
         Assert.Equal(HttpStatusCode.Redirect, (await PostFormAsync(admin, "/admin/p/moments/guests/" + id, new Dictionary<string, string> { ["action"] = "newcode" })).StatusCode);
         Assert.Contains("name=\"code\"", await phone.GetStringAsync("/moments"));
-        Assert.Contains("gilt nicht", Text(await _app.App.Browser().GetStringAsync("/moments/z/" + code)));
+        Assert.Contains("gilt nicht", Text(await (await ViaLinkAsync(_app.App.Browser(), code)).Content.ReadAsStringAsync()));
+    }
+
+    /// <summary>Opens the card's personal link and sends the form it answers with, as its script does.</summary>
+    private static async Task<HttpResponseMessage> ViaLinkAsync(HttpClient c, string code)
+    {
+        var page = await c.GetStringAsync("/moments/z/" + code);
+        Assert.Contains("data-mo-link", page);
+        var sent = System.Text.RegularExpressions.Regex.Match(page, "name=\"code\" value=\"([^\"]*)\"").Groups[1].Value;
+        return await c.PostAsync("/moments/anmelden", new FormUrlEncodedContent(new Dictionary<string, string> { ["code"] = sent, ["link"] = "1" }));
+    }
+
+    private long Visits(long guestId) => _app.Db(db => db.Database.SqlQueryRaw<long>("select visits as Value from p_moments_guests where id = {0}", guestId).AsEnumerable().Single());
+
+    [Fact]
+    public async Task Opening_the_link_alone_signs_nobody_in_so_a_messengers_preview_is_no_visit()
+    {
+        var (id, code) = await GuestAsync("Pia & Paul", "Pia, Paul");
+        // what WhatsApp does for the preview of the message the hosts send: a plain GET of the link
+        var preview = _app.App.Browser();
+        var page = await preview.GetAsync("/moments/z/" + code);
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Equal("no-store", page.Headers.CacheControl?.ToString());
+        Assert.DoesNotContain("Pia", Text(await page.Content.ReadAsStringAsync()));
+        Assert.Equal(0, Visits(id));
+        Assert.True(string.IsNullOrEmpty(_app.Db(db => db.Database.SqlQueryRaw<string>("select account as Value from p_moments_guests where id = {0}", id).AsEnumerable().Single())));
+        Assert.Contains("name=\"code\"", await preview.GetStringAsync("/moments"));                    // still outside
+        // the guest's phone sends the form: in, one visit
+        Assert.Equal(HttpStatusCode.Redirect, (await ViaLinkAsync(_app.App.Browser(), code)).StatusCode);
+        Assert.Equal(1, Visits(id));
+    }
+
+    [Fact]
+    public async Task A_blocked_household_is_out_everywhere_at_once()
+    {
+        var (id, code) = await GuestAsync("Gesperrt & Co", "Gesperrt");
+        var guest = await SignedInAsync(code);
+        var admin = await _app.AdminAsync();
+        await UploadAsync(admin, Jpeg(), "gastgeber.jpg");
+        var photo = LastPhoto();
+        Assert.Equal(HttpStatusCode.OK, (await guest.GetAsync("/moments/bild/" + photo + "/t")).StatusCode);
+        var account = _app.Db(db => db.Database.SqlQueryRaw<string>("select account as Value from p_moments_guests where id = {0}", id).AsEnumerable().Single());
+
+        // the hosts untick "aktiv": the phone is out — gallery, pictures, the parts loaded while scrolling, the menu — and the account is gone
+        Assert.Equal(HttpStatusCode.Redirect, (await PostFormAsync(admin, "/admin/p/moments/guests/" + id, new Dictionary<string, string>
+        {
+            ["action"] = "save", ["name"] = "Gesperrt & Co", ["people"] = "Gesperrt"
+        })).StatusCode);
+        Assert.Contains("name=\"code\"", await guest.GetStringAsync("/moments"));
+        Assert.Equal(HttpStatusCode.Forbidden, (await guest.GetAsync("/moments/bild/" + photo + "/t")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await guest.GetAsync("/moments?alle=1&teil=1")).StatusCode);
+        Assert.DoesNotContain("/moments/abmelden", await guest.GetStringAsync("/"));
+        Assert.Equal(0, _app.Db(db => db.SiteMembers.Count(m => m.Email == account)));
+        // and the code no longer opens anything
+        var again = await _app.App.Browser().PostAsync("/moments/anmelden", new FormUrlEncodedContent(new Dictionary<string, string> { ["code"] = code }));
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        Assert.Contains("name=\"code\"", await again.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task A_keyword_only_on_a_waiting_photo_is_nobodys_business_yet()
+    {
+        var (_, aCode) = await GuestAsync("Heimlich & Co", "Heimlich");
+        var (_, bCode) = await GuestAsync("Neugierig", "Neugierig");
+        var a = await SignedInAsync(aCode);
+        var b = await SignedInAsync(bCode);
+        // one released photo, so the gallery has its bar and chips
+        var admin = await _app.AdminAsync();
+        await UploadAsync(admin, Jpeg(), "offen.jpg");
+        // A uploads (waiting for release) and marks the photo with a keyword nobody else has seen
+        await UploadAsync(a, Jpeg());
+        var waiting = LastPhoto();
+        await PostFormAsync(a, "/moments/foto/" + waiting, new Dictionary<string, string> { ["action"] = "tag", ["tag"] = "Überraschungsgast", ["q"] = "" });
+        Assert.Contains("Überraschungsgast", Text(await a.GetStringAsync("/moments/foto/" + waiting)));   // the uploader sees the own mark
+        var gallery = Text(await b.GetStringAsync("/moments?alle=1"));
+        Assert.DoesNotContain("Überraschungsgast", gallery);
+        // where the photos wait is said on the start page — they are in no gallery view
+        Assert.Contains("Meine Fotos", Text(await a.GetStringAsync("/moments")));
+        Assert.Contains("href=\"/moments/meine\"", await a.GetStringAsync("/moments/foto/" + waiting));
+    }
+
+    /// <summary>A 1×1 PNG with an eXIf chunk (holding the GPS marker bytes) and an XMP text chunk.</summary>
+    private static byte[] PngWithLocation()
+    {
+        static byte[] Chunk(string type, byte[] data)
+        {
+            var b = new List<byte> { (byte)(data.Length >> 24), (byte)(data.Length >> 16), (byte)(data.Length >> 8), (byte)data.Length };
+            b.AddRange(Encoding.ASCII.GetBytes(type));
+            b.AddRange(data);
+            b.AddRange(new byte[4]);   // CRC — never checked by the server
+            return b.ToArray();
+        }
+        var png = new List<byte> { 0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A };
+        png.AddRange(Chunk("IHDR", new byte[] { 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0 }));
+        png.AddRange(Chunk("eXIf", Seconds));
+        png.AddRange(Chunk("iTXt", Encoding.Latin1.GetBytes("XML:com.adobe.xmp\0\0\0\0\0<x:xmpmeta exif:GPSLatitude=\"48,51.2N\"/>")));
+        png.AddRange(Chunk("IDAT", new byte[] { 0x78, 0x9C, 0x63, 0, 0, 0, 1, 0, 1 }));
+        png.AddRange(Chunk("IEND", Array.Empty<byte>()));
+        return png.ToArray();
+    }
+
+    [Fact]
+    public async Task A_png_original_loses_its_location_and_pictures_answer_not_modified()
+    {
+        var (_, code) = await GuestAsync("Pixel & Co", "Pixel");
+        var c = await SignedInAsync(code);
+        var answer = await UploadAsync(c, PngWithLocation(), "screenshot.png");
+        Assert.True(answer["ok"]!.GetValue<bool>(), answer.ToJsonString());
+        var id = LastPhoto();
+        var original = await c.GetByteArrayAsync("/moments/download/" + id);
+        Assert.False(Contains(original, Seconds), "the eXIf chunk is still in the original");
+        Assert.False(Contains(original, Encoding.ASCII.GetBytes("GPSLatitude")), "the XMP chunk is still in the original");
+        Assert.True(Contains(original, Encoding.ASCII.GetBytes("IDAT")));
+
+        // a picture never changes under its name: asked again with its tag, the answer is "not modified" without a byte
+        var first = await c.GetAsync("/moments/bild/" + id + "/t");
+        var etag = first.Headers.ETag;
+        Assert.NotNull(etag);
+        using var again = new HttpRequestMessage(HttpMethod.Get, "/moments/bild/" + id + "/t");
+        again.Headers.IfNoneMatch.Add(etag!);
+        Assert.Equal(HttpStatusCode.NotModified, (await c.SendAsync(again)).StatusCode);
+        // without access, the tag opens nothing
+        using var stranger = new HttpRequestMessage(HttpMethod.Get, "/moments/bild/" + id + "/t");
+        stranger.Headers.IfNoneMatch.Add(etag!);
+        Assert.Equal(HttpStatusCode.Forbidden, (await _app.App.Browser().SendAsync(stranger)).StatusCode);
+
+        // an original stored before 1.11 (the PNG as it came, location and all) is cleaned by the job, once, under the same name
+        var file = _app.Db(db => db.Database.SqlQueryRaw<string>("select file as Value from p_moments_photos where id = {0}", id).AsEnumerable().Single());
+        using (var scope = _app.App.Services.CreateScope())
+        {
+            var dir = StoragePaths.PluginFilesDir(scope.ServiceProvider.GetRequiredService<IWebHostEnvironment>(), "moments");
+            await File.WriteAllBytesAsync(Path.Combine(dir, file.Replace('/', Path.DirectorySeparatorChar)), PngWithLocation());
+        }
+        Assert.True(Contains(await c.GetByteArrayAsync("/moments/download/" + id), Seconds));
+        _app.Db(db => db.Database.ExecuteSqlRaw("delete from p_moments_meta where name = 'strip.v2'"));
+        using (var scope = _app.App.Services.CreateScope())
+            for (var run = 0; run < 20 && _app.Db(db => db.Database.SqlQueryRaw<string>("select value as Value from p_moments_meta where name = 'strip.v2'").AsEnumerable().SingleOrDefault()) != "done"; run++)
+                Assert.True(await scope.ServiceProvider.GetRequiredService<PluginJobService>().RunNowAsync("moments", "strip-v2"));
+        var cleaned = await c.GetByteArrayAsync("/moments/download/" + id);
+        Assert.False(Contains(cleaned, Seconds), "the job left the eXIf chunk in the stored original");
+        Assert.True(Contains(cleaned, Encoding.ASCII.GetBytes("IDAT")));
     }
 
     [Fact]
@@ -779,4 +921,54 @@ public class MomentsTests : IClassFixture<MomentsApp>
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         Assert.True(JsonNode.Parse(await res.Content.ReadAsStringAsync())!["ok"]!.GetValue<bool>());
     }
+}
+
+/// <summary>
+/// The guess limit (plugins/moments, Throttle) in an application of its own: the limit is the plugin's memory, and the misses counted here must not
+/// reach the other Moments tests, which all come from the same test address.
+/// </summary>
+public class MomentsThrottleTests : IClassFixture<MomentsApp>
+{
+    private readonly MomentsApp _app;
+    public MomentsThrottleTests(MomentsApp app) => _app = app;
+
+    private static string Text(string html) => WebUtility.HtmlDecode(html);
+
+    private async Task<string> GuestAsync(string name)
+    {
+        var admin = await _app.AdminAsync();
+        var html = await admin.GetStringAsync("/admin/p/moments/guests/new");
+        var res = await admin.PostAsync("/admin/p/moments/guests/new", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = AppFactory.Token(html)!, ["action"] = "save", ["name"] = name, ["people"] = name
+        }));
+        var id = long.Parse(res.Headers.Location!.OriginalString.Split('/').Last().Split('?')[0]);
+        return _app.Db(db => db.Database.SqlQueryRaw<string>("select code as Value from p_moments_guests where id = {0}", id).AsEnumerable().Single());
+    }
+
+    [Fact]
+    public async Task Typos_of_a_whole_venue_do_not_lock_out_the_others_but_a_guessing_phone_is_stopped()
+    {
+        // every phone of a party comes from the venue's one address — here the test address
+        {
+            var code = await GuestAsync("Saal & WLAN");
+            // one phone guesses: after 12 misses it is refused even with the right code
+            var guesser = _app.App.Browser();
+            guesser.DefaultRequestHeaders.UserAgent.ParseAdd("Rater/1.0");
+            for (var i = 0; i < 12; i++)
+                await guesser.PostAsync("/moments/anmelden", new FormUrlEncodedContent(new Dictionary<string, string> { ["code"] = "ZZZZ-ZZ" + (char)('A' + i) + "Z" }));
+            var refused = await guesser.PostAsync("/moments/anmelden", new FormUrlEncodedContent(new Dictionary<string, string> { ["code"] = code }));
+            Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+            Assert.Contains("Zu viele", Text(await refused.Content.ReadAsStringAsync()));
+            // another phone on the same Wi-Fi (the same address) still gets in — long codes are the only way in
+            var other = _app.App.Browser();
+            other.DefaultRequestHeaders.UserAgent.ParseAdd("Gast/2.0");
+            var ok = await other.PostAsync("/moments/anmelden", new FormUrlEncodedContent(new Dictionary<string, string> { ["code"] = code }));
+            Assert.Equal(HttpStatusCode.Redirect, ok.StatusCode);
+            // the code stays in the field after a typo
+            var typo = await other.PostAsync("/moments/anmelden", new FormUrlEncodedContent(new Dictionary<string, string> { ["code"] = "abcd-efgh" }));
+            Assert.Contains("value=\"abcd-efgh\"", await typo.Content.ReadAsStringAsync());
+        }
+    }
+
 }

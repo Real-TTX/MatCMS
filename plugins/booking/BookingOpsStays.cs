@@ -166,7 +166,8 @@ internal static partial class BookingOps
         }
         catch (BookingException e) { return Answer("failed", e.Text(ctx)); }
         ctx.Log($"Buchung {b.Number} → {b.Status} über eine Operation");
-        await BookingFederation.PushNowAsync(ctx, ct);
+        // the same hand-over as after a change in the admin: the central site of a federation and Rentlio (freed nights open there at once)
+        await BookingFederation.PushAllNowAsync(ctx, ct);
         return Answer("applied", $"{b.Number}: jetzt {BookingStatus.Label(b.Status)}" + (mail.Length > 0 ? $" — Mail an den Gast: {mail}" : "") + ". Nicht rückgängig zu machen.",
             new JsonObject { ["id"] = b.Id, ["number"] = b.Number, ["status"] = b.Status, ["total_cents"] = b.Total });
     });

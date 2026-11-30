@@ -56,7 +56,7 @@ internal static class DocsAdmin
         if (languages.Count > 1)
             nodes.Add(Ui.Tabs(languages.Select(l => Ui.Tab(ctx.T("docs.admin.language", Lang(l)), ListUrl(l, version), l == locale)).ToArray()));
         if (versions.Count > 0)
-            nodes.Add(Ui.Tabs(versions.Select(x => Ui.Tab(ctx.T("docs.admin.versionTab", x.Shown) + (x.IsDefault ? " ★" : ""), ListUrl(locale, x.Name), x.Name == version)).ToArray()));
+            nodes.Add(Ui.Tabs(versions.Select(x => Ui.Tab(ctx.T("docs.admin.versionTab", x.Shown) + (x.IsDefault ? " (" + ctx.T("docs.ver.default") + ")" : ""), ListUrl(locale, x.Name), x.Name == version)).ToArray()));
 
         var rows = tree.Flat.Select(n =>
         {
@@ -148,9 +148,20 @@ internal static class DocsAdmin
         var body = f.F(page.Format == "html" ? "body_html" : "body");
         // Saved from the visual mode: the editor's blocks are written back as Markdown here (untouched ones exactly as they were).
         if (page.Format != "html" && f.F("md_mode") == "visual" && ParseState(f.F("md_visual")) is { } state) body = DocsVisual.FromEditor(state);
-        // Switching the format takes the text along: Markdown becomes the HTML it draws, rich text becomes its plain text.
-        if (format != page.Format && page.Id > 0)
-            body = format == "html" ? DocsMarkdown.Render(body).Html : DocsMarkdown.Plain(body);
+        // Switching the format takes the text along (a new page too: Markdown typed with "formatted text" chosen): Markdown becomes the HTML it
+        // draws, its doc: links resolved; rich text goes through the visual editor's writer, so headings, lists, links and pictures stay what they
+        // were (it used to become plain text).
+        if (format != page.Format)
+        {
+            if (format == "html")
+            {
+                var view = await DocsView.CreateAsync(ctx, page.Locale, page.Version, true, ct);
+                var html = DocsMarkdown.Render(body, new DocsMarkdown.Options { ResolveDoc = view.Resolve, AlertTitle = kind => ctx.T("docs.alert." + kind) }).Html;
+                // the "#" beside each heading is the reader's; in stored rich text it would be text of the heading
+                body = System.Text.RegularExpressions.Regex.Replace(html, "<a class=\"docs-anchor\"[^>]*>#</a>", "");
+            }
+            else body = DocsTransfer.CleanBody(DocsVisual.ToMarkdown(body));
+        }
         if (format == "html") body = DocsUrls.Sanitize(ctx, body);
         var parent = long.TryParse(f.F("parent"), out var pp) ? pp : 0;
         var read = page with
@@ -169,7 +180,9 @@ internal static class DocsAdmin
             var tree = await store.TreeAsync(read.Locale, read.Version, ct);
             var pn = tree.Find(parent);
             if (pn is null || pn.Page.Id == page.Id || (page.Id > 0 && pn.Ancestors().Any(a => a.Page.Id == page.Id))) return (0, ctx.T("docs.admin.badParent"), read);
-            if (pn.Depth + 1 >= DocsStore.MaxDepth) return (0, ctx.T("docs.admin.tooDeep", DocsStore.MaxDepth), read);
+            // the whole branch moves along: its deepest sub-page must still fit
+            var height = tree.Find(page.Id) is { } self ? Height(self) : 0;
+            if (pn.Depth + 1 + height >= DocsStore.MaxDepth) return (0, ctx.T("docs.admin.tooDeep", DocsStore.MaxDepth), read);
         }
         if (page.Id == 0 || read.ParentId != page.ParentId)
             if (!f.Form.ContainsKey("sort") || f.F("sort").Trim().Length == 0) read = read with { Sort = await store.NextSortAsync(parent, read.Locale, read.Version, ct) };
@@ -184,6 +197,9 @@ internal static class DocsAdmin
         }
         return (await store.SaveAsync(read, ct), null, read);
     }
+
+    /// <summary>How many levels hang below a page (0 for a page without sub-pages).</summary>
+    private static int Height(DocNode n) => n.Children.Count == 0 ? 0 : 1 + n.Children.Max(Height);
 
     private static async Task<PluginResult> EditorAsync(IPluginContext ctx, DocsStore store, IReadOnlyList<DocVersion> versions, DocPage p, DocPage? original, string? error, CancellationToken ct)
     {
@@ -208,7 +224,6 @@ internal static class DocsAdmin
                 Ui.Input("slug", ctx.T("docs.admin.slug"), p.Slug) with { Help = ctx.T("docs.admin.slugHelp") },
                 Ui.TextArea("summary", ctx.T("docs.admin.summary"), p.Summary, 2) with { Help = ctx.T("docs.admin.summaryHelp") },
                 bodyField),
-            p.Format == "md" ? Ui.Card(ctx.T("docs.admin.cheatTitle"), Ui.Html(Cheatsheet(ctx))) : null
         };
 
         var side = new List<UiNode?>
@@ -220,7 +235,9 @@ internal static class DocsAdmin
                 Ui.Select("format", ctx.T("docs.admin.format"), p.Format, Ui.Option("md", ctx.T("docs.admin.formatMd")), Ui.Option("html", ctx.T("docs.admin.formatHtml"))) with { Help = ctx.T("docs.admin.formatHelp") },
                 Ui.Input("icon", ctx.T("docs.admin.icon"), p.Icon) with { Help = ctx.T("docs.admin.iconHelp") },
                 Ui.KeyValue((ctx.T("docs.admin.languageLabel"), Lang(p.Locale)), (ctx.T("docs.admin.version"), versions.Count == 0 ? "–" : versions.FirstOrDefault(v => v.Name == p.Version)?.Shown ?? p.Version)),
-                Ui.FormActions(Ui.Submit(ctx.T("docs.admin.save"), name: "action", value: "save", icon: "ti-device-floppy")))
+                Ui.FormActions(Ui.Submit(ctx.T("docs.admin.save"), name: "action", value: "save", icon: "ti-device-floppy"))),
+            // The Markdown reference sits BELOW the save button: on a phone the columns stack, and the button must not end up under it.
+            p.Format == "md" ? Ui.Card(ctx.T("docs.admin.cheatTitle"), Ui.Html(Cheatsheet(ctx))) : null
         };
 
         if (!isNew)
@@ -228,7 +245,7 @@ internal static class DocsAdmin
             var url = self is null ? "" : DocsUrls.Page(ctx, p.Locale, p.Version, defVersion, self.Path);
             side.Add(Ui.Card(ctx.T("docs.admin.view"),
                 url.Length > 0 ? Ui.Link(url, url, newTab: true) : null,
-                p.UpdatedAt > DateTime.MinValue ? Ui.Muted(ctx.T("docs.admin.lastChange", DocsHtml.Date(p.UpdatedAt, "de"), p.UpdatedBy.Length > 0 ? p.UpdatedBy : "–")) : null));
+                p.UpdatedAt > DateTime.MinValue ? Ui.Muted(ctx.T("docs.admin.lastChange", DocsHtml.Date(p.UpdatedAt, ctx.Locale), p.UpdatedBy.Length > 0 ? p.UpdatedBy : "–")) : null));
             // Translations: the ones there are (each opens its editor) and "create" for each language without one.
             var langs = DocsUrls.Languages(ctx);
             if (langs.Count > 1)
@@ -286,7 +303,7 @@ internal static class DocsAdmin
         pages.AddRange(tree.Flat.Select(n => Ui.Option(n.Path, string.Concat(Enumerable.Repeat("— ", n.Depth)) + n.Page.Title + "  ·  " + n.Path)));
         var docDialog = Ui.Dialog("docs-ed-doc", ctx.T("docs.ed.docTitle"),
             Ui.Select("docs_ed_doc", ctx.T("docs.ed.docPage"), "", pages.ToArray()) with { Id = "docs-ed-doc-page" },
-            Ui.Input("docs_ed_anchor", ctx.T("docs.ed.docAnchor"), "") with { Id = "docs-ed-doc-anchor", Placeholder = "abschnitt", Help = ctx.T("docs.ed.docAnchorHelp") },
+            Ui.Input("docs_ed_anchor", ctx.T("docs.ed.docAnchor"), "") with { Id = "docs-ed-doc-anchor", Placeholder = "ports", Help = ctx.T("docs.ed.docAnchorHelp") },
             Ui.Input("docs_ed_text", ctx.T("docs.ed.docText"), "") with { Id = "docs-ed-doc-text", Help = ctx.T("docs.ed.docTextHelp") },
             Ui.Button(ctx.T("docs.ed.insert"), "#", icon: "ti-link", small: true) with { Href = null, NoSubmit = true, Data = new Dictionary<string, string> { ["docs-ed-doc-go"] = "" } });
         var css = $"<style>{DocsHtml.Css}{EditorCss}</style>";
@@ -307,9 +324,6 @@ internal static class DocsAdmin
         .docs-ed-bar .docs-ed-sep{width:1px;align-self:stretch;margin:2px 4px;background:var(--line)}
         .docs-ed-bar .btn.is-on{background:var(--hover);color:var(--accent)}
         .docs-ed-bar .docs-ed-grow{flex:1}
-        .docs-ed-modes{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
-        .docs-ed-modes button{border:0;background:transparent;color:inherit;font:inherit;font-size:.86em;padding:5px 12px;cursor:pointer}
-        .docs-ed-modes button.is-on{background:var(--accent);color:#fff}
         .docs-ed-split{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
         .docs-ed-split.has-preview{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
         @media(max-width:1100px){.docs-ed-split.has-preview{grid-template-columns:minmax(0,1fr)}}
@@ -326,7 +340,7 @@ internal static class DocsAdmin
         .docs-ed-visual table td,.docs-ed-visual table th{min-width:3em}
         .docs-ed-preview{height:75vh;min-height:420px;border:1px solid var(--line);border-radius:10px;background:#fff;width:100%}
         .docs-ed-hidden{display:none!important}
-        .docs-ed-pop{position:absolute;z-index:50;display:flex;flex-direction:column;gap:2px;padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:0 10px 30px rgba(0,0,0,.18)}
+        .docs-ed-pop{position:absolute;z-index:50;display:flex;flex-direction:column;gap:2px;padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:var(--mat-shadow-2,0 10px 30px rgba(0,0,0,.18))}
         .docs-ed-pop .btn{justify-content:flex-start}
         .docs-ed-status{font-size:.82em;color:var(--text-muted)}
         """;
@@ -384,9 +398,9 @@ internal static class DocsAdmin
             ("- …   1. …   - [ ] …", "docs.cheat.lists"),
             ("```bash … ```", "docs.cheat.code"),
             ("| A | B |\n|---|---|\n| 1 | 2 |", "docs.cheat.tables"),
-            ("> [!NOTE] / [!TIP] / [!WARNING]", "docs.cheat.alerts")
+            ("> [!NOTE]  [!TIP]  [!IMPORTANT]\n> [!WARNING]  [!CAUTION]", "docs.cheat.alerts")
         };
-        var sb = new StringBuilder("<table class=\"data\"><tbody>");
+        var sb = new StringBuilder("<table class=\"data\" data-docs-cheat><tbody>");
         foreach (var (code, key) in rows) sb.Append($"<tr><td><code style=\"white-space:pre-wrap\">{E(code)}</code></td><td>{E(ctx.T(key))}</td></tr>");
         return sb.Append("</tbody></table>").ToString();
     }
@@ -421,7 +435,9 @@ internal static class DocsAdmin
         }
 
         var versions = await store.VersionsAsync(ct);
-        var pages = await store.AllPagesAsync(ct);
+        // counted, not loaded: every page's text is not needed to say how many there are
+        var counts = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var v in versions) counts[v.Name] = await store.Pages.CountAsync(DataQuery.Everything.Eq("version", v.Name), ct);
         var nodes = new List<UiNode?> { Ui.Muted(ctx.T(versions.Count == 0 ? "docs.ver.introNone" : "docs.ver.intro")) };
         if (versions.Count > 0)
         {
@@ -430,12 +446,12 @@ internal static class DocsAdmin
                 versions.Select(v => Ui.Row(
                     Ui.Inline(Ui.Text(v.Name) with { Inline = true, Strong = true }, v.IsDefault ? Ui.Badge(ctx.T("docs.ver.default"), UiTone.Success) : null),
                     v.Label,
-                    I(pages.Count(p => p.Version == v.Name)),
+                    I(counts[v.Name]),
                     Ui.Inline(
                         v.IsDefault ? null : Ui.Action(ctx.T("docs.ver.makeDefault"), new Dictionary<string, string> { ["action"] = "default", ["name"] = v.Name }, icon: "ti-star") with { WithLabel = true },
                         Ui.Button(ctx.T("docs.admin.pages"), ListUrl(DocsUrls.Default(ctx), v.Name), UiButtonKind.Ghost, "ti-list", small: true),
                         versions.Count > 1 ? Ui.Action(ctx.T("docs.admin.delete"), new Dictionary<string, string> { ["action"] = "delete", ["name"] = v.Name }, UiButtonKind.Danger,
-                            ctx.T("docs.ver.confirmDelete", v.Name, pages.Count(p => p.Version == v.Name)), "ti-trash") : null)))));
+                            ctx.T("docs.ver.confirmDelete", v.Name, counts[v.Name]), "ti-trash") : null)))));
         }
         var copy = new List<UiOption> { Ui.Option("", ctx.T("docs.ver.copyNone")) };
         copy.AddRange(versions.Select(v => Ui.Option(v.Name, ctx.T("docs.ver.copyFrom", v.Shown))));

@@ -124,12 +124,17 @@ public sealed class ForumPlugin : IPlugin
         var profile = await store.ProfileAsync(id, ct);
         var subs = new JsonArray();
         foreach (var tid in await store.SubscribedThreadsAsync(id, ct)) subs.Add((await store.ThreadAsync(tid, ct))?.Title ?? tid.ToString());
+        // the reports the member filed: what they wrote about which post (the post itself is somebody else's and stays out)
+        var reports = new JsonArray();
+        foreach (var r in await store.ReportsOfAsync(id, ct))
+            reports.Add(new JsonObject { ["created"] = ForumHtml.Iso(r.CreatedAt), ["reason"] = r.Reason, ["post"] = ForumUrls.Post(r.PostId), ["done"] = r.Done });
         return new JsonObject
         {
             ["plugin"] = "forum",
             ["data"] = new JsonObject
             {
-                ["posts"] = posts, ["signature"] = profile?.Signature ?? "", ["postCount"] = profile?.PostCount ?? 0, ["banned"] = profile?.Banned ?? false, ["subscriptions"] = subs
+                ["posts"] = posts, ["signature"] = profile?.Signature ?? "", ["postCount"] = profile?.PostCount ?? 0, ["banned"] = profile?.Banned ?? false,
+                ["banReason"] = profile?.BanReason ?? "", ["subscriptions"] = subs, ["reports"] = reports
             }
         };
     }
@@ -140,7 +145,7 @@ public sealed class ForumPlugin : IPlugin
     /// </summary>
     private static async Task<JsonNode?> SiteSearchAsync(IPluginContext ctx, JsonNode? payload, CancellationToken ct)
     {
-        var q = payload?["q"]?.GetValue<string>() ?? "";
+        var q = payload?["q"] is JsonValue qv && qv.TryGetValue<string>(out var qs) ? qs : "";
         var max = payload?["max"] is JsonValue m && m.TryGetValue<int>(out var n) ? Math.Clamp(n, 1, 20) : 5;
         if (q.Trim().Length < 2) return null;
         var store = new ForumStore(ctx.Data);

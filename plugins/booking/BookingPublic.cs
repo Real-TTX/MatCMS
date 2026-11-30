@@ -14,8 +14,9 @@ public static partial class BookingPublic
 
     public static void Configure(IPluginBuilder b)
     {
-        // an anonymous form with nothing to forge: no token (a block cannot carry one), rate-limited by the host (20 a minute per address, like a contact form) and with a honeypot
-        b.Route(RequestPath, BookingFederation.Pushing(RequestAsync), new PublicRouteOptions { Methods = PluginMethod.Post });   // a request reaches the central inbox at once
+        // an anonymous form with nothing to forge: no token (a block cannot carry one) and a honeypot — but tighter than a contact form, since a request
+        // HOLDS nights (here, in every portal's calendar, in Rentlio): 6 a minute per address, and a few open ones per e-mail address (BookingFlow)
+        b.Route(RequestPath, BookingFederation.Pushing(RequestAsync), new PublicRouteOptions { Methods = PluginMethod.Post, PostsPerMinute = 6 });   // a request reaches the central inbox at once
         b.Route(BookingFlow.GuestPath + "{key}", BookingFederation.Pushing(GuestAsync), new PublicRouteOptions { Antiforgery = true });
         b.Route(BookingFlow.GuestPath + "{key}/pdf", GuestPdfAsync, new PublicRouteOptions { Methods = PluginMethod.Get });
         b.Route(BookingFlow.GuestPath + "{key}/checkin", CheckinAsync, new PublicRouteOptions { Antiforgery = true });
@@ -35,6 +36,9 @@ public static partial class BookingPublic
         var profile = BookingCheckin.ProfileFor(ctx, house);
         var count = Math.Max(1, b.Adults + b.Children);
         var row = await ctx.Data.Table(BookingStore.TBookings).GetAsync(b.Id, ct);
+        // what the guest let us remember (names, documents) is read and written only behind a link that came by mail — the request form's own link
+        // proves no address, and its holder must neither see nor change another guest's remembered data
+        var mailed = await BookingFlow.MailedKeyAsync(ctx.Data, b.Id, key, ct);
         string? problem = null;
         if (ctx.Request.IsPost && ctx.Request.Action == "checkin")
         {
@@ -43,18 +47,19 @@ public static partial class BookingPublic
             if (err is null)
             {
                 await BookingCheckin.SaveAsync(ctx.Data, b, people, BookingCheckin.ArrivalTimes.Contains(ctx.Request.F("arrival_time")) ? ctx.Request.F("arrival_time") : "",
-                    ctx.Request.F("travel"), B.Checked(ctx.Request.F("remember")), ct);
+                    ctx.Request.F("travel"), mailed && B.Checked(ctx.Request.F("remember")), ct, touchCard: mailed);
                 return PluginResult.Redirect(back + "?checkin=1");
             }
             problem = err;
         }
         var prefill = await BookingCheckin.TravellersAsync(ctx.Data, b.Id, ct);
-        if (prefill.Count == 0) prefill = await BookingCheckin.RememberedAsync(ctx.Data, b.GuestId, ct);
+        if (prefill.Count == 0 && mailed) prefill = await BookingCheckin.RememberedAsync(ctx.Data, b.GuestId, ct);
         if (problem is not null) prefill = Enumerable.Range(0, count).Select(i => new Traveller(i,
             BookingCheckin.FieldsOf(profile, i).ToDictionary(k => k, k => ctx.Request.F("t" + i + "_" + k)))).ToList();
         var body = "<p class=\"bk-kicker\">" + B.H(house?.Name ?? ctx.Site.Name) + " · " + ctx.T("booking.public.number", B.H(b.Number)) + "</p><h1>" + ctx.T("booking.public.checkinTitle") + "</h1>"
             + "<p>" + B.H(unit?.Name ?? "") + ", " + B.Date(ctx.T, b.Arrival) + " – " + B.Date(ctx.T, b.Departure) + ". " + ctx.T("booking.public.checkinIntro") + "</p>"
-            + BookingCheckin.Form(profile, count, prefill, row?.Text("arrival_time") ?? "", row?.Text("travel") ?? "", ctx.Antiforgery, problem, ctx.T)
+            + BookingCheckin.Form(profile, count, prefill, row?.Text("arrival_time") ?? "", row?.Text("travel") ?? "", ctx.Antiforgery, problem, ctx.T,
+                BookingFederation.Role(ctx) != BookingFederation.Solo, canRemember: mailed)
             + "<p><a href=\"" + B.H(back) + "\">" + ctx.T("booking.public.backToBooking") + "</a></p>";
         return Shell(ctx.T("booking.public.checkinTitle"), body);
     }
@@ -73,7 +78,8 @@ public static partial class BookingPublic
     {
         var f = ctx.Request;
         string Back(string message) => "<h1>" + ctx.T("booking.public.notSent") + "</h1><p class=\"bk-alert\">" + B.H(message) + "</p><p><a class=\"btn btn-outline bk-btn bk-btn-ghost\" href=\""
-            + B.H(SafeBack(f.Header("Referer"), ctx)) + "\">" + ctx.T("booking.public.backToForm") + "</a></p>";
+            // history.back() keeps what the guest typed; the address is the fallback for a page opened on its own
+            + B.H(SafeBack(f.Header("Referer"), ctx)) + "\" onclick=\"if(history.length>1){history.back();return false}\">" + ctx.T("booking.public.backToForm") + "</a></p>";
         var title = ctx.T("booking.public.requestTitle");
         // a bot fills every field it sees — this one is hidden from people
         if (f.F("website").Length > 0) return Shell(ctx.T("booking.public.thanksTitle"), "<h1>" + ctx.T("booking.public.thanks") + "</h1><p>" + ctx.T("booking.public.received") + "</p>");
@@ -132,8 +138,14 @@ public static partial class BookingPublic
 
         if (ctx.Request.IsPost && ctx.Request.Action == "accept")
         {
-            if (b.Status != BookingStatus.Offer || b.OfferUntil < DateTime.UtcNow) return PluginResult.Redirect(self);
-            try { b = await BookingFlow.MoveAsync(ctx.Data, b.Id, BookingStatus.Confirmed, "Angebot vom Gast angenommen", null, ct); }
+            if (b.Status != BookingStatus.Offer || b.OfferUntil < DateTime.UtcNow || b.Arrival < B.Today) return PluginResult.Redirect(self);
+            // the offer the guest SAW (an offer can be sent again with another price): checked again under the lock, a changed one is shown, not booked
+            var seen = ctx.Request.F("v");
+            try
+            {
+                b = await BookingFlow.MoveAsync(ctx.Data, b.Id, BookingStatus.Confirmed, "Angebot vom Gast angenommen", null, ct,
+                    still: x => BookingFlow.OfferVersion(x) == seen && x.OfferUntil >= DateTime.UtcNow && x.Arrival >= B.Today);
+            }
             catch (BookingException) { return PluginResult.Redirect(self); }
             var values = BookingMail.Values(ctx, b, unit, house, key);
             await BookingFlow.NoteAsync(ctx.Data, b.Id, "Bestätigung an den Gast: " + await BookingMail.SendAsync(ctx, BookingMail.Confirmed, b.Email, values, ct), ct);
@@ -150,7 +162,7 @@ public static partial class BookingPublic
             BookingStatus.Request => (T("booking.public.yourRequest"), ctx.Request.Q("neu") == "1"
                 ? ctx.T("booking.public.leadNew", When(ctx, b.HoldUntil))
                 : ctx.T("booking.public.leadRequest", When(ctx, b.HoldUntil))),
-            BookingStatus.Offer => (T("booking.public.ourOffer"), b.OfferUntil < DateTime.UtcNow ? T("booking.public.offerExpired") : ctx.T("booking.public.leadOffer", When(ctx, b.OfferUntil))),
+            BookingStatus.Offer => (T("booking.public.ourOffer"), b.OfferUntil < DateTime.UtcNow || b.Arrival < B.Today ? T("booking.public.offerExpired") : ctx.T("booking.public.leadOffer", When(ctx, b.OfferUntil))),
             BookingStatus.Confirmed => (T("booking.public.yourBooking"), T("booking.public.leadConfirmed")),
             BookingStatus.Declined => (T("booking.public.yourRequest"), T("booking.public.leadDeclined")),
             BookingStatus.Expired => (T("booking.public.yourRequest"), T("booking.public.leadExpired")),
@@ -166,8 +178,9 @@ public static partial class BookingPublic
           .Append("<dt>").Append(T("booking.public.nights")).Append("</dt><dd>").Append(b.Nights).Append("</dd><dt>").Append(T("booking.public.guests")).Append("</dt><dd>").Append(B.H(Persons(ctx.T, b.Adults, b.Children))).Append("</dd></dl>");
         sb.Append(Bill(b.Lines, b.Total, cur, ctx.T)).Append("</div>");
 
-        if (b.Status == BookingStatus.Offer && b.OfferUntil >= DateTime.UtcNow)
+        if (b.Status == BookingStatus.Offer && b.OfferUntil >= DateTime.UtcNow && b.Arrival >= B.Today)
             sb.Append("<form method=\"post\" class=\"bk-accept\">").Append(ctx.Antiforgery).Append("<input type=\"hidden\" name=\"action\" value=\"accept\">")
+              .Append("<input type=\"hidden\" name=\"v\" value=\"").Append(B.H(BookingFlow.OfferVersion(b))).Append("\">")
               .Append("<p>").Append(T("booking.public.acceptNote")).Append("</p><button class=\"btn bk-btn\" type=\"submit\">").Append(T("booking.public.acceptButton")).Append("</button></form>");
         if (b.Status == BookingStatus.Confirmed)
         {
@@ -250,7 +263,7 @@ public static partial class BookingPublic
 public static class BookingCss
 {
     public const string Css = """
-.bk{--bk-accent:var(--accent,#2563eb);--bk-line:var(--line,#e5e7eb);--bk-muted:var(--muted,#6b7280);--bk-bg:var(--bg,#fff)}
+.bk{--bk-accent:var(--accent,#2563eb);--bk-line:var(--line,#e5e7eb);--bk-muted:var(--muted,#6b7280);--bk-bg:var(--bg,#fff);--bk-ok:var(--ok,#16a34a);--bk-err:var(--err,#dc2626);--bk-err-text:var(--err-text,#b91c1c);--bk-off:#9ca3af}
 .bk-narrow{max-width:760px}
 .bk h1{margin:.2em 0 .4em}.bk-kicker{color:var(--bk-muted);font-size:.9em;margin:0}
 .bk-card{border:1px solid var(--bk-line);border-radius:12px;padding:18px 20px;margin:16px 0;background:var(--bk-bg)}
@@ -259,9 +272,9 @@ public static class BookingCss
 .bk-bill{width:100%;border-collapse:collapse}.bk-bill td{padding:6px 0;border-top:1px solid var(--bk-line);vertical-align:top}.bk-bill td:last-child{text-align:right;white-space:nowrap;padding-left:12px}
 .bk-bill small{display:block;color:var(--bk-muted);font-size:.85em}.bk-bill tfoot td{font-weight:700;border-top:2px solid currentColor}
 .bk-status{padding:12px 16px;border-radius:10px;background:color-mix(in srgb,var(--bk-accent) 10%,transparent)}
-.bk-status-declined,.bk-status-expired,.bk-status-cancelled{background:color-mix(in srgb,#9ca3af 18%,transparent)}
-.bk-status-confirmed{background:color-mix(in srgb,#16a34a 14%,transparent)}
-.bk-alert{padding:12px 16px;border-radius:10px;background:color-mix(in srgb,#dc2626 12%,transparent)}
+.bk-status-declined,.bk-status-expired,.bk-status-cancelled{background:color-mix(in srgb,var(--bk-off) 18%,transparent)}
+.bk-status-confirmed{background:color-mix(in srgb,var(--bk-ok) 14%,transparent)}
+.bk-alert{padding:12px 16px;border-radius:10px;background:color-mix(in srgb,var(--bk-err) 12%,transparent)}
 .bk-btn{cursor:pointer;text-align:center}button.bk-btn{font-family:inherit}
 .bk-btn:not(.btn){display:inline-block;border:0;border-radius:999px;padding:12px 22px;background:var(--bk-accent);color:#fff;font:inherit;font-weight:600;text-decoration:none}
 .bk-btn-ghost:not(.btn){background:transparent;color:var(--bk-accent);border:1px solid var(--bk-accent)}
@@ -276,7 +289,7 @@ public static class BookingCss
 
 .bk-hp{position:absolute!important;left:-9999px!important;width:1px;height:1px;overflow:hidden}
 .bk-price{border:1px solid var(--bk-line);border-radius:12px;padding:14px 16px}.bk-price:empty{display:none}
-.bk-price .bk-total{font-size:1.3em;font-weight:700}.bk-price .bk-no{color:#b91c1c}
+.bk-price .bk-total{font-size:1.3em;font-weight:700}.bk-price .bk-no{color:var(--bk-err-text)}
 .bk-cal{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:20px}
 .bk-cal-wrap{position:relative;max-width:760px;margin:0 auto}.bk-cal.bk-cal-paged{grid-template-columns:1fr 1fr;gap:28px}.bk-month[hidden]{display:none}
 @media(max-width:640px){.bk-cal.bk-cal-paged{grid-template-columns:1fr}}
@@ -286,13 +299,14 @@ public static class BookingCss
 .bk-month h3{margin:0 0 8px;font-size:1em;text-align:center}
 .bk-month table{width:100%;border-collapse:separate;border-spacing:3px;table-layout:fixed}
 .bk-month th{font-size:.75em;color:var(--bk-muted);font-weight:500}
-.bk-month td{text-align:center;padding:6px 0;border-radius:6px;font-size:.9em;background:color-mix(in srgb,#16a34a 12%,transparent)}
-.bk-month td.bk-taken{background:color-mix(in srgb,#dc2626 16%,transparent);color:color-mix(in srgb,currentColor 55%,transparent);text-decoration:line-through}
+.bk-month td{text-align:center;padding:6px 0;border-radius:6px;font-size:.9em;background:color-mix(in srgb,var(--bk-ok) 12%,transparent)}
+.bk-month td.bk-taken{background:color-mix(in srgb,var(--bk-err) 16%,transparent);color:color-mix(in srgb,currentColor 55%,transparent);text-decoration:line-through}
 .bk-month td.bk-past{background:transparent;color:var(--bk-muted);opacity:.5}
 .bk-month td.bk-empty{background:transparent}
 .bk-month td.bk-free{cursor:pointer}.bk-month td.bk-sel{background:var(--bk-accent);color:#fff}
 .bk-legend{display:flex;gap:16px;flex-wrap:wrap;justify-content:center;font-size:.85em;color:var(--bk-muted);margin-top:14px}
 .bk-legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.bk-legend i.bk-lg-free{background:color-mix(in srgb,var(--bk-ok) 25%,transparent)}.bk-legend i.bk-lg-taken{background:color-mix(in srgb,var(--bk-err) 30%,transparent)}
 .bk-units{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:22px}
 .bk-unit{border:1px solid var(--bk-line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column;background:var(--bk-bg)}
 .bk-unit img{width:100%;aspect-ratio:4/3;object-fit:cover;display:block}

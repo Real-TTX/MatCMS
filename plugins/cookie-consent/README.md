@@ -42,3 +42,23 @@ beide Texttabellen; sein Skript nimmt die der Seite (ohne Skript bleibt die Stan
 „Alle akzeptieren“ und „Nur notwendige“ sind gleich groß und gleich gestaltet, nichts ist vorausgewählt,
 die Auswahl lässt sich jederzeit über den Cookie-Button unten links (abschaltbar) ändern.
 Die Datenschutzerklärung der Seite muss die eingesetzten Dienste trotzdem selbst beschreiben.
+
+## Seit 1.2
+- **Widerruf wirkt sofort:** Wer eine Einwilligung zurücknimmt, deren Code schon lief, bekommt die Seite neu geladen – laufendes
+  Skript lässt sich nicht entladen. `MatConsent.reset()` ebenso.
+- **Fenster in der Mitte:** Der Fokus springt beim Öffnen hinein und bleibt dort (Tab), wie es `aria-modal` verspricht.
+  **Escape** schließt die Einstellungen, sobald der Besucher schon einmal entschieden hat (ein erster Besuch muss wählen).
+- Auf der zweiten Ebene ist „Auswahl speichern“ ein Knopf wie „Alle akzeptieren“ und „Nur notwendige“, nicht mehr nur ein Link.
+- Nachgeladene Skripte laufen **in ihrer Reihenfolge** (erst die Bibliothek, dann der Code, der sie benutzt).
+- Ein Platzhalter bietet „… immer erlauben“ nur für eine Kategorie an, die im Admin eingeschaltet ist; sonst nur „Inhalt laden“.
+- Ein Link, der auf `#cookie-einstellungen` **endet** (auch `/seite#cookie-einstellungen`), öffnet die Einstellungen.
+- Bessere Lesbarkeit: dunkle Schrift schon auf mittelhellen Akzentfarben, deutlicherer Schalter-Hintergrund, `100dvh` auf dem Handy.
+- Speichern lädt nur dieses Plugin neu, nicht alle Plugins der Website.
+- **Warnung im Admin**, wenn in den Einstellungen der Website eine Google-Analytics-ID steht: MatCMS schreibt dieses Skript selbst
+  in den `<head>`, vor jedem Plugin – der Banner kann es nicht aufhalten. Die ID dort entfernen und das Snippet hier unter „Statistik“
+  einfügen.
+
+## Grenzen
+- Ist **keine** optionale Kategorie eingeschaltet, kommt der Banner samt Skript gar nicht auf die Seite. Dann laden auch mit
+  `data-consent` markierte Skripte und iframes nie – es gibt ja nichts zu erlauben. Wer so markiert, schaltet die Kategorie ein.
+- Inhalte, die erst nach dem Laden der Seite per Skript dazukommen, bekommen keinen Platzhalter.

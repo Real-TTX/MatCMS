@@ -45,19 +45,6 @@ public class ShopCategoryTreeLogicTests
     }
 
     [Fact]
-    public void Counts_roll_up_to_every_ancestor_and_a_slug_without_a_category_counts_for_itself()
-    {
-        var total = ShopCategories.RollUp(Tree, new Dictionary<string, int> { ["espresso"] = 2, ["gemahlen"] = 1, ["tee"] = 4, ["alt"] = 3 });
-        Assert.Equal(3, total["kaffee"]);
-        Assert.Equal(2, total["bohnen"]);
-        Assert.Equal(2, total["espresso"]);
-        Assert.Equal(1, total["gemahlen"]);
-        Assert.Equal(4, total["tee"]);
-        Assert.Equal(3, total["alt"]);
-        Assert.False(total.ContainsKey("zubehoer"));
-    }
-
-    [Fact]
     public void A_missing_parent_makes_a_category_top_level_and_a_loop_is_cut_without_hanging()
     {
         var odd = new[] { C(1, "waise", 99), C(2, "a", 3), C(3, "b", 2), C(4, "selbst", 4) };

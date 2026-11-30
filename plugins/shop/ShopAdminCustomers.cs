@@ -35,11 +35,11 @@ internal static class ShopAdminCustomers
         var store = new ShopStore(ctx.Data);
         var cfg = ShopConfig.From(ctx.Settings);
         var email = FromKey(ctx.Request.R("id"));
-        if (email.Length == 0) return PluginResult.Redirect($"{Section}/customers");
+        if (email.Length == 0) return PluginResult.Redirect($"{Section}/customers", ctx.T("shop.adm.notFound"), true);
 
         // The orders of this address (the search is a substring match, the exact test is made here, without case), plus — for an account — everything placed under it with another address.
         var orders = (await store.OrdersAsync(search: email, ct: ct)).Items.Where(o => string.Equals(o.Email, email, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (orders.Count == 0) return PluginResult.Redirect($"{Section}/customers");
+        if (orders.Count == 0) return PluginResult.Redirect($"{Section}/customers", ctx.T("shop.adm.notFound"), true);
         var memberId = orders.Select(o => o.MemberId).FirstOrDefault(m => m > 0);
         if (memberId > 0)
             foreach (var o in (await store.OrdersAsync(memberId: memberId, ct: ct)).Items)
@@ -49,7 +49,7 @@ internal static class ShopAdminCustomers
         var account = memberId > 0 ? await ctx.Members.FindAsync(memberId, ct) : null;
         var saved = memberId > 0 ? await store.AddressesAsync(memberId, ct) : Array.Empty<ShopStore.SavedAddress>();
 
-        string D(DateTime d) => d.ToLocalTime().ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
+        string D(DateTime d) => ShopTime.Local(d).ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
         string Mo(long c) => Money.Format(c, cfg.Currency, "de");
         string OneLine(Address a) => a.Lines().Replace("\r", "").Replace("\n", ", ");
         var paid = orders.Where(o => OrderStatus.IsPaid(o.Status)).ToList();

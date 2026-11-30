@@ -37,7 +37,8 @@ internal static class ShopCsv
     public static string Number(long n) => n.ToString(CultureInfo.InvariantCulture);
     public static string Percent(int bp, Format f) => f.DecimalComma ? ShopPercent(bp) : ShopPercent(bp).Replace(',', '.');
     private static string ShopPercent(int bp) => MatCMS.Plugin.Shop.Money.Percent(bp);
-    public static string Date(DateTime utc) => utc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+    /// <summary>German time, like the export's period (<see cref="ShopArgs.DayStartUtc"/>): the image has no time zone, so ToLocalTime() wrote UTC there.</summary>
+    public static string Date(DateTime utc) => ShopTime.Local(utc).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
     public static string Yes(bool b) => b ? "1" : "0";
 
     /// <summary>The file: a byte-order mark and the rows, each ending in CRLF. Cells are already written (<see cref="Text"/>, <see cref="Money"/> …).</summary>
@@ -49,6 +50,13 @@ internal static class ShopCsv
     }
 
     // ---- reading ---------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Takes the formula guard of <see cref="Text"/> off a cell again ("'-123" → "-123"), so an exported file imports unchanged — without it the article number
+    /// "-123" came back as "'-123". Only a quote followed by a guarded character is taken off (a text that really began with such a quote loses it: the price
+    /// of a lossless round trip for everything else).
+    /// </summary>
+    public static string Unguard(string cell) => cell.Length > 1 && cell[0] == '\'' && cell[1] is '=' or '+' or '-' or '@' or '\t' or '\r' ? cell[1..] : cell;
 
     /// <summary>The cells of a file (quotes, doubled quotes, line breaks inside quotes), blank lines left out. The separator is the one of ; , tab that the first line has most of outside quotes.</summary>
     public static List<string[]> Parse(string? text, out char sep)

@@ -19,8 +19,9 @@ internal static class ShopVariantPicker
     /// <summary>One sellable combination: its variant, the option values it is made of (the options' own spelling), what it costs and shows.</summary>
     public sealed record Choice(long Id, string[] Parts, long PriceCents, bool Available, string Image);
 
-    /// <summary>The combinations in the options' terms, or null when the variants cannot be shown that way (no options, wrong number of parts, a part that is no value of its option, a name twice).</summary>
-    public static IReadOnlyList<Choice>? Plan(IReadOnlyList<VariantOption> options, IReadOnlyList<Variant> variants, long basePriceCents)
+    /// <summary>The combinations in the options' terms, or null when the variants cannot be shown that way (no options, wrong number of parts, a part that is no value of its option, a name twice).
+    /// <paramref name="product"/> is the one the variants belong to: a variant that does not count its own stock sells from the product's (<see cref="ShopPublic.VariantAvailable"/>).</summary>
+    public static IReadOnlyList<Choice>? Plan(IReadOnlyList<VariantOption> options, IReadOnlyList<Variant> variants, long basePriceCents, Product? product = null)
     {
         if (options.Count == 0 || options.Count > ShopVariants.MaxOptions || variants.Count == 0) return null;
         var list = new List<Choice>();
@@ -36,7 +37,7 @@ internal static class ShopVariantPicker
                 canon[i] = hit;
             }
             if (list.Any(c => c.Parts.SequenceEqual(canon, StringComparer.Ordinal))) return null;
-            list.Add(new Choice(v.Id, canon, Math.Max(0, basePriceCents + v.PriceDeltaCents), !(v.TrackStock && v.Stock <= 0), ShopPublic.SafeUrl(v.Image)));
+            list.Add(new Choice(v.Id, canon, Math.Max(0, basePriceCents + v.PriceDeltaCents), ShopPublic.VariantAvailable(product, v), ShopPublic.SafeUrl(v.Image)));
         }
         return list;
     }

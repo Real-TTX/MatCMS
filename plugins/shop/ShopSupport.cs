@@ -14,6 +14,12 @@ internal static class ShopAccess
     {
         if (ctx.User.IsAdmin) return true;
         if (ctx.Member is { } m && o.MemberId > 0 && m.Id == o.MemberId) return true;
+        return KeyMatches(o, token);
+    }
+
+    /// <summary>Whether <paramref name="token"/> is the order's secret link key, compared in constant time (a plain string compare tells by its timing how much of a guess was right).</summary>
+    public static bool KeyMatches(Order o, string? token)
+    {
         if (string.IsNullOrEmpty(token) || o.AccessToken.Length == 0) return false;
         var a = Encoding.UTF8.GetBytes(token); var b = Encoding.UTF8.GetBytes(o.AccessToken);
         return a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b);
@@ -56,8 +62,9 @@ internal static class ShopDownloads
         var store = new ShopStore(ctx.Data);
         var order = await store.OrderByNumberAsync(ctx.Request.R("number"), ct);
         if (order is null || !long.TryParse(ctx.Request.R("fileId"), out var fileId) || !ShopAccess.May(ctx, order, ctx.Request.Q("t"))) return PluginResult.NotFound();
-        // Only a paid order delivers: an order that is waiting, cancelled or refunded has no download, whatever link somebody holds.
-        if (!OrderStatus.IsPaid(order.Status)) return PluginResult.Text(ctx.T("shop.dl.notPaid"), status: 403);
+        // Only a paid order delivers: an order that is waiting, cancelled or refunded has no download, whatever link somebody holds. One that WAS paid is told so, not "not paid".
+        if (!OrderStatus.IsPaid(order.Status))
+            return PluginResult.Text(ctx.T(order.Status is OrderStatus.Cancelled or OrderStatus.Refunded ? "shop.dl.gone" : "shop.dl.notPaid"), status: 403);
 
         var row = await store.DownloadByHashAsync(RowHash(order.Id, fileId), ct);
         if (row is null || row.Revoked) return PluginResult.NotFound();
@@ -65,10 +72,16 @@ internal static class ShopDownloads
         var file = await store.FileAsync(fileId, ct);
         if (file is null) return PluginResult.NotFound();
 
-        // The administrator looking at a customer's file does not use up the customer's downloads.
-        if (!ctx.User.IsAdmin && !await store.TryCountDownloadAsync(row, ct)) return PluginResult.Text(ctx.T("shop.dl.limit"), status: 410);
         var stream = await ctx.Files.OpenAsync(file.StorageName, ct);
         if (stream is null) { ctx.Log($"Download {order.Number}: Datei {file.StorageName} fehlt"); return PluginResult.NotFound(); }
+        // A download is counted once the file opened (a missing file costs nothing). EVERY request counts, a Range request too: a request that continues further in
+        // cannot be told from one that fetches all but the first byte, and leaving those uncounted let a link fetch the file without end. The administrator
+        // looking at a customer's file does not use up the customer's downloads.
+        if (!ctx.User.IsAdmin && !await store.TryCountDownloadAsync(row, ct))
+        {
+            await stream.DisposeAsync();
+            return PluginResult.Text(ctx.T("shop.dl.limit"), status: 410);
+        }
         await store.AddEventAsync(order.Id, "download", $"Download: {file.FileName}", ctx.User.IsAdmin ? "admin" : "customer", null, ct);
         return PluginResult.FromStream(stream, ContentType(file.FileName), file.FileName).WithHeader("X-Content-Type-Options", "nosniff").WithHeader("Cache-Control", "private, no-store");
     }

@@ -175,12 +175,12 @@ public class ShopCouponTests : IClassFixture<AppFactory>, IAsyncLifetime
         Assert.Single(results, r => r.StatusCode == HttpStatusCode.Redirect);
         var lost = results.Single(r => r.StatusCode != HttpStatusCode.Redirect);
         Assert.Equal((HttpStatusCode)422, lost.StatusCode);
-        Assert.Contains("zu oft eingelöst", Decode(await lost.Content.ReadAsStringAsync()));
+        Assert.Contains("bereits aufgebraucht", Decode(await lost.Content.ReadAsStringAsync()));
         Assert.Equal(1, (await _shop.CouponAsync("EINMALIG")).Used);
         Assert.Equal(1, await _shop.WithContextAsync((_, s) => s.OrdersWithCouponAsync("EINMALIG")));
 
         var third = await CartWithAsync("rennen-gutschein");
-        Assert.Contains("zu oft eingelöst", await _shop.ApplyCouponAsync(third, "EINMALIG"));
+        Assert.Contains("bereits aufgebraucht", await _shop.ApplyCouponAsync(third, "EINMALIG"));
     }
 
     [Fact]

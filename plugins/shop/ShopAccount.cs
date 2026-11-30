@@ -63,14 +63,14 @@ internal static class ShopAccount
         return await ShopPageHost.RunAsync(ctx, "account", new PageView(null, pageTitle, null, values, ctx.RenderPart("account", values)) { NoIndex = true }, default);
     }
 
-    private static async Task<(long Id, string Email)> WhoAsync(IPluginContext ctx, ShopStore store, CancellationToken ct)
+    private static async Task<(long Id, string Email)> WhoAsync(IPluginContext ctx, CancellationToken ct)
     {
         // The account as it is NOW (an address changed by the administrator is not the one in a cookie).
         var account = await ctx.Members.FindAsync(ctx.Member!.Id, ct);
         return (ctx.Member.Id, account?.Email ?? ctx.Member.Email);
     }
 
-    private static string Day(DateTime d) => d.ToLocalTime().ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
+    private static string Day(DateTime d) => ShopTime.Local(d).ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
 
     /// <summary>The empty state of a list of orders: a bag, what the area is for and the way into the shop.</summary>
     private static string EmptyOrders(IPluginContext ctx) =>
@@ -96,7 +96,7 @@ internal static class ShopAccount
         foreach (var i in items.Take(5))
         {
             var img = byId.TryGetValue(i.ProductId, out var p) ? ShopPublic.SafeUrl(p.Image) : "";
-            sb.Append($"<a class=\"th\" href=\"{E(url)}\" title=\"{E(i.DisplayTitle)}\"{(p is not null ? ShopImages.Style(ctx, ShopConfig.From(ctx.Settings), p, ShopImages.Small) : "")}>{(img.Length == 0 && i.DisplayTitle.Length > 0 ? E(i.DisplayTitle[..1].ToUpperInvariant()) : "")}{(i.Qty > 1 ? $"<b>{i.Qty}</b>" : "")}</a>");
+            sb.Append($"<a class=\"th\" href=\"{E(url)}\" title=\"{E(i.DisplayTitle)}\"{(p is not null ? ShopImages.Style(ctx, cfg, p, ShopImages.Small) : "")}>{(img.Length == 0 && i.DisplayTitle.Length > 0 ? E(i.DisplayTitle[..1].ToUpperInvariant()) : "")}{(i.Qty > 1 ? $"<b>{i.Qty}</b>" : "")}</a>");
         }
         if (items.Count > 5) sb.Append($"<a class=\"th more\" href=\"{E(url)}\">+{items.Count - 5}</a>");
         sb.Append("</div><div class=\"what\">");
@@ -117,24 +117,26 @@ internal static class ShopAccount
     {
         var cfg = ShopConfig.From(ctx.Settings);
         var store = new ShopStore(ctx.Data);
-        var (id, email) = await WhoAsync(ctx, store, ct);
-        var orders = (await store.OrdersAsync(memberId: id, email: null, ct: ct)).Items;
-        var open = orders.Count(o => o.Status is OrderStatus.AwaitingPayment or OrderStatus.Paid or OrderStatus.Shipped);
+        var (id, email) = await WhoAsync(ctx, ct);
+        // Only what the page shows: the three newest orders with the number of all, and how many are still under way — never every order of a long-standing customer.
+        var (recent, total) = await store.OrdersAsync(memberId: id, take: 3, ct: ct);
+        var open = total == 0 ? 0 : await ctx.Data.Table("orders").CountAsync(DataQuery.Everything.Eq("member_id", id)
+            .Where("status", DataOp.In, new List<string> { OrderStatus.AwaitingPayment, OrderStatus.Paid, OrderStatus.Shipped }), ct);
         var sb = new StringBuilder();
-        sb.Append($"<div class=\"shop-stats\"><div><span class=\"n\">{orders.Count}</span><span class=\"l\">{E(ctx.T("shop.acc.statOrders"))}</span></div>"
+        sb.Append($"<div class=\"shop-stats\"><div><span class=\"n\">{total}</span><span class=\"l\">{E(ctx.T("shop.acc.statOrders"))}</span></div>"
                   + $"<div><span class=\"n\">{open}</span><span class=\"l\">{E(ctx.T("shop.acc.statOpen"))}</span></div>"
-                  + $"<div><span class=\"n\">{E(orders.Count > 0 ? Day(orders.Max(o => o.CreatedUtc)) : "—")}</span><span class=\"l\">{E(ctx.T("shop.acc.statLast"))}</span></div></div>");
-        if (orders.Count == 0) sb.Append(EmptyOrders(ctx));
+                  + $"<div><span class=\"n\">{E(recent.Count > 0 ? Day(recent.Max(o => o.CreatedUtc)) : "—")}</span><span class=\"l\">{E(ctx.T("shop.acc.statLast"))}</span></div></div>");
+        if (recent.Count == 0) sb.Append(EmptyOrders(ctx));
         else
         {
             sb.Append($"<div class=\"shop-sechead\"><h2>{E(ctx.T("shop.acc.recent"))}</h2><a href=\"/konto/bestellungen\">{E(ctx.T("shop.acc.allOrders"))} →</a></div><div class=\"shop-ocards\">");
-            foreach (var o in orders.Take(3)) sb.Append(await OrderCardAsync(ctx, cfg, store, o, ct));
+            foreach (var o in recent) sb.Append(await OrderCardAsync(ctx, cfg, store, o, ct));
             sb.Append("</div>");
         }
         var addresses = await store.AddressesAsync(id, ct);
         var main = addresses.FirstOrDefault(a => a.IsDefault) ?? addresses.FirstOrDefault();
         sb.Append("<div class=\"shop-accgrid\">");
-        sb.Append($"<div class=\"shop-card-box\"><h2>{Icon("pin")}{E(ctx.T("shop.acc.shipTo"))}</h2>{(main is null ? $"<p class=\"shop-muted\">{E(ctx.T("shop.acc.noAddresses"))}</p>" : $"<strong>{E(main.Label)}</strong><div class=\"shop-pre\">{E(main.Address.Lines())}</div>")}<a href=\"/konto/adressen\">{E(ctx.T("shop.acc.manage"))} →</a></div>");
+        sb.Append($"<div class=\"shop-card-box\"><h2>{Icon("pin")}{E(ctx.T("shop.acc.shipTo"))}</h2>{(main is null ? $"<p class=\"shop-muted\">{E(ctx.T("shop.acc.noAddresses"))}</p>" : $"<strong>{E(main.Label)}</strong><div class=\"shop-pre\">{E(main.Address.Lines(ctx.Locale))}</div>")}<a href=\"/konto/adressen\">{E(ctx.T("shop.acc.manage"))} →</a></div>");
         sb.Append($"<div class=\"shop-card-box\"><h2>{Icon("user")}{E(ctx.T("shop.acc.account"))}</h2><strong>{E(ctx.Member!.DisplayName)}</strong><div class=\"shop-muted\">{E(email)}</div><a href=\"/konto/profil\">{E(ctx.T("shop.acc.editProfile"))} →</a></div></div>");
         return await ShellAsync(ctx, cfg, "home", ctx.T("shop.acc.hello", ctx.Member!.DisplayName), ctx.T("shop.nav.account"), sb.ToString());
     }
@@ -143,10 +145,9 @@ internal static class ShopAccount
     {
         var cfg = ShopConfig.From(ctx.Settings);
         var store = new ShopStore(ctx.Data);
-        var (id, email) = await WhoAsync(ctx, store, ct);
         // Only the orders linked to this account. An order somebody placed as a guest with the same address joins the account when it is CONFIRMED (the host tells the
         // shop), never merely because the address matches — an unconfirmed address proves nothing.
-        var orders = (await store.OrdersAsync(memberId: id, ct: ct)).Items;
+        var orders = await store.OrdersOfMemberAsync(ctx.Member!.Id, ct: ct);
         var sb = new StringBuilder();
         if (orders.Count == 0) sb.Append(EmptyOrders(ctx));
         else
@@ -164,6 +165,8 @@ internal static class ShopAccount
         var store = new ShopStore(ctx.Data);
         var memberId = ctx.Member!.Id;
         string? error = null;
+        // A save that was refused: the form comes back with what was typed (and the same address id), so filling in the missing field edits it instead of adding a copy.
+        ShopStore.SavedAddress? refused = null;
         if (ctx.Request.IsPost)
         {
             switch (ctx.Request.Action)
@@ -178,9 +181,14 @@ internal static class ShopAccount
                 {
                     var f = ctx.Request;
                     long.TryParse(f.F("id"), out var id);
-                    var addr = new Address { Name = f.F("name").Trim(), Line1 = f.F("line1").Trim(), Line2 = f.F("line2").Trim(), Zip = f.F("zip").Trim(), City = f.F("city").Trim(), Country = f.F("country").Trim().ToUpperInvariant(), Phone = f.F("phone").Trim() };
-                    if (!addr.IsComplete || !Countries.Known(addr.Country)) { error = ctx.T("shop.err.address"); break; }
                     if (id > 0 && await store.AddressAsync(id, memberId, ct) is null) return PluginResult.Redirect("/konto/adressen");
+                    var addr = new Address { Name = f.F("name").Trim(), Line1 = f.F("line1").Trim(), Line2 = f.F("line2").Trim(), Zip = f.F("zip").Trim(), City = f.F("city").Trim(), Country = f.F("country").Trim().ToUpperInvariant(), Phone = f.F("phone").Trim() };
+                    if (!addr.IsComplete || !Countries.Known(addr.Country))
+                    {
+                        error = ctx.T("shop.err.address");
+                        refused = new ShopStore.SavedAddress(Math.Max(0, id), memberId, f.F("label").Trim(), addr, f.Form.ContainsKey("is_default"));
+                        break;
+                    }
                     var isFirst = (await store.AddressesAsync(memberId, ct)).Count == 0;
                     await store.SaveAddressAsync(id, memberId, f.F("label").Trim().Length > 0 ? f.F("label").Trim() : addr.Line1, addr, f.Form.ContainsKey("is_default") || isFirst, ct);
                     return PluginResult.Redirect("/konto/adressen");
@@ -190,14 +198,14 @@ internal static class ShopAccount
 
         var all = await store.AddressesAsync(memberId, ct);
         long.TryParse(ctx.Request.Q("edit"), out var editId);
-        var editing = all.FirstOrDefault(a => a.Id == editId);
+        var editing = refused ?? all.FirstOrDefault(a => a.Id == editId);
         var sb = new StringBuilder();
         if (error is not null) sb.Append(Alert(error, "error"));
         if (all.Count == 0) sb.Append($"<div class=\"shop-accempty\">{Icon("pin")}<p class=\"shop-muted\">{E(ctx.T("shop.acc.noAddresses"))}</p></div>");
         sb.Append("<div class=\"shop-addrs\">");
         foreach (var a in all)
         {
-            sb.Append($"<div class=\"shop-addr{(a.IsDefault ? " default" : "")}\"><div class=\"head\"><strong>{E(a.Label)}</strong>{(a.IsDefault ? " <span class=\"shop-badge ok\">" + E(ctx.T("shop.acc.default")) + "</span>" : "")}</div><div class=\"shop-pre\">{E(a.Address.Lines())}</div><div class=\"shop-actions\">");
+            sb.Append($"<div class=\"shop-addr{(a.IsDefault ? " default" : "")}\"><div class=\"head\"><strong>{E(a.Label)}</strong>{(a.IsDefault ? " <span class=\"shop-badge ok\">" + E(ctx.T("shop.acc.default")) + "</span>" : "")}</div><div class=\"shop-pre\">{E(a.Address.Lines(ctx.Locale))}</div><div class=\"shop-actions\">");
             sb.Append($"<a class=\"shop-btn ghost\" href=\"/konto/adressen?edit={Intl(a.Id)}\">{E(ctx.T("shop.acc.edit"))}</a>");
             if (!a.IsDefault) sb.Append($"<form method=\"post\" action=\"/konto/adressen\">{Csrf(ctx)}<input type=\"hidden\" name=\"action\" value=\"default\"><input type=\"hidden\" name=\"id\" value=\"{Intl(a.Id)}\"><button class=\"shop-btn ghost\" type=\"submit\">{E(ctx.T("shop.acc.makeDefault"))}</button></form>");
             sb.Append($"<form method=\"post\" action=\"/konto/adressen\" data-confirm=\"{E(ctx.T("shop.acc.deleteAddressConfirm"))}\">{Csrf(ctx)}<input type=\"hidden\" name=\"action\" value=\"delete\"><input type=\"hidden\" name=\"id\" value=\"{Intl(a.Id)}\"><button class=\"shop-btn ghost\" type=\"submit\">{E(ctx.T("shop.acc.delete"))}</button></form></div></div>");
@@ -205,7 +213,7 @@ internal static class ShopAccount
         sb.Append("</div>");
 
         var cur = editing?.Address ?? new Address { Country = "DE" };
-        sb.Append($"<div class=\"shop-card-box shop-accform\"><h2>{E(ctx.T(editing is null ? "shop.acc.newAddress" : "shop.acc.editAddress"))}</h2><form method=\"post\" action=\"/konto/adressen\" class=\"shop-form\">{Csrf(ctx)}<input type=\"hidden\" name=\"action\" value=\"save\"><input type=\"hidden\" name=\"id\" value=\"{Intl(editing?.Id ?? 0)}\">");
+        sb.Append($"<div class=\"shop-card-box shop-accform\"><h2>{E(ctx.T(editing is null || editing.Id == 0 ? "shop.acc.newAddress" : "shop.acc.editAddress"))}</h2><form method=\"post\" action=\"/konto/adressen\" class=\"shop-form\">{Csrf(ctx)}<input type=\"hidden\" name=\"action\" value=\"save\"><input type=\"hidden\" name=\"id\" value=\"{Intl(editing?.Id ?? 0)}\">");
         sb.Append($"<div><label>{E(ctx.T("shop.acc.label"))}</label><input type=\"text\" name=\"label\" value=\"{E(editing?.Label ?? "")}\"></div>");
         sb.Append($"<div><label>{E(ctx.T("shop.fullName"))}</label><input type=\"text\" name=\"name\" value=\"{E(cur.Name)}\"></div>");
         sb.Append($"<div><label>{E(ctx.T("shop.street"))}</label><input type=\"text\" name=\"line1\" value=\"{E(cur.Line1)}\"></div><div><label>{E(ctx.T("shop.street2"))}</label><input type=\"text\" name=\"line2\" value=\"{E(cur.Line2)}\"></div>");
@@ -256,11 +264,12 @@ internal static class ShopAccount
         return await ShellAsync(ctx, cfg, "profile", ctx.T("shop.acc.profile"), ctx.T("shop.acc.profile"), sb.ToString());
     }
 
-    /// <summary>What the shop holds about a customer, as JSON — the data-protection export (<c>/konto/export</c> and the host's export of an account).</summary>
-    public static async Task<JsonObject> ExportAsync(ShopStore store, long memberId, string email, CancellationToken ct = default)
+    /// <summary>What the shop holds about a customer, as JSON — the data-protection export (<c>/konto/export</c> and the host's export of an account): saved addresses,
+    /// the orders linked to the account with everything stored on them, the withdrawals declared from the account, and the address a cart reminder would go to.</summary>
+    public static async Task<JsonObject> ExportAsync(ShopStore store, long memberId, CancellationToken ct = default)
     {
         var addresses = await store.AddressesAsync(memberId, ct);
-        var orders = (await store.OrdersAsync(memberId: memberId, ct: ct)).Items;
+        var orders = await store.OrdersOfMemberAsync(memberId, ct: ct);
         var o = new JsonObject
         {
             ["addresses"] = new JsonArray(addresses.Select(a => (JsonNode)new JsonObject
@@ -276,21 +285,27 @@ internal static class ShopAccount
             list.Add(new JsonObject
             {
                 ["number"] = order.Number, ["date"] = order.CreatedUtc.ToString("o", CultureInfo.InvariantCulture), ["status"] = order.Status, ["total_cents"] = order.TotalCents, ["currency"] = order.Currency,
-                ["email"] = order.Email, ["billing"] = order.Billing.Lines(), ["shipping"] = order.Shipping.Lines(), ["invoice"] = order.InvoiceNumber,
-                ["coupon"] = order.CouponCode, ["discount_cents"] = order.DiscountCents,
+                ["email"] = order.Email, ["phone"] = order.Phone, ["billing"] = order.Billing.Lines(), ["shipping"] = order.Shipping.Lines(), ["invoice"] = order.InvoiceNumber,
+                ["coupon"] = order.CouponCode, ["discount_cents"] = order.DiscountCents, ["note"] = order.Note, ["shipping_method"] = order.ShippingMethod,
+                ["payment_method"] = order.PaymentProvider, ["tracking"] = order.Tracking, ["carrier"] = order.Carrier,
                 ["credit_notes"] = new JsonArray((await store.CreditNotesOfOrderAsync(order.Id, ct)).Select(c => (JsonNode)new JsonObject { ["number"] = c.Number, ["amount_cents"] = c.AmountCents, ["date"] = c.IssuedUtc.ToString("o", CultureInfo.InvariantCulture) }).ToArray()),
                 ["items"] = new JsonArray(items.Select(i => (JsonNode)new JsonObject { ["title"] = i.DisplayTitle, ["qty"] = i.Qty, ["line_cents"] = i.LineCents }).ToArray())
             });
         }
         o["orders"] = list;
+        o["withdrawals"] = new JsonArray((await store.WithdrawalsOfMemberAsync(memberId, ct)).Select(w => (JsonNode)new JsonObject
+        {
+            ["number"] = w.Number, ["date"] = w.CreatedUtc.ToString("o", CultureInfo.InvariantCulture), ["order"] = w.OrderNumber, ["name"] = w.Name, ["email"] = w.Email,
+            ["what"] = w.What, ["message"] = w.Message, ["status"] = w.Status
+        }).ToArray());
+        o["cart_reminders"] = new JsonArray((await store.CartReminderAddressesOfMemberAsync(memberId, ct)).Select(e => (JsonNode)JsonValue.Create(e)!).ToArray());
         return o;
     }
 
     public static async Task<PluginResult> ExportDownloadAsync(IPluginContext ctx, CancellationToken ct)
     {
         var store = new ShopStore(ctx.Data);
-        var (id, email) = await WhoAsync(ctx, store, ct);
-        var json = (await ExportAsync(store, id, email, ct)).ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        var json = (await ExportAsync(store, ctx.Member!.Id, ct)).ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         return PluginResult.File(Encoding.UTF8.GetBytes(json), "application/json", "meine-daten.json").WithHeader("Cache-Control", "private, no-store");
     }
 }

@@ -46,7 +46,7 @@ internal static class ShopAdminAttributes
         var store = new ShopStore(ctx.Data);
         long.TryParse(ctx.Request.R("id"), out var id);
         var current = await store.AttributeAsync(id, ct);
-        if (id > 0 && current is null) return PluginResult.Redirect($"{Section}/attributes");
+        if (id > 0 && current is null) return PluginResult.Redirect($"{Section}/attributes", ctx.T("shop.adm.notFound"), true);
         current ??= new ShopAttribute();
         var cats = await store.CategoriesAsync(ct);
         string? error = null;

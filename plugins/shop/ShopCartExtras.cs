@@ -67,24 +67,27 @@ internal static partial class ShopPublic
         return offered.FirstOrDefault() ?? "";
     }
 
-    /// <summary>How much more the goods must cost for the nearest free-shipping threshold of a rate that serves this country and weight; 0 when shipping is free already or no threshold applies.</summary>
+    /// <summary>How much more the goods must cost for the nearest free-shipping threshold of a DELIVERY rate that serves this country and weight; 0 when shipping is free already, no
+    /// threshold applies, or the cart is collected (nothing is shipped, so nothing becomes free — and a pickup rate is no shipping for the others either).</summary>
     internal static long UntilFreeShipping(IReadOnlyList<ShippingRate> rates, string country, PricedCart cart) =>
-        rates.Where(r => r.Active && r.Covers(country) && r.FreeFromCents > cart.SubtotalCents && (r.MaxWeightGrams <= 0 || cart.WeightGrams <= r.MaxWeightGrams))
+        cart.PickupOnly ? 0 : rates.Where(r => r.Active && !r.Pickup && r.Covers(country) && r.FreeFromCents > cart.SubtotalCents && (r.MaxWeightGrams <= 0 || cart.WeightGrams <= r.MaxWeightGrams))
             .Select(r => r.FreeFromCents - cart.SubtotalCents).DefaultIfEmpty(0).Min();
 
     /// <summary>
     /// "Versand schätzen" in the cart: pick a country, see what each way of shipping costs there and what the order would come to — before the checkout asks for an address. The page is a plain GET
-    /// (<c>?ship=AT</c>), so it works without script and can be linked; nothing is stored. The price is the one the checkout will charge: the same rates, the same tax rule for that country.
+    /// (<c>?ship=AT</c>), so it works without script and can be linked; nothing is stored. The price is the one the checkout will charge: <paramref name="untaxed"/> (the cart as priced, before
+    /// its coupon) goes through the checkout's own chain for that country — tax, the cart's coupon, shipping — and the total is the one of the delivery the checkout preselects.
     /// </summary>
-    internal static async Task<string> ShippingEstimateAsync(IPluginContext ctx, ShopConfig cfg, ShopStore store, PricedCart priced, CancellationToken ct)
+    internal static async Task<string> ShippingEstimateAsync(IPluginContext ctx, ShopConfig cfg, ShopStore store, PricedCart untaxed, string couponCode, CancellationToken ct)
     {
-        if (!priced.NeedsShipping) return "";
+        if (!untaxed.NeedsShipping) return "";
         var rates = await store.RatesAsync(true, ct);
         var offered = EstimateCountries(rates);
         var country = EstimateCountry(ctx.Request.Q("ship"), cfg.HomeCountry, offered);
         if (country.Length == 0) return "";
-        var forCountry = ShopTax.Apply(priced, cfg, country, country);
-        var options = ShopOrders.ShippingOptions(rates, country, forCountry);
+        var chain = await ShopOrders.ChainAsync(ctx, cfg, store, untaxed, rates, country, country, couponCode, ctx.Member?.Email ?? "", 0, ct);
+        var forCountry = chain.Cart;
+        var options = chain.Options;
         var sb = new StringBuilder("<div class=\"shop-est\"><form method=\"get\" action=\"/shop/cart\" class=\"shop-est-form\">");
         sb.Append($"<label for=\"shop-est-country\">{E(ctx.T("shop.est.title"))}</label><select id=\"shop-est-country\" name=\"ship\" onchange=\"this.form.submit()\">");
         foreach (var c in offered) sb.Append($"<option value=\"{E(c)}\"{(c == country ? " selected" : "")}>{E(Countries.Name(c, ctx.Locale))}</option>");
@@ -95,13 +98,14 @@ internal static partial class ShopPublic
             sb.Append("<ul class=\"shop-est-list\">");
             foreach (var o in options) sb.Append($"<li><span>{E(o.Rate.Name)}</span><span>{E(o.PriceCents == 0 ? ctx.T("shop.pay.free") : M(ctx, cfg, o.PriceCents))}</span></li>");
             sb.Append("</ul>");
-            var cheapest = options[0];
+            // The rate the checkout preselects (the cheapest DELIVERY — a free pickup would make every estimate look free), not simply the cheapest option.
+            var preselected = chain.Chosen ?? options[0];
             if (!forCountry.FreeShipping)
             {
-                var total = ShopOrders.Compute(forCountry, cheapest, cfg).Total;
+                var total = ShopOrders.Compute(forCountry, preselected, cfg).Total;
                 sb.Append($"<p class=\"shop-est-total\"><span>{E(ctx.T("shop.est.total"))}</span><strong>{E(M(ctx, cfg, total))}</strong></p>");
             }
-            if (!forCountry.FreeShipping && UntilFreeShipping(rates, country, forCountry) is > 0 and var missing)
+            if (!forCountry.FreeShipping && preselected.PriceCents > 0 && UntilFreeShipping(rates, country, forCountry) is > 0 and var missing)
                 sb.Append($"<p class=\"shop-small\">{E(ctx.T("shop.est.untilFree", M(ctx, cfg, missing)))}</p>");
         }
         sb.Append($"<p class=\"shop-small shop-muted\">{E(ctx.T("shop.est.note"))}</p></div>");

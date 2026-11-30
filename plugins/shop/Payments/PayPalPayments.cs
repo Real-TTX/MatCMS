@@ -104,7 +104,7 @@ internal static class PayPalPayments
 
     /// <summary>
     /// Settles an order with PayPal: if its PayPal order is approved the payment is captured, and a captured payment pays the order. Safe to call any number of times — the
-    /// capture request carries a fixed key, a COMPLETED order is only read, and paying is idempotent.
+    /// capture request carries a key fixed per PayPal order, a COMPLETED order is only read, and paying is idempotent.
     /// </summary>
     public static async Task CaptureAsync(IPluginContext ctx, ShopConfig cfg, Order order, CancellationToken ct = default)
     {
@@ -116,7 +116,8 @@ internal static class PayPalPayments
         {
             var state = await client.GetAsync(path, ct);
             var status = state["status"]?.GetValue<string>() ?? "";
-            if (status == "APPROVED") state = await client.PostAsync(path + "/capture", new JsonObject(), "capture-" + order.Number, ct);
+            // The key names the PayPal ORDER, not ours: after "pay again" a new PayPal order is captured, and PayPal would answer the first attempt's key from that attempt.
+            if (status == "APPROVED") state = await client.PostAsync(path + "/capture", new JsonObject(), "capture-" + order.PaymentRef, ct);
             else if (status != "COMPLETED") return;                                                    // not approved (yet): nothing to take
             await ApplyOrderAsync(ctx, cfg, store, order, state, ct);
         }
@@ -156,8 +157,9 @@ internal static class PayPalPayments
         }
         else if (status is "PENDING" or "")
         {
-            // A payment that settles later (an e-check): hold the goods for as long as that takes.
-            if (order.Status == OrderStatus.AwaitingPayment)
+            // A payment that settles later (an e-check): hold the goods for as long as that takes — once. PayPal is asked again by every run of the upkeep job and answers
+            // the same pending capture; pushing the hold on each time meant it never ran out.
+            if (order.Status == OrderStatus.AwaitingPayment && !Payments.HeldFor(order, id))
             {
                 await store.UpdateOrderAsync(order.Id, new Dictionary<string, object?> { ["reserved_until"] = DateTime.UtcNow.AddDays(7), ["payment_intent"] = id }, ct);
                 await store.AddEventAsync(order.Id, "payment", "PayPal: Zahlung wurde veranlasst, das Geld ist noch nicht da", "paypal", null, ct);

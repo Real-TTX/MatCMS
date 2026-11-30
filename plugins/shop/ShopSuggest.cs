@@ -87,14 +87,25 @@ internal static class ShopSuggest
         if (q.Length < 2 || !cfg.ShowSearch) return Json(answer);
         var store = ShopStore.Public(ctx);
         var found = (await store.FindProductsAsync(new ProductQuery { Search = q, SearchIn = cfg.SearchIn, SearchFields = cfg.SearchFields, Sort = "", Take = MaxProducts }, ct)).Items;
+        // The price as the product's card says it ("ab 15 €" with variants), not the bare base price.
+        var variants = (await store.VariantsOfAsync(found.Select(p => p.Id), ct)).Where(v => v.Active).GroupBy(v => v.ProductId).ToDictionary(g => g.Key, g => g.ToList());
         var products = (JsonArray)answer["products"]!;
         foreach (var p in found)
-            products.Add(new JsonObject { ["title"] = p.Title, ["url"] = ShopUrls.Product(p.Slug), ["image"] = ShopImages.Url(ctx, p.Image, ShopImages.Small), ["price"] = ShopPublic.M(ctx, cfg, p.PriceCents) });
-        var cats = await store.CategoriesAsync(ct);
-        var (counts, _) = await store.FacetsAsync(ct);
+            products.Add(new JsonObject
+            {
+                ["title"] = p.Title, ["url"] = ShopUrls.Product(p.Slug), ["image"] = ShopImages.Url(ctx, p.Image, ShopImages.Small),
+                ["price"] = ShopPublic.PriceText(ctx, cfg, p, variants.TryGetValue(p.Id, out var vs) ? vs : new List<Variant>())
+            });
+        // Only a category whose name holds the words is offered, and only while something in it can be bought. The counts read every product, and this runs at
+        // every keystroke: they are asked for only when a name matched at all.
+        var named = (await store.CategoriesAsync(ct)).Where(c => c.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase)).ToList();
         var categories = (JsonArray)answer["categories"]!;
-        foreach (var c in cats.Where(c => counts.ContainsKey(c.Slug) && c.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase)).Take(MaxCategories))
-            categories.Add(new JsonObject { ["name"] = c.Name, ["url"] = ShopUrls.Category(c.Slug) });
+        if (named.Count > 0)
+        {
+            var (counts, _) = await store.FacetsAsync(ct);
+            foreach (var c in named.Where(c => counts.ContainsKey(c.Slug)).Take(MaxCategories))
+                categories.Add(new JsonObject { ["name"] = c.Name, ["url"] = ShopUrls.Category(c.Slug) });
+        }
         if (products.Count == 0 && categories.Count == 0 && DidYouMean(q, await VocabularyAsync(store, ct)) is { } fix) answer["didYouMean"] = fix;
         return Json(answer);
     }
@@ -103,8 +114,10 @@ internal static class ShopSuggest
 
     /// <summary>The script. Idempotent (a flag on window), so each search box may carry it.</summary>
     public const string Script = "<script>(function(){if(window.__shopSuggest)return;window.__shopSuggest=1;"
-        + "function path(f){try{return new URL(f.action,location.href).pathname}catch(e){return ''}}"
-        + "function attach(input){if(input.__sg||path(input.form)!=='/shop')return;input.__sg=1;var box=null,items=[],cur=-1,timer=0,seq=0;input.setAttribute('autocomplete','off');input.setAttribute('role','combobox');input.setAttribute('aria-expanded','false');"
+        // A box searches the shop when its form goes to the catalogue: /shop, or a category's page (its own search box stays in the category) — also in the page's
+        // language (/en/shop), and then the suggestions are asked for in that language too.
+        + "function path(f){try{return new URL(f.action,location.href).pathname}catch(e){return ''}}function shop(p){return /^(\\/[a-z]{2})?\\/shop(\\/categories\\/[^\\/]+)?$/.test(p)}function pre(f){var m=/^\\/[a-z]{2}(?=\\/shop)/.exec(path(f));return m?m[0]:''}"
+        + "function attach(input){if(input.__sg||!input.form||!shop(path(input.form)))return;input.__sg=1;var box=null,items=[],cur=-1,timer=0,seq=0;input.setAttribute('autocomplete','off');input.setAttribute('role','combobox');input.setAttribute('aria-expanded','false');"
         + "var host=input.closest('.shop-find,.shop-searchbar,.mat-search')||input.parentNode;"
         + "function close(){if(box){box.remove();box=null}items=[];cur=-1;input.setAttribute('aria-expanded','false')}"
         // FIXED to the window, placed under the box on every scroll: a search box in a sticky header stays where it is while the page moves, and a list placed in
@@ -120,7 +133,7 @@ internal static class ShopSuggest
         + "place();box.addEventListener('mousedown',function(e){e.preventDefault()});"
         + "document.body.appendChild(box);items=[].slice.call(box.querySelectorAll('a'));input.setAttribute('aria-expanded','true')}"
         + "function mark(i){items.forEach(function(x){x.classList.remove('on')});cur=i;if(i>=0&&items[i]){items[i].classList.add('on');items[i].scrollIntoView({block:'nearest'})}}"
-        + "function ask(){var q=input.value.trim();if(q.length<2){close();return}var n=++seq;fetch('/shop/suggest?q='+encodeURIComponent(q),{credentials:'same-origin'}).then(function(r){return r.ok?r.json():null}).then(function(d){if(n===seq&&input.value.trim()===q)draw(d)}).catch(function(){})}"
+        + "function ask(){var q=input.value.trim();if(q.length<2){close();return}var n=++seq;fetch(pre(input.form)+'/shop/suggest?q='+encodeURIComponent(q),{credentials:'same-origin'}).then(function(r){return r.ok?r.json():null}).then(function(d){if(n===seq&&input.value.trim()===q)draw(d)}).catch(function(){})}"
         + "input.addEventListener('input',function(){clearTimeout(timer);timer=setTimeout(ask,180)});"
         + "input.addEventListener('keydown',function(e){if(!box)return;if(e.key==='ArrowDown'){e.preventDefault();mark((cur+1)%items.length)}else if(e.key==='ArrowUp'){e.preventDefault();mark((cur-1+items.length)%items.length)}else if(e.key==='Escape'){close()}else if(e.key==='Enter'&&cur>=0){e.preventDefault();location.href=items[cur].href}});"
         + "document.addEventListener('click',function(e){if(box&&!host.contains(e.target)&&!box.contains(e.target))close()});window.addEventListener('resize',later);window.addEventListener('scroll',later,{passive:true,capture:true});input.addEventListener('blur',function(){setTimeout(function(){if(!host.contains(document.activeElement))close()},150)})}"

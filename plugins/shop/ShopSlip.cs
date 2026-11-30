@@ -34,7 +34,7 @@ internal static class ShopSlip
         if (ShopPublic.SafeUrl(cfg.SellerLogo).Length > 0) sb.Append("<img class=\"logo\" src=\"").Append(E(ShopPublic.SafeUrl(cfg.SellerLogo))).Append("\" alt=\"").Append(E(cfg.SellerName)).Append("\">");
         sb.Append("<h1>").Append(E(L("Lieferschein", "Packing slip"))).Append("</h1>");
         sb.Append("<div>").Append(E(L("Bestellnummer: ", "Order number: "))).Append("<strong>").Append(E(order.Number)).Append("</strong></div>");
-        sb.Append("<div>").Append(E(L("Bestelldatum: ", "Order date: "))).Append(order.CreatedUtc.ToLocalTime().ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)).Append("</div>");
+        sb.Append("<div>").Append(E(L("Bestelldatum: ", "Order date: "))).Append(ShopTime.Local(order.CreatedUtc).ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)).Append("</div>");
         if (order.ShippingMethod.Length > 0) sb.Append("<div class=\"muted\">").Append(E(L("Versandart: ", "Shipping: "))).Append(E(order.ShippingMethod)).Append("</div>");
         sb.Append("</div><div style=\"text-align:right\">");
         if (cfg.SellerName.Length > 0) sb.Append("<strong>").Append(E(cfg.SellerName)).Append("</strong><br>");

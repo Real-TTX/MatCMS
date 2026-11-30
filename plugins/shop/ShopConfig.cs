@@ -223,6 +223,16 @@ internal sealed record ShopConfig
         return u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || u.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? u : "";
     }
 
+    /// <summary>The defaults of the brand settings, in German as they are stored when nobody changed them. A page in another language shows its own words
+    /// while the value is still this one (<see cref="ShopBrands.InPageLanguage"/>) — so these must stay exactly what <see cref="Declare"/> gives.</summary>
+    private const string DefaultFeaturedBadge = "Premium-Partner", DefaultFeaturedHeading = "Unsere Premium-Partner";
+
+    /// <summary>The German default of a setting that has words for a default (null for any other setting).</summary>
+    internal static string? GermanDefault(string key) => key switch
+    {
+        Keys.BrandFeaturedBadge => DefaultFeaturedBadge, Keys.BrandFeaturedHeading => DefaultFeaturedHeading, _ => null
+    };
+
     /// <summary>The settings the shop declares, in the order and groups the form shows them.</summary>
     public static void Declare(ISettingsBuilder s)
     {
@@ -304,8 +314,8 @@ internal sealed record ShopConfig
         s.Add(new SettingSpec(Keys.WithdrawIntro, "set.withdrawIntro", SettingKind.TextArea) { Group = "set.groupWithdraw", Help = "set.withdrawIntroHelp" });
         s.Add(new SettingSpec(Keys.ReturnAddress, "set.returnAddress", SettingKind.TextArea) { Help = "set.returnAddressHelp" });
         s.Add(new SettingSpec(Keys.ReturnInfo, "set.returnInfo", SettingKind.TextArea) { Help = "set.returnInfoHelp" });
-        s.Add(new SettingSpec(Keys.BrandFeaturedBadge, "set.brandFeaturedBadge") { Group = "set.groupBrands", Default = "Premium-Partner", Help = "set.brandFeaturedBadgeHelp" });
-        s.Add(new SettingSpec(Keys.BrandFeaturedHeading, "set.brandFeaturedHeading") { Default = "Unsere Premium-Partner", Help = "set.brandFeaturedHeadingHelp" });
+        s.Add(new SettingSpec(Keys.BrandFeaturedBadge, "set.brandFeaturedBadge") { Group = "set.groupBrands", Default = DefaultFeaturedBadge, Help = "set.brandFeaturedBadgeHelp" });
+        s.Add(new SettingSpec(Keys.BrandFeaturedHeading, "set.brandFeaturedHeading") { Default = DefaultFeaturedHeading, Help = "set.brandFeaturedHeadingHelp" });
         s.Add(new SettingSpec(Keys.ImageFocus, "set.imageFocus", SettingKind.Choice)
         {
             Group = "set.groupImages", Default = "50% 50%", Help = "set.imageFocusHelp",

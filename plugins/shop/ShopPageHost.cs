@@ -29,6 +29,8 @@ internal static class ShopPageHost
         var values = new Dictionary<string, string>(view.Values);
         if (!values.ContainsKey("nav_html")) values["nav_html"] = await ShopHtml.NavAsync(ctx);
         var blocks = await ctx.RenderPageAsync(role, new PageScope(values, ShopPageRoles.HtmlNames(role)), ct);
-        return await ShopHtml.PageAsync(ctx, cfg, view.Title, (blocks ?? view.Fallback) + view.Tail, view.Description, view.Status, view.NoIndex, blocks: blocks is not null, meta: view.Meta);
+        var page = await ShopHtml.PageAsync(ctx, cfg, view.Title, (blocks ?? view.Fallback) + view.Tail, view.Description, view.Status, view.NoIndex, blocks: blocks is not null, meta: view.Meta);
+        // The site's layout writes a plugin's head entries as <meta property="…">, which search engines do not read as robots; the header is what they honour.
+        return view.NoIndex ? page.WithHeader("X-Robots-Tag", "noindex") : page;
     }
 }

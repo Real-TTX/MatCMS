@@ -77,7 +77,8 @@ internal static class ShopAdminBrands
             brands.Select(x =>
             {
                 var logo = ShopImages.Url(ctx, x.Logo, ShopImages.Small);
-                var thumb = logo.Length > 0 ? $"<span class=\"ui-thumb\" style=\"background:#fff url('{E(logo)}') center/contain no-repeat\"></span>" : "<span class=\"ui-thumb empty\"><i class=\"ti ti-award\"></i></span>";
+                // Only the picture and its fit: the tile's colour stays the admin's own (a fixed white was a bright block in dark mode).
+                var thumb = logo.Length > 0 ? $"<span class=\"ui-thumb\" style=\"background-image:url('{E(logo)}');background-size:contain\"></span>" : "<span class=\"ui-thumb empty\"><i class=\"ti ti-award\"></i></span>";
                 var summary = x.Summary.Length > 90 ? x.Summary[..90] + "…" : x.Summary;
                 var cell = $"<div class=\"ui-media-cell\">{thumb}<div><a href=\"{BrandUrl(x.Id)}\"><strong>{E(x.Name)}</strong></a><div class=\"muted\">{E(x.Slug)}{(summary.Length > 0 ? " · " + E(summary) : "")}</div></div></div>";
                 return Ui.RowFor($"{x.Name} {x.Slug} {x.Summary}",
@@ -111,7 +112,7 @@ internal static class ShopAdminBrands
         var store = new ShopStore(ctx.Data);
         long.TryParse(ctx.Request.R("id"), out var id);
         var current = await store.BrandAsync(id, ct);
-        if (id > 0 && current is null) return PluginResult.Redirect($"{Section}/brands");
+        if (id > 0 && current is null) return PluginResult.Redirect($"{Section}/brands", ctx.T("shop.adm.notFound"), true);
         current ??= new Brand { Active = true, Sort = (await store.BrandsAsync(false, ct)).Count };
         string? error = null;
 

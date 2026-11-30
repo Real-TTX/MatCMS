@@ -36,8 +36,11 @@ internal static class ShopExport
     public static async Task<byte[]> ItemsAsync(ShopStore store, Format f, DateOnly? from, DateOnly? to, string? status, CancellationToken ct)
     {
         var rows = new List<List<string>> { new() { "Bestellnummer", "Datum", "Status", "Artikel", "Variante", "Art.-Nr.", "Menge", "Einzelpreis", "Steuersatz %", "Rabatt", "Steuer", "Zeilensumme", "Währung" } };
-        foreach (var o in await OrdersOfAsync(store, from, to, status, ct))
-            foreach (var i in await store.ItemsAsync(o.Id, ct))
+        var orders = await OrdersOfAsync(store, from, to, status, ct);
+        // The lines of all orders in a few queries — one query per order was thousands for a year's file.
+        var lines = await store.ItemsOfOrdersAsync(orders.Select(o => o.Id), ct);
+        foreach (var o in orders)
+            foreach (var i in lines.TryGetValue(o.Id, out var items) ? items : new List<OrderItem>())
                 rows.Add(new List<string>
                 {
                     Text(o.Number, f), Date(o.CreatedUtc), Text(o.Status, f), Text(i.Title, f), Text(i.VariantTitle, f), Text(i.Sku, f), Number(i.Qty), Money(i.UnitCents, f), Percent(i.TaxBp, f), Money(i.DiscountCents, f), Money(i.TaxCents, f), Money(i.NetOfDiscountCents, f), Text(o.Currency, f)
@@ -45,10 +48,12 @@ internal static class ShopExport
         return Document(rows, f);
     }
 
+    /// <summary>The orders of the period, oldest first. The period is German calendar days (both ends included), a condition of the query — not every order loaded and filtered in memory.</summary>
     private static async Task<IReadOnlyList<Order>> OrdersOfAsync(ShopStore store, DateOnly? from, DateOnly? to, string? status, CancellationToken ct)
     {
-        var all = (await store.OrdersAsync(OrderStatus.All.Contains(status ?? "") ? status : null, take: 0, ct: ct)).Items;
-        return all.Where(o => { var d = DateOnly.FromDateTime(o.CreatedUtc.ToLocalTime()); return (from is null || d >= from) && (to is null || d <= to); }).OrderBy(o => o.CreatedUtc).ToList();
+        var (all, _) = await store.OrdersAsync(OrderStatus.All.Contains(status ?? "") ? status : null, take: 0, ct: ct,
+            sinceUtc: from is { } f ? ShopArgs.DayStartUtc(f) : null, untilUtc: to is { } t ? ShopArgs.DayStartUtc(t.AddDays(1)) : null);
+        return all.OrderBy(o => o.CreatedUtc).ToList();
     }
 
     public static async Task<byte[]> CustomersAsync(ShopStore store, ShopConfig cfg, Format f, CancellationToken ct)
@@ -90,9 +95,9 @@ internal static class ShopExport
     public static async Task<byte[]> VariantsAsync(ShopStore store, Format f, CancellationToken ct)
     {
         var rows = new List<List<string>> { VariantColumns.Select(c => c).ToList() };
-        var products = (await store.ProductsAsync(false, ct: ct)).Items;
-        foreach (var v in await store.VariantsOfAsync(products.Select(p => p.Id), ct))
-            if (v.Active && products.FirstOrDefault(p => p.Id == v.ProductId) is { } p)
+        var products = (await store.ProductsAsync(false, ct: ct)).Items.ToDictionary(p => p.Id);
+        foreach (var v in await store.VariantsOfAsync(products.Keys, ct))
+            if (v.Active && products.TryGetValue(v.ProductId, out var p))
                 rows.Add(new List<string> { Text(p.Slug, f), Text(v.Name, f), v.PriceDeltaCents == 0 ? "" : Money(v.PriceDeltaCents, f), v.TrackStock ? Number(v.Stock) : "", Text(v.Sku, f), Text(v.Image, f) });
         return Document(rows, f);
     }
@@ -132,65 +137,101 @@ internal static class ShopExport
     /// an empty cell clears an optional field — and an unknown one is created. A category that does not exist is created at the top level. With <paramref name="dryRun"/> nothing is saved: the report says
     /// what would happen, row by row.
     /// </summary>
+    /// <summary>The surcharges a variants file sets: (product slug, variant name in lower case) → cents. Rows without a readable surcharge are left out.</summary>
+    private static Dictionary<(string Slug, string Name), long> VariantDeltasOf(string? variantsCsv)
+    {
+        var result = new Dictionary<(string, string), long>();
+        if (string.IsNullOrWhiteSpace(variantsCsv)) return result;
+        var vt = ShopCsv.Parse(variantsCsv, out _);
+        if (vt.Count < 2) return result;
+        var vh = vt[0].Select(h => VariantAliases.TryGetValue(h.Trim(), out var c) ? c : "").ToArray();
+        int pi = Array.IndexOf(vh, "product"), ni = Array.IndexOf(vh, "name"), di = Array.IndexOf(vh, "delta");
+        if (pi < 0 || ni < 0 || di < 0) return result;
+        foreach (var row in vt.Skip(1))
+        {
+            string Cell(int i) => i < row.Length ? ShopCsv.Unguard(row[i].Trim()).Trim() : "";
+            if (Cell(di).Length > 0 && Money.TryParse(Cell(di).TrimStart('+'), out var delta)) result[(PluginText.Slugify(Cell(pi)), Cell(ni).ToLowerInvariant())] = delta;
+        }
+        return result;
+    }
+
     public static async Task<ImportReport> ImportProductsAsync(IPluginContext ctx, ShopStore store, ShopConfig cfg, string? productsCsv, string? variantsCsv, bool dryRun, CancellationToken ct)
     {
         var lines = new List<ImportLine>(); var ignored = new List<string>();
         int created = 0, updated = 0, skipped = 0, catsMade = 0;
         var cats = (await store.CategoriesAsync(ct)).ToList();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // The article numbers this file gives out: in a dry run nothing is saved, so a second row with the same new number would not see the first one in the database.
+        var skusOfFile = new Dictionary<string, string>(StringComparer.Ordinal);
+        // The surcharges the variants file of the same import sets, by product and variant name: a product row that lowers the price is checked against THEM —
+        // the file may lower a variant's discount in the same go (the variants file is read after the products).
+        var deltasOfFile = VariantDeltasOf(variantsCsv);
 
         if (!string.IsNullOrWhiteSpace(productsCsv))
         {
             var table = ShopCsv.Parse(productsCsv, out _);
-            if (table.Count < 2) return new ImportReport(dryRun, 0, 0, 0, 0, lines, ignored, "Die Datei enthält keine Zeilen unter der Kopfzeile.");
-            if (table.Count - 1 > MaxImportRows) return new ImportReport(dryRun, 0, 0, 0, 0, lines, ignored, $"Mehr als {MaxImportRows} Zeilen sind nicht möglich.");
+            if (table.Count < 2) return new ImportReport(dryRun, 0, 0, 0, 0, lines, ignored, ctx.T("shop.imp.noRows"));
+            if (table.Count - 1 > MaxImportRows) return new ImportReport(dryRun, 0, 0, 0, 0, lines, ignored, ctx.T("shop.imp.tooMany", MaxImportRows));
             var header = table[0].Select(h => Aliases.TryGetValue(h.Trim(), out var c) ? c : "").ToArray();
             foreach (var (h, i) in table[0].Select((h, i) => (h, i))) if (header[i].Length == 0 && h.Trim().Length > 0) ignored.Add(h.Trim());
-            if (!header.Contains("title") && !header.Contains("slug")) return new ImportReport(dryRun, 0, 0, 0, 0, lines, ignored, "Die Kopfzeile braucht eine Spalte „title“ (Titel) oder „slug“ (Adresse).");
-            if (header.Count(h => h == "price") == 0) ignored.Add("(keine Preis-Spalte: neue Produkte können so nicht angelegt werden)");
+            if (!header.Contains("title") && !header.Contains("slug")) return new ImportReport(dryRun, 0, 0, 0, 0, lines, ignored, ctx.T("shop.imp.needTitle"));
+            if (header.Count(h => h == "price") == 0) ignored.Add(ctx.T("shop.imp.noPriceCol"));
 
             for (var r = 1; r < table.Count; r++)
             {
                 var row = table[r];
-                string Cell(string col) { var i = Array.IndexOf(header, col); return i >= 0 && i < row.Length ? row[i].Trim() : ""; }
+                // Unguard: the export put a quote in front of a cell a spreadsheet would run as a formula ("-123"); it comes off again here.
+                string Cell(string col) { var i = Array.IndexOf(header, col); return i >= 0 && i < row.Length ? ShopCsv.Unguard(row[i].Trim()).Trim() : ""; }
                 bool Has(string col) => Array.IndexOf(header, col) >= 0;
                 var title = Cell("title");
                 var slug = PluginText.Slugify(Cell("slug").Length > 0 ? Cell("slug") : title);
                 var subject = title.Length > 0 ? title : slug;
-                if (slug.Length == 0) { lines.Add(new(r + 1, subject, "übersprungen: weder Titel noch Adresse", false)); skipped++; continue; }
+                if (slug.Length == 0) { lines.Add(new(r + 1, subject, ctx.T("shop.imp.skipped", ctx.T("shop.imp.noTitleSlug")), false)); skipped++; continue; }
                 if (ShopPublic.ReservedSlugs.Contains(slug)) slug += "-1";
-                if (!seen.Add(slug)) { lines.Add(new(r + 1, subject, $"übersprungen: die Adresse „{slug}“ steht schon weiter oben in der Datei", false)); skipped++; continue; }
+                if (!seen.Add(slug)) { lines.Add(new(r + 1, subject, ctx.T("shop.imp.skipped", ctx.T("shop.imp.dupSlug", slug)), false)); skipped++; continue; }
 
                 var existing = await store.ProductBySlugAsync(slug, ct);
                 var p = existing ?? new Product { Slug = slug, Active = true, TaxBp = cfg.DefaultTaxBp };
                 string? problem = null;
                 if (Has("title") && title.Length > 0) p = p with { Title = title };
-                if (existing is null && p.Title.Length == 0) problem = "es fehlt der Titel";
+                if (existing is null && p.Title.Length == 0) problem = ctx.T("shop.imp.noTitle");
                 if (Has("summary")) p = p with { Summary = Cell("summary") };
-                if (Has("description")) p = p with { DescriptionHtml = ctx.Site.SanitizeHtml(row.Length > Array.IndexOf(header, "description") ? row[Array.IndexOf(header, "description")] : "") };
+                if (Has("description")) p = p with { DescriptionHtml = ctx.Site.SanitizeHtml(row.Length > Array.IndexOf(header, "description") ? ShopCsv.Unguard(row[Array.IndexOf(header, "description")]) : "") };
                 if (Has("price") && Cell("price").Length > 0)
                 {
-                    if (Money.TryParse(Cell("price"), out var price) && price >= 0) p = p with { PriceCents = price }; else problem ??= $"„{Cell("price")}“ ist kein Preis";
+                    if (Money.TryParse(Cell("price"), out var price) && price >= 0) p = p with { PriceCents = price }; else problem ??= ctx.T("shop.imp.badPrice", Cell("price"));
                 }
-                else if (existing is null) problem ??= "es fehlt der Preis";
-                if (Has("compare")) { if (Cell("compare").Length == 0) p = p with { CompareCents = 0 }; else if (Money.TryParse(Cell("compare"), out var cmp) && cmp >= 0) p = p with { CompareCents = cmp }; else problem ??= $"„{Cell("compare")}“ ist kein Statt-Preis"; }
-                if (Has("tax") && Cell("tax").Length > 0) { if (Money.TryParsePercent(Cell("tax"), out var bp)) p = p with { TaxBp = bp }; else problem ??= $"„{Cell("tax")}“ ist kein Steuersatz"; }
-                if (Has("sku")) p = p with { Sku = Cell("sku") };
+                else if (existing is null) problem ??= ctx.T("shop.imp.noPrice");
+                // A variant keeps its price as a difference to the product's: a lower product price must not take one below 0 (the checkout would give it away).
+                if (problem is null && existing is not null && p.PriceCents != existing.PriceCents
+                    && (await store.VariantsAsync(existing.Id, true, ct)).FirstOrDefault(v => p.PriceCents + (deltasOfFile.TryGetValue((existing.Slug, v.Name.ToLowerInvariant()), out var d) ? d : v.PriceDeltaCents) < 0) is { } low)
+                    problem = ctx.T("shop.imp.variantBelowZero", low.Name);
+                if (Has("compare")) { if (Cell("compare").Length == 0) p = p with { CompareCents = 0 }; else if (Money.TryParse(Cell("compare"), out var cmp) && cmp >= 0) p = p with { CompareCents = cmp }; else problem ??= ctx.T("shop.imp.badCompare", Cell("compare")); }
+                if (Has("tax") && Cell("tax").Length > 0) { if (Money.TryParsePercent(Cell("tax"), out var bp)) p = p with { TaxBp = bp }; else problem ??= ctx.T("shop.imp.badTax", Cell("tax")); }
+                if (Has("sku"))
+                {
+                    // The article number is the key an ERP finds the article by: never one another article has (an unchanged one of an old duplicate still imports).
+                    var sku = Cell("sku");
+                    if (sku.Length > 0 && sku != existing?.Sku
+                        && ((skusOfFile.TryGetValue(sku, out var owner) && owner != slug) || await store.SkuTakenAsync(sku, existing?.Id ?? 0, 0, ct)))
+                        problem ??= ctx.T("shop.imp.skuTaken", sku);
+                    else p = p with { Sku = sku };
+                }
                 if (Has("tags")) p = p with { Tags = ShopTags.Normalise(Cell("tags").Replace('|', ',')) };
                 if (Has("stock"))
                 {
                     if (Cell("stock").Length == 0) p = p with { TrackStock = false, Stock = 0 };
                     else if (long.TryParse(Cell("stock"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var st) && st >= 0) p = p with { TrackStock = true, Stock = st };
-                    else problem ??= $"„{Cell("stock")}“ ist kein Bestand";
+                    else problem ??= ctx.T("shop.imp.badStock", Cell("stock"));
                 }
-                if (Has("weight") && Cell("weight").Length > 0) { if (int.TryParse(Cell("weight"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var w) && w >= 0) p = p with { WeightGrams = w }; else problem ??= $"„{Cell("weight")}“ ist kein Gewicht"; }
+                if (Has("weight") && Cell("weight").Length > 0) { if (int.TryParse(Cell("weight"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var w) && w >= 0) p = p with { WeightGrams = w }; else problem ??= ctx.T("shop.imp.badWeight", Cell("weight")); }
                 if (Has("active") && Cell("active").Length > 0) p = p with { Active = Truth(Cell("active")) };
                 if (Has("featured") && Cell("featured").Length > 0) p = p with { Featured = Truth(Cell("featured")) };
                 if (Has("pickup_only") && Cell("pickup_only").Length > 0) p = p with { PickupOnly = Truth(Cell("pickup_only")) };
                 if (Has("kind") && Cell("kind").Length > 0) p = p with { Kind = Cell("kind").ToLowerInvariant() is "digital" or "download" ? ProductKind.Digital : ProductKind.Physical };
                 if (Has("image")) p = p with { Image = ShopPublic.SafeUrl(Cell("image")) };
                 // "50% 20%" — empty = the default again; anything else is a problem of the row, never a style written as it came.
-                if (Has("image_focus")) { var fo = ShopImages.Clean(Cell("image_focus")); if (fo.Length == 0 && Cell("image_focus").Length > 0) problem ??= $"„{Cell("image_focus")}“ ist kein Bildfokus (z. B. 50% 20%)"; else p = p with { ImageFocus = fo }; }
+                if (Has("image_focus")) { var fo = ShopImages.Clean(Cell("image_focus")); if (fo.Length == 0 && Cell("image_focus").Length > 0) problem ??= ctx.T("shop.imp.badFocus", Cell("image_focus")); else p = p with { ImageFocus = fo }; }
                 if (Has("gallery")) p = p with { GalleryJson = new JsonArray(Cell("gallery").Split('|', StringSplitOptions.RemoveEmptyEntries).Select(u => ShopPublic.SafeUrl(u.Trim())).Where(u => u.Length > 0).Select(u => (JsonNode)new JsonObject { ["url"] = u, ["alt"] = "" }).ToArray()).ToJsonString() };
                 if (Has("seo_title")) p = p with { SeoTitle = Cell("seo_title").Length > 120 ? Cell("seo_title")[..120] : Cell("seo_title") };
                 if (Has("seo_description")) p = p with { SeoDescription = Cell("seo_description").Length > 320 ? Cell("seo_description")[..320] : Cell("seo_description") };
@@ -203,12 +244,19 @@ internal static class ShopExport
                     else if (await store.ResolveBrandAsync(bt, !dryRun, ct) is { } br) p = p with { Brand = br.Slug };
                     else p = p with { Brand = PluginText.Slugify(bt) };
                 }
-                if (Has("extra_categories")) p = p with { ExtraCategories = string.Join(",", (await Task.WhenAll(Cell("extra_categories").Split('|', StringSplitOptions.RemoveEmptyEntries).Select(x => CategoryFor(x.Trim(), r + 1)))).Where(x => x.Length > 0 && x != p.Category).Distinct()) };
+                if (Has("extra_categories"))
+                {
+                    // One after the other: a new category is written and counted, and two at once on the same connection collided.
+                    var extra = new List<string>();
+                    foreach (var x in Cell("extra_categories").Split('|', StringSplitOptions.RemoveEmptyEntries)) extra.Add(await CategoryFor(x.Trim(), r + 1));
+                    p = p with { ExtraCategories = string.Join(",", extra.Where(x => x.Length > 0 && x != p.Category).Distinct()) };
+                }
 
-                if (problem is not null) { lines.Add(new(r + 1, subject, "übersprungen: " + problem, false)); skipped++; continue; }
+                if (problem is not null) { lines.Add(new(r + 1, subject, ctx.T("shop.imp.skipped", problem), false)); skipped++; continue; }
                 if (!dryRun) await store.SaveProductAsync(p, ct);
-                if (existing is null) { created++; lines.Add(new(r + 1, p.Title, dryRun ? "würde angelegt" : "angelegt", true)); }
-                else { updated++; lines.Add(new(r + 1, p.Title, dryRun ? "würde aktualisiert" : "aktualisiert", true)); }
+                if (p.Sku.Length > 0) skusOfFile[p.Sku] = slug;
+                if (existing is null) { created++; lines.Add(new(r + 1, p.Title, ctx.T(dryRun ? "shop.imp.wouldCreate" : "shop.imp.created"), true)); }
+                else { updated++; lines.Add(new(r + 1, p.Title, ctx.T(dryRun ? "shop.imp.wouldUpdate" : "shop.imp.updated"), true)); }
             }
         }
 
@@ -222,26 +270,40 @@ internal static class ShopExport
                     for (var r = 1; r < vt.Count; r++)
                     {
                         var row = vt[r];
-                        string Cell(string col) { var i = Array.IndexOf(vh, col); return i >= 0 && i < row.Length ? row[i].Trim() : ""; }
+                        string Cell(string col) { var i = Array.IndexOf(vh, col); return i >= 0 && i < row.Length ? ShopCsv.Unguard(row[i].Trim()).Trim() : ""; }
+                        bool Has(string col) => Array.IndexOf(vh, col) >= 0;
                         var slug = PluginText.Slugify(Cell("product")); var name = Cell("name");
                         var product = await store.ProductBySlugAsync(slug, ct);
                         var inFile = seen.Contains(slug);
-                        if (name.Length == 0 || name.Length > ShopVariants.MaxName) { lines.Add(new(r + 1, $"{slug} / {name}", "Variante übersprungen: Name fehlt oder ist zu lang", false)); skipped++; continue; }
-                        if (product is null && !(dryRun && inFile)) { lines.Add(new(r + 1, $"{slug} / {name}", "Variante übersprungen: kein Produkt mit dieser Adresse", false)); skipped++; continue; }
-                        long delta = 0; if (Cell("delta").Length > 0 && !Money.TryParse(Cell("delta").TrimStart('+'), out delta)) { lines.Add(new(r + 1, $"{slug} / {name}", $"Variante übersprungen: „{Cell("delta")}“ ist kein Betrag", false)); skipped++; continue; }
-                        long? stock = null; if (Cell("stock").Length > 0) { if (long.TryParse(Cell("stock"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var s) && s >= 0) stock = s; else { lines.Add(new(r + 1, $"{slug} / {name}", $"Variante übersprungen: „{Cell("stock")}“ ist kein Bestand", false)); skipped++; continue; } }
-                        if (!dryRun && product is not null)
+                        var subject = $"{slug} / {name}";
+                        string Skip(string reason) => ctx.T("shop.imp.varSkipped", reason);
+                        if (name.Length == 0 || name.Length > ShopVariants.MaxName) { lines.Add(new(r + 1, subject, Skip(ctx.T("shop.imp.varName")), false)); skipped++; continue; }
+                        if (product is null && !(dryRun && inFile)) { lines.Add(new(r + 1, subject, Skip(ctx.T("shop.imp.varNoProduct")), false)); skipped++; continue; }
+                        long delta = 0; if (Cell("delta").Length > 0 && !Money.TryParse(Cell("delta").TrimStart('+'), out delta)) { lines.Add(new(r + 1, subject, Skip(ctx.T("shop.imp.badAmount", Cell("delta"))), false)); skipped++; continue; }
+                        long? stock = null; if (Cell("stock").Length > 0) { if (long.TryParse(Cell("stock"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var s) && s >= 0) stock = s; else { lines.Add(new(r + 1, subject, Skip(ctx.T("shop.imp.badStock", Cell("stock"))), false)); skipped++; continue; } }
+                        if (product is not null)
                         {
-                            var have = (await store.VariantsAsync(product.Id, false, ct)).FirstOrDefault(v => string.Equals(v.Name, name, StringComparison.OrdinalIgnoreCase));
+                            // An existing variant changes only in the columns the file HAS (as the product import does): a file without "sku" or "stock" used to clear them.
                             var all = await store.VariantsAsync(product.Id, false, ct);
-                            await store.SaveVariantAsync((have ?? new Variant { ProductId = product.Id, Sort = all.Count }) with
-                            {
-                                Name = name, PriceDeltaCents = delta, TrackStock = stock is not null, Stock = stock ?? 0, Sku = Cell("sku"), Image = ShopPublic.SafeUrl(Cell("image")), Active = true
-                            }, ct);
+                            var have = all.FirstOrDefault(v => string.Equals(v.Name, name, StringComparison.OrdinalIgnoreCase));
+                            var v = (have ?? new Variant { ProductId = product.Id, Sort = all.Count }) with { Name = name, Active = true };
+                            if (Has("delta")) v = v with { PriceDeltaCents = delta };
+                            if (Has("stock")) v = v with { TrackStock = stock is not null, Stock = stock ?? 0 };
+                            if (Has("image")) v = v with { Image = ShopPublic.SafeUrl(Cell("image")) };
+                            var sku = Cell("sku");
+                            if (Has("sku") && sku.Length > 0 && sku != have?.Sku
+                                && ((skusOfFile.TryGetValue(sku, out var owner) && owner != subject) || await store.SkuTakenAsync(sku, 0, have?.Id ?? 0, ct)))
+                            { lines.Add(new(r + 1, subject, Skip(ctx.T("shop.imp.skuTaken", sku)), false)); skipped++; continue; }
+                            if (Has("sku")) v = v with { Sku = sku };
+                            // A variant keeps its price as a difference to the product's; below 0 the checkout would sell it for nothing. Checked when the file sets its
+                            // price — a row that only carries the stock of a variant priced so earlier (an export read back) is not skipped for it.
+                            if (Has("delta") && product.PriceCents + v.PriceDeltaCents < 0) { lines.Add(new(r + 1, subject, Skip(ctx.T("shop.imp.belowZero")), false)); skipped++; continue; }
+                            if (!dryRun) await store.SaveVariantAsync(v, ct);
+                            if (v.Sku.Length > 0) skusOfFile[v.Sku] = subject;
                         }
-                        lines.Add(new(r + 1, $"{slug} / {name}", dryRun ? "Variante würde gespeichert" : "Variante gespeichert", true));
+                        lines.Add(new(r + 1, subject, ctx.T(dryRun ? "shop.imp.varWouldSave" : "shop.imp.varSaved"), true));
                     }
-                else ignored.Add("(Varianten-Datei: es fehlen die Spalten „product“ und „name“)");
+                else ignored.Add(ctx.T("shop.imp.varCols"));
             }
         }
         return new ImportReport(dryRun, created, updated, skipped, catsMade, lines, ignored);

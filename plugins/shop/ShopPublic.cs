@@ -24,11 +24,18 @@ internal static partial class ShopPublic
 
     public static async Task<PluginResult> CatalogAsync(IPluginContext ctx, CancellationToken ct) => await ShopPageHost.RunAsync(ctx, "catalog", await CatalogViewAsync(ctx, ct), ct);
 
-    /// <summary>What the catalogue says for the request: the values of its page and what it draws without a page of the editors'.</summary>
     /// <summary>/shop/filters?group=…&amp;(the catalogue's address) — every entry of ONE filter group, for the "Weitere …" dialog (fetched only when it opens).</summary>
     public static async Task<PluginResult> FilterOptionsAsync(IPluginContext ctx, CancellationToken ct) =>
         (await CatalogViewAsync(ctx, ct, ctx.Request.Q("group").Trim() is { Length: > 0 } g ? g : "-")).Early ?? PluginResult.NotFound();
 
+    /// <summary>The highest page number an address may ask for: far beyond any catalogue, and low enough that (page − 1) × page size stays an int.</summary>
+    internal const int MaxPage = 100_000;
+
+    /// <summary>The page an address asks for (<c>?page=</c>): 1 for nothing usable, at most <see cref="MaxPage"/>.</summary>
+    internal static int PageOf(IPluginContext ctx) =>
+        int.TryParse(ctx.Request.Q("page"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var pg) && pg > 0 ? Math.Min(pg, MaxPage) : 1;
+
+    /// <summary>What the catalogue says for the request: the values of its page and what it draws without a page of the editors'.</summary>
     /// <param name="group">Set by <see cref="FilterOptionsAsync"/>: answer with the entries of this filter group only (the category comes as <c>?cat=</c> then).</param>
     internal static async Task<PageView> CatalogViewAsync(IPluginContext ctx, CancellationToken ct, string? group = null)
     {
@@ -40,7 +47,7 @@ internal static partial class ShopPublic
         var more = ctx.Request.Q("more").Trim();
         int LimitFor(string g) => g == more ? 0 : cfg.FilterLimit;
         var sort = ProductQuery.NormaliseSort(ctx.Request.Q("sort"));
-        var page = int.TryParse(ctx.Request.Q("page"), out var pg) && pg > 0 ? pg : 1;
+        var page = PageOf(ctx);
         // The category is part of the address (/shop/categories/{slug}); the old /shop?cat=… moved there for good.
         var cat = group is null ? ctx.Request.R("slug").Trim() : ctx.Request.Q("cat").Trim();
         if (group is null && cat.Length == 0 && ctx.Request.Q("cat").Trim() is { Length: > 0 } old)
@@ -67,7 +74,7 @@ internal static partial class ShopPublic
             keep.AddRange(ShopCatalogUi.PricePairs(pMin, pMax));
             return PageView.Done(PluginResult.RedirectPermanent(ShopUrls.Catalog(cat, tag, q, sort, page, keep)));
         }
-        var state = new CatalogState(cat, tag, q, sort, filters, pMin, pMax, brandSel);
+        var state = new CatalogState(cat, tag, q, sort, filters, pMin, pMax, brandSel) { Prefix = ctx.Site.LocalePrefix(ctx.Locale) };
         var fx = state.Extra();
         var facets = new Dictionary<long, AttributeFacet>();
         IReadOnlyCollection<long>? only = null;
@@ -109,7 +116,8 @@ internal static partial class ShopPublic
 
         // The page speaks of the category it shows, when there is one (also the title a search engine sees).
         var current = cats.FirstOrDefault(c => c.Slug == cat);
-        if (cat.Length > 0 && current is null)
+        // A page past the end of a list that has products (an old link, a guessed ?page=50) is not there — never an empty page that says "30 products".
+        if ((cat.Length > 0 && current is null) || (items.Count == 0 && total > 0 && page > 1))
             return PageView.Done(await PageAsync(ctx, cfg, ctx.T("shop.notFound"), $"<h1>{E(ctx.T("shop.notFound"))}</h1><p><a href=\"/shop\">{E(ctx.T("shop.backToShop"))}</a></p>", status: 404, noIndex: true));
         var path = current is null ? new List<Category>() : ShopCategories.Path(cats, cat);
         var title = current?.Name ?? (q.Length > 0 ? ctx.T("shop.resultsFor", q) : ctx.T("shop.title"));
@@ -152,7 +160,8 @@ internal static partial class ShopPublic
             var dymHtml = dym is null ? "" : $"<p class=\"shop-dym\">{E(ctx.T("shop.sg.didYouMean"))} <a href=\"{E(ShopUrls.Catalog(cat, tag, dym, sort))}\"><strong>{E(dym)}</strong></a>?</p>";
             grid.Append(filtered && (q.Length > 0 || tag.Length > 0 || filters.Count > 0 || state.HasPrice || brandSel.Count > 0)
                 ? $"<div class=\"shop-nomatch\"><p>{E(ctx.T("shop.noMatch"))}</p>{dymHtml}<a class=\"shop-btn\" href=\"{E(ShopUrls.Catalog(cat, "", "", ""))}\" rel=\"nofollow\">{E(ctx.T("shop.resetFilter"))}</a></div>"
-                : $"<p class=\"shop-muted\">{E(filtered ? ctx.T("shop.noMatch") : ctx.T("shop.empty"))}</p>");
+                // Nothing searched or filtered beyond the category: an empty category, not "try another search term".
+                : $"<p class=\"shop-muted\">{E(ctx.T("shop.empty"))}</p>");
         }
         else
         {
@@ -181,7 +190,11 @@ internal static partial class ShopPublic
             ["crumbs_html"] = crumbsHtml.ToString(), ["category_description"] = current?.Description ?? "", ["category_image_url"] = current is null ? "" : SafeUrl(current.Image),
             ["category_image_html"] = imageHtml, ["subcategories_html"] = subHtml.ToString()
         };
-        return new PageView(null, title, null, values, ctx.RenderPart("catalog", values));
+        // A search or a filter makes endless addresses of the same products: those pages are for the visitor, not for a search engine's index. A category's own
+        // text is what a search result shows for its page.
+        var noIndex = q.Length > 0 || filters.Count > 0 || state.HasPrice || brandSel.Count > 0;
+        var description = current is { Description.Length: > 0 } ? Trunc(current.Description, 160) : null;
+        return new PageView(null, title, description, values, ctx.RenderPart("catalog", values)) { NoIndex = noIndex };
     }
 
     /// <summary>
@@ -233,7 +246,7 @@ internal static partial class ShopPublic
         }
         var heading = ctx.T("shop.categories");
         var title = tag.Length > 0 ? heading + " · " + tag : heading;
-        tiles.Insert(0, $"<p class=\"shop-muted shop-catintro\">{E(ctx.T("shop.categoriesCount", shown.Count))}</p>");
+        tiles.Insert(0, $"<p class=\"shop-muted shop-catintro\">{E(shown.Count == 1 ? ctx.T("shop.categoryOne") : ctx.T("shop.categoriesCount", shown.Count))}</p>");
         var crumbs = $"<p class=\"shop-crumbs\"><a href=\"/shop\">{E(ctx.T("shop.title"))}</a> › " + (tag.Length > 0 ? $"<a href=\"{ShopUrls.CategoriesPage}\">{E(heading)}</a> › {E(tag)}" : E(heading)) + "</p>";
         var values = new Dictionary<string, string>
         {
@@ -311,7 +324,11 @@ internal static partial class ShopPublic
     }
 
     internal static bool SoldOut(Product p, IReadOnlyList<Variant> variants) =>
-        variants.Count > 0 ? variants.All(v => v.TrackStock ? v.Stock <= 0 : p.TrackStock && p.Stock <= 0) : p.TrackStock && p.Stock <= 0;
+        variants.Count > 0 ? !variants.Any(v => VariantAvailable(p, v)) : p.TrackStock && p.Stock <= 0;
+
+    /// <summary>Whether a variant can be bought now — the cart's rule (<c>ShopOrders.PriceAsync</c>): a variant that counts its own stock needs some, one that does not
+    /// sells from the product's stock when the product counts it. The product page must never offer what the cart then refuses as sold out.</summary>
+    internal static bool VariantAvailable(Product? p, Variant v) => v.TrackStock ? v.Stock > 0 : p is null || !p.TrackStock || p.Stock > 0;
 
     /// <summary>The price as shown: "ab …" when variants differ.</summary>
     internal static string PriceText(IPluginContext ctx, ShopConfig cfg, Product p, IReadOnlyList<Variant> variants)
@@ -404,16 +421,18 @@ internal static partial class ShopPublic
             if (SafeUrl(p.Image).Length > 0) all.Add(SafeUrl(p.Image));
             all.AddRange(gal);
             var gid = "gal-" + Intl(p.Id);
-            images.Insert(0, $"<div class=\"shop-gal\" id=\"{gid}\">");
+            // The lightbox's buttons are named in the page's language (a screen reader read "×", "‹", "›"); the words ride as data attributes, encoded like any other.
+            images.Insert(0, $"<div class=\"shop-gal\" id=\"{gid}\" data-close=\"{E(ctx.T("shop.filterClose"))}\" data-prev=\"{E(ctx.T("shop.block.prev"))}\" data-next=\"{E(ctx.T("shop.block.next"))}\">");
             images.Append("<div class=\"shop-thumbs\">");
             for (var i = 0; i < all.Count; i++)
-                images.Append($"<a class=\"th{(i == 0 ? " on" : "")}\" href=\"{E(all[i])}\" data-src=\"{E(ShopImages.Url(ctx, all[i], ShopImages.Large))}\" data-full=\"{E(all[i])}\" target=\"_blank\" rel=\"noopener\"><img src=\"{E(ShopImages.Url(ctx, all[i], ShopImages.Small))}\" alt=\"\" loading=\"lazy\"></a>");
+                images.Append($"<a class=\"th{(i == 0 ? " on" : "")}\" href=\"{E(all[i])}\" data-src=\"{E(ShopImages.Url(ctx, all[i], ShopImages.Large))}\" data-full=\"{E(all[i])}\" target=\"_blank\" rel=\"noopener\" aria-label=\"{E(p.Title)} ({Intl(i + 1)}/{Intl(all.Count)})\"><img src=\"{E(ShopImages.Url(ctx, all[i], ShopImages.Small))}\" alt=\"\" loading=\"lazy\"></a>");
             images.Append("</div></div>");
             images.Append("<script>(function(){var r=document.getElementById('" + gid + "');if(!r)return;var m=r.querySelector('.main-img'),th=[].slice.call(r.querySelectorAll('.th'));if(!m){m=document.createElement('img');m.className='main-img';m.alt='';r.insertBefore(m,r.firstChild);m.src=th[0].dataset.src}"
                 + "function show(i){i=(i+th.length)%th.length;m.src=th[i].dataset.src;th.forEach(function(x){x.classList.remove('on')});th[i].classList.add('on');return i}"
                 + "th.forEach(function(b,i){b.addEventListener('click',function(e){e.preventDefault();show(i)})});"
                 + "m.style.cursor='zoom-in';m.addEventListener('click',function(){var i=th.findIndex(function(x){return x.classList.contains('on')}),o=document.createElement('div');o.className='shop-lightbox';"
-                + "o.innerHTML='<img alt=\"\"><button type=\"button\" class=\"x\" aria-label=\"×\">×</button>'+(th.length>1?'<button type=\"button\" class=\"p\" aria-label=\"‹\">‹</button><button type=\"button\" class=\"n\" aria-label=\"›\">›</button>':'');"
+                + "o.innerHTML='<img alt=\"\"><button type=\"button\" class=\"x\">×</button>'+(th.length>1?'<button type=\"button\" class=\"p\">‹</button><button type=\"button\" class=\"n\">›</button>':'');"
+                + "[['x','close'],['p','prev'],['n','next']].forEach(function(b){var e=o.querySelector('.'+b[0]);if(e)e.setAttribute('aria-label',r.dataset[b[1]]||'')});"
                 + "var im=o.querySelector('img');im.src=th[i].dataset.full;function go(d){i=show(i+d);im.src=th[i].dataset.full}function close(){document.removeEventListener('keydown',key);o.remove()}"
                 + "function key(e){if(e.key==='Escape')close();else if(e.key==='ArrowRight')go(1);else if(e.key==='ArrowLeft')go(-1)}"
                 + "o.addEventListener('click',function(e){var c=e.target.className;if(c==='x'||e.target===o)close();else if(c==='p')go(-1);else if(c==='n')go(1)});document.addEventListener('keydown',key);document.body.appendChild(o)});})();</script>");
@@ -432,11 +451,13 @@ internal static partial class ShopPublic
             if (variants.Count > 0)
             {
                 // One picker per option when the variants are made of the product's options (Größe, Farbe …); the plain list otherwise — and, without script, inside a noscript.
-                var plan = ShopVariantPicker.Plan(ShopVariants.OptionsFromJson(p.VariantOptions), variants, p.PriceCents);
+                var plan = ShopVariantPicker.Plan(ShopVariants.OptionsFromJson(p.VariantOptions), variants, p.PriceCents, p)
+                    // A variant's own picture takes the main picture's place: the large stored copy, as the main picture has — never the original file.
+                    ?.Select(c => c with { Image = ShopImages.Url(ctx, c.Image, ShopImages.Large) }).ToList();
                 var list = new StringBuilder($"<div><label>{E(ctx.T("shop.variant"))}</label><select name=\"variant\">");
                 foreach (var v in variants)
                 {
-                    var out_ = v.TrackStock && v.Stock <= 0;
+                    var out_ = !VariantAvailable(p, v);
                     var delta = v.PriceDeltaCents == 0 ? "" : " (" + (v.PriceDeltaCents > 0 ? "+" : "") + M(ctx, cfg, v.PriceDeltaCents) + ")";
                     list.Append($"<option value=\"{Intl(v.Id)}\"{(out_ ? " disabled" : "")}>{E(v.Name + delta + (out_ ? " – " + ctx.T("shop.soldOut") : ""))}</option>");
                 }
@@ -463,7 +484,7 @@ internal static partial class ShopPublic
             ["digital_note"] = p.IsDigital ? ctx.T("shop.digitalNote") : "",
             ["pickup_only"] = p.PickupOnly && !p.IsDigital ? "1" : "", ["pickup_note"] = p.PickupOnly && !p.IsDigital ? ctx.T("shop.pickupOnlyNote") : "",
             ["attributes_html"] = await AttributesTableAsync(ctx, store, p, brand, ct),
-            ["tags_html"] = ptags.Count > 0 ? "<div class=\"shop-tags\" style=\"margin-top:14px\">" + string.Concat(ptags.Select(t => $"<a href=\"/shop?tag={E(Uri.EscapeDataString(t))}\">{E(t)}</a>")) + "</div>" : "",
+            ["tags_html"] = ptags.Count > 0 ? "<div class=\"shop-tags shop-ptags\">" + string.Concat(ptags.Select(t => $"<a href=\"/shop?tag={E(Uri.EscapeDataString(t))}\">{E(t)}</a>")) + "</div>" : "",
             ["description_html"] = p.DescriptionHtml, ["description_label"] = ctx.T("shop.description"),      // sanitised when it was saved
             ["related_html"] = await RelatedAsync(ctx, cfg, store, p, ct)
         };
@@ -513,17 +534,24 @@ internal static partial class ShopPublic
         return list;
     }
 
-    /// <summary>schema.org Product markup for search engines (name, picture, price, availability).</summary>
+    /// <summary>schema.org Product markup for search engines (name, picture, price, availability). With variants the offer is an AggregateOffer over what they cost — the
+    /// base price alone was what a search result showed for a product sold only from a dearer size.</summary>
     private static string JsonLd(IPluginContext ctx, ShopConfig cfg, Product p, IReadOnlyList<Variant> variants, bool sold, Brand? brand = null)
     {
+        static string Price(long cents) => (Math.Max(0, cents) / 100m).ToString("0.00", CultureInfo.InvariantCulture);
+        var availability = sold ? "https://schema.org/OutOfStock" : "https://schema.org/InStock";
+        var url = $"{ctx.Site.Origin}/shop/{Uri.EscapeDataString(p.Slug)}";
+        var prices = variants.Select(v => Math.Max(0, p.PriceCents + v.PriceDeltaCents)).ToList();
+        var offers = variants.Count == 0
+            ? new JsonObject { ["@type"] = "Offer", ["priceCurrency"] = cfg.Currency, ["price"] = Price(p.PriceCents), ["availability"] = availability, ["url"] = url }
+            : new JsonObject
+            {
+                ["@type"] = "AggregateOffer", ["priceCurrency"] = cfg.Currency, ["lowPrice"] = Price(prices.Min()), ["highPrice"] = Price(prices.Max()), ["offerCount"] = variants.Count,
+                ["availability"] = availability, ["url"] = url
+            };
         var o = new JsonObject
         {
-            ["@context"] = "https://schema.org", ["@type"] = "Product", ["name"] = p.Title, ["description"] = p.Summary.Length > 0 ? p.Summary : p.Title,
-            ["offers"] = new JsonObject
-            {
-                ["@type"] = "Offer", ["priceCurrency"] = cfg.Currency, ["price"] = (Math.Max(0, p.PriceCents) / 100m).ToString("0.00", CultureInfo.InvariantCulture),
-                ["availability"] = sold ? "https://schema.org/OutOfStock" : "https://schema.org/InStock", ["url"] = $"{ctx.Site.Origin}/shop/{Uri.EscapeDataString(p.Slug)}"
-            }
+            ["@context"] = "https://schema.org", ["@type"] = "Product", ["name"] = p.Title, ["description"] = p.Summary.Length > 0 ? p.Summary : p.Title, ["offers"] = offers
         };
         if (SafeUrl(p.Image).Length > 0) o["image"] = p.Image.StartsWith('/') ? ctx.Site.Origin + p.Image : p.Image;
         if (p.Sku.Length > 0) o["sku"] = p.Sku;
@@ -620,6 +648,7 @@ internal static partial class ShopPublic
 
         // The cart's coupon, checked again every time it is looked at: it may have run out, or the cart may have shrunk below its minimum.
         var cartRow = token.Length > 0 ? await store.CartAsync(token, ct) : null;
+        var beforeCoupon = priced;                       // the estimate runs the checkout's whole chain (tax for the country BEFORE the coupon) from here
         if (cartRow is { Coupon.Length: > 0 } && priced.Lines.Count > 0)
         {
             var res = await ShopCoupons.ResolveAsync(ctx, store, priced, cartRow.Coupon, ctx.Member?.Email ?? "", ct);
@@ -657,7 +686,7 @@ internal static partial class ShopPublic
                 summary.Append($"<div><span>{E(ctx.T("shop.coupon.line", priced.CouponCode))}</span><span>−{E(M(ctx, cfg, priced.DiscountCents))}</span></div><div class=\"total\"><span>{E(ctx.T("shop.goodsTotal"))}</span><span>{E(M(ctx, cfg, priced.GoodsCents))}</span></div>");
             else if (priced.FreeShipping) summary.Append($"<div><span>{E(ctx.T("shop.coupon.line", priced.CouponCode))}</span><span>{E(ctx.T("shop.coupon.freeShipping"))}</span></div>");
             summary.Append($"<div class=\"shop-muted shop-small\"><span>{E(!priced.NeedsShipping ? ctx.T("shop.noShipping") : priced.PickupOnly ? ctx.T("shop.pickupOnlyCart") : ctx.T("shop.shippingLater"))}</span><span></span></div></div>");
-            summary.Append(await ShippingEstimateAsync(ctx, cfg, store, priced, ct));
+            summary.Append(await ShippingEstimateAsync(ctx, cfg, store, beforeCoupon, priced.CouponCode, ct));
             summary.Append($"<a class=\"shop-btn big\" href=\"/shop/checkout\">{E(ctx.T("shop.toCheckout"))}</a>");
             summary.Append(CouponBox(ctx, priced));
             summary.Append(ExpressHtml(ctx, cfg));
@@ -740,7 +769,9 @@ internal static partial class ShopPublic
         var def = ctx.Member is { } m ? (await store.AddressesAsync(m.Id, ct)).FirstOrDefault(a => a.IsDefault) ?? (await store.AddressesAsync(m.Id, ct)).FirstOrDefault() : null;
         var f = ctx.Request;
         var posted = ctx.Request.IsPost && (f.Action is "place" or "recalc");
-        var email = posted ? Clip(f.F("email"), 254) : ctx.Member?.Email ?? "";
+        // A signed-in customer orders under the account's address — the field is only read-only in the page, and a posted one would send the mails elsewhere and
+        // make a "once per customer" coupon new again.
+        var email = ctx.Member is { Email.Length: > 0 } member ? member.Email : posted ? Clip(f.F("email"), 254) : ctx.Member?.Email ?? "";
         var billing = posted ? ReadAddress(f, "b_", f.F("b_name")) : def?.Address ?? new Address { Name = ctx.Member?.DisplayName ?? "", Country = "DE" };
         var shipOther = posted && priced.NeedsShipping && f.Form.ContainsKey("ship_other");
         var shipping = shipOther ? ReadAddress(f, "s_", billing.Name) : billing;
@@ -749,32 +780,16 @@ internal static partial class ShopPublic
         var payMethod = posted ? f.F("pay") : f.Q("pay");
         long rateId = long.TryParse(f.F("rate"), out var rid) ? rid : 0;
         var country = (shipOther ? shipping.Country : billing.Country).ToUpperInvariant();
-        // VAT by the country of delivery, then the cart's coupon (looked at again: it may no longer apply), then what shipping costs there.
-        // Goods collected at the shop are taxed at home (ShopOrders.TaxCountry): a chosen pickup runs the chain once more — the same as PlaceAsync does.
-        Coupon? coupon = null; string? couponProblem = null;
+        // VAT by the country of delivery, then the cart's coupon (looked at again: it may no longer apply), then what shipping costs there — the same chain as PlaceAsync.
+        string? couponProblem = null;
         var couponCode = (await store.CartAsync(token, ct))?.Coupon ?? "";
-        var rates = await store.RatesAsync(true, ct);
-        var untaxed = priced;
-        IReadOnlyList<ShippingOption> options = Array.Empty<ShippingOption>();
-        ShippingOption? chosen = null;
-        var taxCountry = country;
-        for (var pass = 0; pass < 2; pass++)
-        {
-            priced = ShopTax.Apply(untaxed, cfg, taxCountry, billing.Country.ToUpperInvariant());
-            coupon = null;
-            if (couponCode.Length > 0)
-            {
-                var res = await ShopCoupons.ResolveAsync(ctx, store, priced, couponCode, email, ct);
-                if (res.Problem is null) { priced = res.Cart; coupon = res.Coupon; }
-                else { couponProblem = ctx.T("shop.coupon.removed", couponCode, res.Problem); await store.SetCartCouponAsync(token, "", ct); couponCode = ""; }
-            }
-            options = ShopOrders.ShippingOptions(rates, country, priced);
-            chosen = ShopOrders.Pick(options, rateId);
-            var want = ShopOrders.TaxCountry(cfg, country, chosen);
-            if (want == taxCountry) break;
-            taxCountry = want;
-        }
+        var chain = await ShopOrders.ChainAsync(ctx, cfg, store, priced, await store.RatesAsync(true, ct), country, billing.Country.ToUpperInvariant(), couponCode, email, rateId, ct);
+        if (chain.CouponProblem is not null) { couponProblem = ctx.T("shop.coupon.removed", couponCode, chain.CouponProblem); await store.SetCartCouponAsync(token, "", ct); }
+        priced = chain.Cart;
+        var coupon = chain.Coupon; var options = chain.Options; var chosen = chain.Chosen;
         var totals = ShopOrders.Compute(priced, chosen, cfg);
+        // The total the page showed when the button was pressed (an older form has none; it is then placed at the server's total, as before).
+        long? seenTotal = long.TryParse(f.F("seen_total"), NumberStyles.None, CultureInfo.InvariantCulture, out var seen) ? seen : null;
         var methods = await Payments.MethodsAsync(ctx, cfg, totals.Total, ct);
         if (!posted && !methods.Any(m => m.Id == payMethod)) payMethod = "";
 
@@ -795,6 +810,8 @@ internal static partial class ShopPublic
             var createAccount = ctx.Member is null && cfg.AccountsAtCheckout && (accountRequired || f.Form.ContainsKey("create_account"));
             if (createAccount && f.F("password").Length < 8) errors.Add(ctx.T("shop.err.password", 8));
             if (ctx.Member is null && !cfg.GuestCheckout && !createAccount) errors.Add(ctx.T("shop.err.accountNeeded"));
+            // Something changed since the page was drawn (a price, the shipping rate picked without "recalculate"): the page comes back with the new total first.
+            if (seenTotal is { } shown && shown != totals.Total) errors.Add(ctx.T("shop.err.totalChanged", M(ctx, cfg, totals.Total)));
 
             if (errors.Count == 0)
             {
@@ -811,34 +828,45 @@ internal static partial class ShopPublic
                     var form = new CheckoutForm
                     {
                         Email = email, Name = billing.Name, Phone = phone, Billing = billing, Shipping = shipping, ShipToBilling = !shipOther, RateId = chosen?.Rate.Id ?? 0,
-                        PayMethod = payMethod, Terms = true, Waiver = f.Form.ContainsKey("waiver"), Note = Clip(f.F("note"), 1000), Coupon = coupon?.Code ?? ""
+                        PayMethod = payMethod, Terms = true, Waiver = f.Form.ContainsKey("waiver"), Note = Clip(f.F("note"), 1000), Coupon = coupon?.Code ?? "",
+                        SeenTotalCents = seenTotal, CartToken = token
                     };
-                    var provider = totals.Total == 0 ? "free" : payMethod == Payments.Stripe || payMethod == Payments.PayPal || payMethod == Payments.Bank ? payMethod : "external";
+                    var provider = totals.Total == 0 ? "free" : payMethod == Payments.Stripe || payMethod == Payments.PayPal || payMethod == Payments.Bank ? payMethod : Payments.ExternalProvider;
                     var placed = await ShopOrders.PlaceAsync(ctx, cfg, form, lines, memberId, provider, ct);
+                    // A second click: the first one's order has taken this cart's lines. It is never a second order — the buyer is sent to the cart.
+                    if (placed.CartGone) return PluginResult.Redirect("/shop/cart");
                     if (placed.Order is null) errors.Add(placed.Error ?? ctx.T("shop.err.generic"));
                     else
                     {
                         var order = placed.Order;
-                        var items = await store.ItemsAsync(order.Id, ct);
+                        // From here on the order exists and the cart's lines are in it: what follows runs to its end even if the browser gives up on this request (a
+                        // second click, Back) — an abort halfway would leave an order without a way to pay and an emptied cart.
+                        var done = CancellationToken.None;
+                        var items = await store.ItemsAsync(order.Id, done);
                         if (memberId > 0 && f.Form.ContainsKey("save_address"))
-                            await store.SaveAddressAsync(0, memberId, billing.Line1, billing with { Phone = phone }, def is null, ct);
-                        await ShopOrders.EmitPlacedAsync(ctx, order, ct);
+                            await store.SaveAddressAsync(0, memberId, billing.Line1, billing with { Phone = phone }, def is null, done);
+                        await ShopOrders.EmitPlacedAsync(ctx, order, done);
 
-                        if (totals.Total == 0)
+                        // What the ORDER costs decides, not what this page computed a moment before the transaction did.
+                        if (order.TotalCents == 0)
                         {
-                            await ShopOrders.MarkPaidAsync(ctx, cfg, order.Id, "system", "Bestellung ohne Zahlbetrag", ct: ct);
-                            await store.DeleteCartAsync(token, ct);
+                            await ShopOrders.MarkPaidAsync(ctx, cfg, order.Id, "system", "Bestellung ohne Zahlbetrag", ct: done);
+                            await store.DeleteCartAsync(token, done);
                             return OrderRedirect(order).WithoutCookie(ShopCart.CookieName);
                         }
-                        var start = await Payments.StartAsync(ctx, cfg, order, items, payMethod, ct);
+                        PaymentStart start;
+                        try { start = await Payments.StartAsync(ctx, cfg, order, items, payMethod, done); }
+                        catch (Exception ex) { ctx.Log($"Zahlung für {order.Number} nicht gestartet: {ex.Message}"); start = new PaymentStart(null, ctx.T("shop.err.payment")); }
                         if (start.Error is not null)
                         {
-                            await ShopOrders.CancelAsync(ctx, cfg, order.Id, "payment_failed", "system", "Zahlung konnte nicht gestartet werden", notifyCustomer: false, ct: ct);
+                            await ShopOrders.CancelAsync(ctx, cfg, order.Id, "payment_failed", "system", "Zahlung konnte nicht gestartet werden", notifyCustomer: false, ct: done);
+                            // The order took the lines out of the cart; they go back so the buyer can try again.
+                            await store.SaveCartAsync(token, memberId, lines, done);
                             errors.Add(start.Error == "unknown" ? ctx.T("shop.err.payMethod") : start.Error);
                         }
                         else
                         {
-                            await store.DeleteCartAsync(token, ct);
+                            await store.DeleteCartAsync(token, done);
                             var go = start.RedirectUrl is { Length: > 0 } u ? (u.StartsWith('/') ? PluginResult.Redirect(u) : PluginResult.RedirectExternal(u)) : OrderRedirect(order);
                             return go.WithoutCookie(ShopCart.CookieName);
                         }
@@ -870,7 +898,8 @@ internal static partial class ShopPublic
         var head = $"<div class=\"shop-ordhead\"><h1>{E(ctx.T("shop.checkout"))}</h1></div>";
         var stepsHtml = $"<ol class=\"shop-steps shop-steps-mini\"><li class=\"done\"><a href=\"/shop/cart\">{E(ctx.T("shop.cart"))}</a></li><li class=\"done now\">{E(ctx.T("shop.checkout"))}</li><li>{E(ctx.T("shop.step.confirm"))}</li></ol>";
         var errorsHtml = string.Concat(errors.Select(e => Alert(e, "error")));
-        var sb = new StringBuilder($"<form method=\"post\" action=\"/shop/checkout\" class=\"shop-checkoutform\">{Csrf(ctx)}<input type=\"hidden\" name=\"action\" value=\"place\">");
+        // The total this page shows goes back with the form: an order is placed only at a total the buyer has seen (the server prices again and compares).
+        var sb = new StringBuilder($"<form method=\"post\" action=\"/shop/checkout\" class=\"shop-checkoutform\">{Csrf(ctx)}<input type=\"hidden\" name=\"action\" value=\"place\"><input type=\"hidden\" name=\"seen_total\" value=\"{Intl(totals.Total)}\">");
         sb.Append("<div class=\"shop-checkout\"><div class=\"shop-checkout-main\">");
 
         // Each step is a card of its own, numbered; the choices (shipping, payment) are cards one picks, not a row of radio buttons.
@@ -946,6 +975,9 @@ internal static partial class ShopPublic
             sb.Append($"<label class=\"shop-check shop-confirm\"><input type=\"checkbox\" name=\"waiver\" value=\"1\"{(ctx.Request.Form.ContainsKey("waiver") ? " checked" : "")}> <span>{E(ctx.T("shop.waiver"))}</span></label>");
         sb.Append($"<button class=\"shop-btn big\" type=\"submit\">{E(totals.Total > 0 ? ctx.T("shop.placeOrder") : ctx.T("shop.placeFree"))}</button>");
         sb.Append("</div></aside></div></form>");
+        // A double click sends the form twice and the browser shows the answer to the SECOND: that one finds the cart already taken by the first one's order (one cart
+        // makes one order) and lands on the empty cart, while the first answer — the way to pay — is dropped. The page sends the form once; the server's check stays.
+        sb.Append("<script>(function(){var f=document.querySelector('form.shop-checkoutform');if(!f)return;var t=0;f.addEventListener('submit',function(e){var n=Date.now();if(n-t<10000){e.preventDefault();return}t=n});window.addEventListener('pageshow',function(){t=0})})()</script>");
         var values = new Dictionary<string, string>
         {
             ["title"] = ctx.T("shop.checkout"), ["has_errors"] = errors.Count > 0 ? "1" : "", ["steps_html"] = stepsHtml, ["errors_html"] = errorsHtml, ["form_html"] = sb.ToString()
@@ -998,7 +1030,7 @@ internal static partial class ShopPublic
         var items = await store.ItemsAsync(order.Id, ct);
         string Mo(long c) => Money.Format(c, order.Currency, ctx.Locale);
         var events = await store.EventsAsync(order.Id, ct);
-        string Day(DateTime d) => d.ToLocalTime().ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
+        string Day(DateTime d) => ShopTime.Local(d).ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
 
         var headHtml = $"<div class=\"shop-ordhead\"><h1>{E(ctx.T("shop.orderNo", order.Number))}</h1>{StatusBadge(ctx, order.Status)}<span class=\"shop-muted\">{E(Day(order.CreatedUtc))}</span></div>";
         var sb = new StringBuilder();           // the notices
@@ -1051,7 +1083,7 @@ internal static partial class ShopPublic
         if (history.Count > 0)
         {
             historyHtml.Append($"<section class=\"shop-card-box\"><h2>{E(ctx.T("shop.history"))}</h2><div class=\"shop-small\">");
-            foreach (var e in history) historyHtml.Append($"<div><span class=\"shop-muted\">{e.CreatedUtc.ToLocalTime().ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture)}</span> — {E(ctx.T("shop.event." + e.Kind))}</div>");
+            foreach (var e in history) historyHtml.Append($"<div><span class=\"shop-muted\">{ShopTime.Local(e.CreatedUtc).ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture)}</span> — {E(ctx.T("shop.event." + e.Kind))}</div>");
             historyHtml.Append("</div></section>");
         }
         var main = itemsHtml.ToString() + historyHtml;
@@ -1077,8 +1109,8 @@ internal static partial class ShopPublic
         // "Vertrag widerrufen" from the order itself: the order and its items are filled in (the link carries the order's key, as this page's own address does).
         if (ShopWithdrawals.Offered(order))
             side.Append($"<div class=\"shop-card-box shop-wd-box\"><h2>{E(ctx.T("shop.wd.title"))}</h2><p class=\"shop-muted shop-small\">{E(ctx.T("shop.wd.boxText"))}</p><a class=\"shop-btn ghost\" href=\"{E(ShopWithdrawals.LinkFor(order, true))}\">{E(ctx.T("shop.wd.button"))}</a></div>");
-        side.Append($"<div class=\"shop-card-box\"><h2>{E(ctx.T("shop.billingAddress"))}</h2><div class=\"shop-pre\">{E(order.Billing.Lines())}</div>");
-        if (order.Shipping.IsComplete) side.Append($"<h2 style=\"margin-top:16px\">{E(ctx.T("shop.shippingAddress"))}</h2><div class=\"shop-pre\">{E(order.Shipping.Lines())}</div>");
+        side.Append($"<div class=\"shop-card-box\"><h2>{E(ctx.T("shop.billingAddress"))}</h2><div class=\"shop-pre\">{E(order.Billing.Lines(ctx.Locale))}</div>");
+        if (order.Shipping.IsComplete) side.Append($"<h2 style=\"margin-top:16px\">{E(ctx.T("shop.shippingAddress"))}</h2><div class=\"shop-pre\">{E(order.Shipping.Lines(ctx.Locale))}</div>");
         side.Append("</div>");
 
         if (OrderStatus.IsPaid(order.Status))
@@ -1089,7 +1121,7 @@ internal static partial class ShopPublic
                 side.Append($"<div class=\"shop-card-box\"><h2>{E(ctx.T("shop.downloads"))}</h2>");
                 foreach (var d in downloads)
                     if (await store.FileAsync(d.FileId, ct) is { } file)
-                        side.Append($"<div style=\"margin-bottom:8px\"><a href=\"/shop/download/{E(Uri.EscapeDataString(order.Number))}/{Intl(file.Id)}{(token.Length > 0 ? "?t=" + E(Uri.EscapeDataString(token)) : "")}\">{E(file.FileName)}</a> <span class=\"shop-muted shop-small\">({E(FileSize(file.Size))}{(d.MaxDownloads > 0 ? ", " + E(ctx.T("shop.dlLeft", Math.Max(0, d.MaxDownloads - d.Count))) : "")}, {E(ctx.T("shop.dlUntil", d.ExpiresUtc.ToLocalTime().ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)))})</span></div>");
+                        side.Append($"<div style=\"margin-bottom:8px\"><a href=\"/shop/download/{E(Uri.EscapeDataString(order.Number))}/{Intl(file.Id)}{(token.Length > 0 ? "?t=" + E(Uri.EscapeDataString(token)) : "")}\">{E(file.FileName)}</a> <span class=\"shop-muted shop-small\">({E(FileSize(file.Size))}{(d.MaxDownloads > 0 ? ", " + E(DownloadsLeft(ctx, d)) : "")}, {E(ctx.T("shop.dlUntil", Day(d.ExpiresUtc)))})</span></div>");
                 side.Append("</div>");
             }
         }
@@ -1113,7 +1145,16 @@ internal static partial class ShopPublic
             ["head_html"] = headHtml, ["message_html"] = sb.ToString(), ["steps_html"] = stepsOrd.ToString(), ["pay_html"] = pay.ToString(), ["items_html"] = itemsHtml.ToString(), ["history_html"] = historyHtml.ToString(),
             ["side_html"] = side.ToString(), ["back_html"] = back
         };
-        return await ShopPageHost.RunAsync(ctx, "order", new PageView(null, ctx.T("shop.orderNo", order.Number), null, values, fallback) { NoIndex = true }, ct);
+        // The address carries the order's key (?t=…): a link followed from here (the parcel's tracking, a link in the site's own frame) must not take it along.
+        return (await ShopPageHost.RunAsync(ctx, "order", new PageView(null, ctx.T("shop.orderNo", order.Number), null, values, fallback) { NoIndex = true }, ct))
+            .WithHeader("Referrer-Policy", "no-referrer");
+    }
+
+    /// <summary>"noch 3 Downloads" / "noch 1 Download".</summary>
+    private static string DownloadsLeft(IPluginContext ctx, ShopStore.DownloadRow d)
+    {
+        var left = Math.Max(0, d.MaxDownloads - d.Count);
+        return left == 1 ? ctx.T("shop.dlLeftOne") : ctx.T("shop.dlLeft", left);
     }
 
     public static string FileSize(long bytes) => bytes switch
@@ -1137,10 +1178,16 @@ internal static partial class ShopPublic
         {
             var bytes = inv.Pdf;
             if (bytes.Length == 0) return PluginResult.NotFound();
-            return PluginResult.File(bytes, "application/pdf", $"{(inv.IsCredit ? "Gutschrift" : "Rechnung")}-{inv.Number}.pdf").WithHeader("Cache-Control", "private, no-store").WithHeader("X-Robots-Tag", "noindex");
+            // Named in the order's language, as the document inside it is written.
+            var en = order.Locale == "en";
+            var name = inv.IsCredit ? (en ? "Credit-note" : "Gutschrift") : (en ? "Invoice" : "Rechnung");
+            return PluginResult.File(bytes, "application/pdf", $"{name}-{inv.Number}.pdf").WithHeader("Cache-Control", "private, no-store").WithHeader("X-Robots-Tag", "noindex")
+                .WithHeader("Referrer-Policy", "no-referrer");
         }
         var self = $"/shop/invoice/{Uri.EscapeDataString(order.Number)}?pdf=1" + (ctx.Request.Q("t").Length > 0 ? "&t=" + Uri.EscapeDataString(ctx.Request.Q("t")) : "") + (wanted.Length > 0 ? "&doc=" + Uri.EscapeDataString(wanted) : "");
-        return PluginResult.Fragment(inv.Html.Replace(ShopInvoice.PdfMarker, E(self))).WithHeader("Cache-Control", "private, no-store").WithHeader("X-Robots-Tag", "noindex");
+        // Like the order page, its address carries the order's key: the logo or a link in the footer must not hand it on.
+        return PluginResult.Fragment(inv.Html.Replace(ShopInvoice.PdfMarker, E(self))).WithHeader("Cache-Control", "private, no-store").WithHeader("X-Robots-Tag", "noindex")
+            .WithHeader("Referrer-Policy", "no-referrer");
     }
 }
 

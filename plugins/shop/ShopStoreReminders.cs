@@ -28,7 +28,9 @@ internal sealed partial class ShopStore
     /// <summary>The carts that are due: reminder wanted, not yet sent, quiet since <paramref name="idleBefore"/>, and not older than <paramref name="notOlderThan"/> (nobody wants a mail about a cart from last month).</summary>
     public async Task<IReadOnlyList<ReminderCart>> CartsDueForReminderAsync(DateTime idleBefore, DateTime notOlderThan, int take, CancellationToken ct = default)
     {
-        var rows = await T("carts").QueryAsync(DataQuery.Everything.Eq("remind", true).Where("updated", DataOp.Lt, idleBefore).Where("updated", DataOp.Gt, notOlderThan).Page(0, take), ct);
+        // "Not yet sent" belongs in the query, before the page is cut: filtered afterwards, 25 carts reminded earlier filled every page and nobody got a reminder again.
+        var rows = await T("carts").QueryAsync(DataQuery.Everything.Eq("remind", true).Where("reminded", DataOp.IsNull).Where("updated", DataOp.Lt, idleBefore).Where("updated", DataOp.Gt, notOlderThan)
+            .OrderBy("updated").OrderBy("id").Page(0, take), ct);
         return rows.Where(r => r.Timestamp("reminded") is null && r.Text("email").Length > 0 && r.Text("restore_key").Length > 0)
             .Select(r => new ReminderCart(r.Id, r.Text("token"), r.Text("email"), r.Text("restore_key"), CartOf(r).Lines, r.Timestamp("updated") ?? DateTime.UtcNow)).ToList();
     }

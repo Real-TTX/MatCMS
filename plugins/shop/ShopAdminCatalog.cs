@@ -28,6 +28,13 @@ internal static class ShopAdminCatalog
         var store = new ShopStore(ctx.Data);
         if (ctx.Request.IsPost && ctx.Request.Action == "delete" && long.TryParse(ctx.Request.F("id"), out var del))
         {
+            // A product somebody ordered is switched off, never deleted: its files are the downloads customers paid for, and its variants are what old order lines
+            // and returned stock point at. Only the switch is written — the whole row would also write back a stock count an order may just have lowered.
+            if (await store.ProductAsync(del, ct) is { } ordered && await store.ProductInOrdersAsync(del, ct))
+            {
+                if (ordered.Active) await store.SwitchOffProductAsync(del, ct);
+                return PluginResult.Redirect($"{Section}/products", ctx.T("shop.adm.productKept", ordered.Title));
+            }
             foreach (var f in await store.FilesOfProductAsync(del, ct)) await ctx.Files.DeleteAsync(f.StorageName, ct);
             await store.DeleteProductAsync(del, ct);
             return PluginResult.Redirect($"{Section}/products", ctx.T("shop.adm.productDeleted"));
@@ -47,7 +54,7 @@ internal static class ShopAdminCatalog
             new[] { Ui.Column(ctx.T("shop.adm.product")), Ui.Column(ctx.T("shop.price"), right: true), Ui.Column(ctx.T("shop.adm.stock"), right: true) with { Phone = false }, Ui.Column(ctx.T("shop.adm.status")), Ui.Column("", actions: true) },
             products.Select(p => (Ui.RowFor($"{p.Title} {p.Slug} {p.Sku} {p.Category} {p.Tags}",
                 Ui.Html(ProductCell(ctx, p, catNames)),
-                Ui.Html($"<strong>{System.Net.WebUtility.HtmlEncode(Money.Format(p.PriceCents, cfg.Currency, "de"))}</strong>" + (p.OnSale ? $"<div class=\"muted\"><s>{System.Net.WebUtility.HtmlEncode(Money.Format(p.CompareCents, cfg.Currency, "de"))}</s> −{p.SavePercent} %</div>" : "") + (variants.TryGetValue(p.Id, out var n) ? $"<div class=\"muted\">{System.Net.WebUtility.HtmlEncode(ctx.T("shop.adm.variantCount", n))}</div>" : "")),
+                Ui.Html($"<strong>{System.Net.WebUtility.HtmlEncode(Money.Format(p.PriceCents, cfg.Currency, "de"))}</strong>" + (p.OnSale ? $"<div class=\"muted\"><s>{System.Net.WebUtility.HtmlEncode(Money.Format(p.CompareCents, cfg.Currency, "de"))}</s> −{p.SavePercent} %</div>" : "") + (variants.TryGetValue(p.Id, out var n) ? $"<div class=\"muted\">{System.Net.WebUtility.HtmlEncode(n == 1 ? ctx.T("shop.adm.variantCountOne") : ctx.T("shop.adm.variantCount", n))}</div>" : "")),
                 p.TrackStock ? (p.Stock <= cfg.LowStock ? Ui.Badge(Intl(p.Stock), p.Stock <= 0 ? UiTone.Error : UiTone.Warning) : Ui.Text(Intl(p.Stock)) with { Inline = true }) : Ui.Text("∞") with { Inline = true, Muted = true },
                 p.Active ? Ui.Badge(ctx.T("shop.adm.active"), UiTone.Success) : Ui.Badge(ctx.T("shop.adm.inactive"), UiTone.Muted),
                 Ui.Inline(
@@ -88,12 +95,13 @@ internal static class ShopAdminCatalog
         var cfg = ShopConfig.From(ctx.Settings);
         var id = long.TryParse(ctx.Request.R("id"), out var parsed) ? parsed : 0;
         var product = id == 0 ? new Product { TaxBp = cfg.DefaultTaxBp } : await store.ProductAsync(id, ct);
-        if (product is null) return PluginResult.Redirect($"{Section}/products");
+        if (product is null) return PluginResult.Redirect($"{Section}/products", ctx.T("shop.adm.notFound"), true);
         var variants = id == 0 ? new List<Variant>() : (await store.VariantsAsync(id, true, ct)).ToList();
         var variantRows = variants.Select(v => new VariantRow(v.Id, v.Name, v.PriceDeltaCents, v.TrackStock ? v.Stock : null, v.Sku, v.Image)).ToList();
         var options = ShopVariants.OptionsFromJson(product.VariantOptions);
         var created = 0; var generate = false;
         var oldSlug = product.Slug;
+        var oldSku = product.Sku;
         var otherLocales = ShopAdminTranslations.Locales(ctx);
         var translations = id == 0 ? new Dictionary<string, Translation>() : await store.TranslationsOfAsync("product", id, ct);
         Dictionary<string, Translation>? postedTranslations = null;
@@ -126,6 +134,9 @@ internal static class ShopAdminCatalog
                     // The further categories ticked in the form (the main one is never also a further one).
                     var extra = string.Join(",", allCats.Where(c => f.Form.ContainsKey("xcat_" + c.Slug) && c.Slug != read.Category).Select(c => c.Slug));
                     product = read with { VariantOptions = ShopVariants.OptionsToJson(options), ExtraCategories = extra };
+                    // A variant never costs less than nothing: the checkout would sell it for 0 (the same rule as the API, the operations and the import).
+                    if (error is null && variantRows.FirstOrDefault(r => read.PriceCents + r.DeltaCents < 0) is { } low) error = ctx.T("shop.adm.var.errBelowZero", low.Name);
+                    if (error is null) error = await SkuErrorAsync(ctx, store, id, oldSku, read.Sku, variantRows, ct);
                     if (error is null)
                     {
                         var slug = PluginText.Slugify(string.IsNullOrWhiteSpace(f.F("slug")) ? f.F("title") : f.F("slug"));
@@ -143,7 +154,7 @@ internal static class ShopAdminCatalog
                         var shown = f.F("attrs").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => long.TryParse(x, out var n) ? n : 0).ToHashSet();
                         foreach (var a in allAttrs.Where(a => shown.Contains(a.Id)))
                             await store.SetProductAttrAsync(saved, a.Id, ShopAttributes.ReadValues(a, f.F("attr_" + a.Id), f.Form.ContainsKey("attr_" + a.Id)), ct);
-                        return PluginResult.Redirect(ProductUrl(saved), generate ? ctx.T("shop.adm.var.created", created) : ctx.T("shop.adm.productSaved"));
+                        return PluginResult.Redirect(ProductUrl(saved), !generate ? ctx.T("shop.adm.productSaved") : created == 1 ? ctx.T("shop.adm.var.createdOne") : ctx.T("shop.adm.var.created", created));
                     }
                     break;
                 }
@@ -359,23 +370,63 @@ internal static class ShopAdminCatalog
     private static async Task SaveVariantsAsync(ShopStore store, long productId, List<VariantRow> wanted, CancellationToken ct)
     {
         var existing = await store.VariantsAsync(productId, false, ct);
-        var claimed = wanted.Where(w => w.Id > 0 && existing.Any(v => v.Id == w.Id)).Select(w => w.Id).ToHashSet();
+        var matched = MatchVariants(existing, wanted);
         var sort = 0;
+        foreach (var (w, current) in matched)
+        {
+            await store.SaveVariantAsync((current ?? new Variant { ProductId = productId }) with
+            {
+                Name = w.Name, Sku = w.Sku, PriceDeltaCents = w.DeltaCents, TrackStock = w.Stock is not null, Stock = w.Stock ?? 0, Active = true, Sort = sort++, Image = w.Image
+            }, ct);
+        }
+        var claimed = matched.Where(m => m.Current is not null).Select(m => m.Current!.Id).ToHashSet();
+        foreach (var gone in existing.Where(v => v.Active && !claimed.Contains(v.Id)))
+            await store.SaveVariantAsync(gone with { Active = false }, ct);
+    }
+
+    /// <summary>Which stored variant each row of the editor becomes: the one its id names, else a not yet claimed one of the same name (a switched-off variant comes back),
+    /// else a not yet claimed SWITCHED-OFF one with the row's article number (it keeps its number for good, so a row that wants the number gets that variant back —
+    /// renamed — instead of being refused for a holder the editor does not show), else none (a new one).</summary>
+    private static List<(VariantRow Row, Variant? Current)> MatchVariants(IReadOnlyList<Variant> existing, IReadOnlyList<VariantRow> wanted)
+    {
+        var claimed = wanted.Where(w => w.Id > 0 && existing.Any(v => v.Id == w.Id)).Select(w => w.Id).ToHashSet();
+        var result = new List<(VariantRow, Variant?)>();
         foreach (var w in wanted)
         {
             var current = w.Id > 0 ? existing.FirstOrDefault(v => v.Id == w.Id) : null;
             if (current is null)
             {
                 current = existing.FirstOrDefault(v => !claimed.Contains(v.Id) && string.Equals(v.Name, w.Name, StringComparison.OrdinalIgnoreCase));
+                current ??= w.Sku.Length == 0 ? null : existing.FirstOrDefault(v => !v.Active && !claimed.Contains(v.Id) && v.Sku == w.Sku);
                 if (current is not null) claimed.Add(current.Id);
             }
-            await store.SaveVariantAsync((current ?? new Variant { ProductId = productId }) with
-            {
-                Name = w.Name, Sku = w.Sku, PriceDeltaCents = w.DeltaCents, TrackStock = w.Stock is not null, Stock = w.Stock ?? 0, Active = true, Sort = sort++, Image = w.Image
-            }, ct);
+            result.Add((w, current));
         }
-        foreach (var gone in existing.Where(v => v.Active && !claimed.Contains(v.Id)))
-            await store.SaveVariantAsync(gone with { Active = false }, ct);
+        return result;
+    }
+
+    /// <summary>
+    /// The error for the first article number this save would SET that another product or variant already has — an ERP finds an article by it (<see cref="ShopStore.BySkuAsync"/>),
+    /// so two must never share one. Only a changed number is checked against the shop and the rest of the form: a duplicate already in the stored data does not block saving
+    /// the product it sits on.
+    /// </summary>
+    private static async Task<string?> SkuErrorAsync(IPluginContext ctx, ShopStore store, long productId, string storedSku, string sku, IReadOnlyList<VariantRow> rows, CancellationToken ct)
+    {
+        var existing = productId > 0 ? await store.VariantsAsync(productId, false, ct) : Array.Empty<Variant>();
+        // (number wanted, number stored, the variant the line is — 0 for the product itself)
+        var lines = new List<(string Sku, string Stored, long VariantId)> { (sku, storedSku, 0) };
+        lines.AddRange(MatchVariants(existing, rows).Select(m => (m.Row.Sku, m.Current?.Sku ?? "", m.Current?.Id ?? 0)));
+        foreach (var l in lines)
+        {
+            if (l.Sku.Length == 0 || l.Sku == l.Stored) continue;
+            if (lines.Count(o => o.Sku == l.Sku) > 1) return ctx.T("shop.adm.errSkuTaken", l.Sku);
+            // A line never holds its own CHANGED number, so the check leaves out the line of this form that gives the number up instead (moved from the product to one
+            // of its variants, or swapped between two lines): once saved, it is no longer there. A switched-off variant keeps its number and still counts.
+            var exceptProduct = lines[0].Stored == l.Sku && lines[0].Sku != l.Sku ? productId : 0;
+            var exceptVariant = lines.Skip(1).Where(o => o.Stored == l.Sku && o.Sku != l.Sku).Select(o => o.VariantId).FirstOrDefault();
+            if (await store.SkuTakenAsync(l.Sku, exceptProduct, exceptVariant, ct)) return ctx.T("shop.adm.errSkuTaken", l.Sku);
+        }
+        return null;
     }
 
     // ---- categories --------------------------------------------------------------------------------------
@@ -392,8 +443,9 @@ internal static class ShopAdminCatalog
             return PluginResult.Redirect($"{Section}/categories", ctx.T("shop.adm.categoryDeleted"));
         }
         var cats = await store.CategoriesAsync(ct);
-        var own = (await store.ProductsAsync(false, ct: ct)).Items.Where(p => p.Category.Length > 0).GroupBy(p => p.Category).ToDictionary(g => g.Key, g => g.Count());
-        var total = ShopCategories.RollUp(cats, own);
+        // What a category holds is decided in ONE place (ShopMembership): below it, further categories and its rule included — as the storefront counts, but over every
+        // product, switched-off ones too (the back office manages those as well).
+        var total = ShopMembership.Counts(cats, (await store.ProductsAsync(false, ct: ct)).Items, DateTime.UtcNow);
         static string E(string? t) => System.Net.WebUtility.HtmlEncode(t ?? "");
         var table = Ui.Table(
             new[] { Ui.Column(ctx.T("shop.adm.category")), Ui.Column(ctx.T("shop.adm.products"), right: true), Ui.Column(ctx.T("shop.adm.sort"), right: true) with { Phone = false }, Ui.Column("", actions: true) },
@@ -404,7 +456,7 @@ internal static class ShopAdminCatalog
                 var thumb = img.Length > 0 ? $"<span class=\"ui-thumb\" style=\"background-image:url('{E(img)}')\"></span>" : "<span class=\"ui-thumb empty\"><i class=\"ti ti-category\"></i></span>";
                 var desc = c.Description.Length > 90 ? c.Description[..90] + "…" : c.Description;
                 var cell = $"<div class=\"ui-media-cell\" style=\"padding-left:{t.Depth * 28}px\">{(t.Depth > 0 ? "<i class=\"ti ti-corner-down-right muted\" aria-hidden=\"true\"></i>" : "")}{thumb}<div><a href=\"{CategoryUrl(c.Id)}\"><strong>{E(c.Name)}</strong></a><div class=\"muted\">{CategorySubline(desc, c.Tags)}</div></div></div>";
-                var n = own.GetValueOrDefault(c.Slug); var all = total.GetValueOrDefault(c.Slug);
+                var all = total.GetValueOrDefault(c.Slug);
                 return Ui.RowFor($"{c.Name} {c.Slug} {c.Description} {c.Tags}",
                     Ui.Html(cell),
                     Ui.Text(Intl(all)) with { Inline = true },
@@ -424,7 +476,7 @@ internal static class ShopAdminCatalog
         var store = new ShopStore(ctx.Data);
         long.TryParse(ctx.Request.R("id"), out var id);
         var current = await store.CategoryAsync(id, ct);
-        if (id > 0 && current is null) return PluginResult.Redirect($"{Section}/categories");
+        if (id > 0 && current is null) return PluginResult.Redirect($"{Section}/categories", ctx.T("shop.adm.notFound"), true);
         current ??= new Category { ParentId = long.TryParse(ctx.Request.Q("parent"), out var pre) ? pre : 0 };
         var all = await store.CategoriesAsync(ct);
         string? error = null;
@@ -518,14 +570,14 @@ internal static class ShopAdminCatalog
             foreach (var r in rates)
             {
                 if (f.Form.ContainsKey($"del_{r.Id}")) { deletes.Add(r.Id); continue; }
-                var next = ReadRate(f, $"_{r.Id}", r, out var e);
+                var next = ReadRate(ctx, f, $"_{r.Id}", r, out var e);
                 if (e is not null) { error = e; break; }
                 updates.Add(next);
             }
             ShippingRate? created = null;
             if (error is null && f.F("name_new").Trim().Length > 0)
             {
-                created = ReadRate(f, "_new", new ShippingRate { Sort = rates.Count }, out var e);
+                created = ReadRate(ctx, f, "_new", new ShippingRate { Sort = rates.Count }, out var e);
                 error = e;
             }
             if (error is null)
@@ -557,21 +609,21 @@ internal static class ShopAdminCatalog
             Ui.Input("weight" + suffix, ctx.T("shop.adm.rateWeight"), r.MaxWeightGrams > 0 ? Intl(r.MaxWeightGrams) : "", UiInputType.Number) with { Help = deletable ? null : ctx.T("shop.adm.rateWeightHelp") }),
         Ui.Inline(Ui.Checkbox("active" + suffix, ctx.T("shop.adm.activeLabel"), r.Active || r.Id == 0), Ui.Checkbox("pickup" + suffix, ctx.T("shop.adm.ratePickup"), r.Pickup) with { Help = deletable ? null : ctx.T("shop.adm.ratePickupHelp") }, deletable ? Ui.Checkbox("del" + suffix, ctx.T("shop.adm.removeRate")) : null));
 
-    private static ShippingRate ReadRate(RequestData f, string suffix, ShippingRate current, out string? error)
+    private static ShippingRate ReadRate(IPluginContext ctx, RequestData f, string suffix, ShippingRate current, out string? error)
     {
         error = null;
         var name = f.F("name" + suffix).Trim();
-        if (name.Length == 0) error = "Eine Versandart braucht einen Namen.";
-        if (!Money.TryParse(f.F("price" + suffix), out var price) || price < 0) error ??= $"„{f.F("price" + suffix)}“ ist kein gültiger Preis ({name}).";
+        if (name.Length == 0) error = ctx.T("shop.adm.rateErrName");
+        if (!Money.TryParse(f.F("price" + suffix), out var price) || price < 0) error ??= ctx.T("shop.adm.rateErrPrice", f.F("price" + suffix), name);
         long free = 0;
-        if (f.F("free" + suffix).Trim().Length > 0 && (!Money.TryParse(f.F("free" + suffix), out free) || free < 0)) error ??= $"„{f.F("free" + suffix)}“ ist kein gültiger Betrag ({name}).";
+        if (f.F("free" + suffix).Trim().Length > 0 && (!Money.TryParse(f.F("free" + suffix), out free) || free < 0)) error ??= ctx.T("shop.adm.rateErrAmount", f.F("free" + suffix), name);
         var weight = int.TryParse(f.F("weight" + suffix), out var w) && w > 0 ? w : 0;
         var countries = f.F("countries" + suffix).Trim();
         if (countries.Length == 0) countries = "*";
         if (countries != "*")
         {
             var codes = countries.Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries).Select(c => c.ToUpperInvariant()).ToList();
-            if (codes.Any(c => c.Length != 2 || !char.IsAsciiLetter(c[0]) || !char.IsAsciiLetter(c[1]))) error ??= $"Länderkürzel müssen zwei Buchstaben haben ({name}).";
+            if (codes.Any(c => c.Length != 2 || !char.IsAsciiLetter(c[0]) || !char.IsAsciiLetter(c[1]))) error ??= ctx.T("shop.adm.rateErrCountries", name);
             countries = string.Join(",", codes.Distinct());
         }
         return current with { Name = name, Countries = countries, PriceCents = price, FreeFromCents = free, MaxWeightGrams = weight, Pickup = f.Form.ContainsKey("pickup" + suffix), Active = f.Form.ContainsKey("active" + suffix) };
@@ -585,11 +637,12 @@ internal static class ShopAdminCatalog
         var cfg = ShopConfig.From(ctx.Settings);
         var customers = await store.CustomersAsync(ct);
         var table = Ui.Table(
-            new[] { Ui.Column(ctx.T("shop.adm.customer")), Ui.Column(ctx.T("shop.adm.account")), Ui.Column(ctx.T("shop.adm.orderCount"), right: true), Ui.Column(ctx.T("shop.adm.spent"), right: true), Ui.Column(ctx.T("shop.adm.lastOrder")), Ui.Column("", actions: true) },
+            new[] { Ui.Column(ctx.T("shop.adm.customer")), Ui.Column(ctx.T("shop.adm.account")) with { Phone = false }, Ui.Column(ctx.T("shop.adm.orderCount"), right: true), Ui.Column(ctx.T("shop.adm.spent"), right: true),
+                    Ui.Column(ctx.T("shop.adm.lastOrder")) with { Phone = false }, Ui.Column("", actions: true) },
             customers.Select(c => (Ui.RowFor($"{c.Email} {c.Name}",
                 Ui.Inline(Ui.Link(string.IsNullOrWhiteSpace(c.Name) ? c.Email : c.Name, ShopAdminCustomers.Url(c.Email)), Ui.Text(c.Email) with { Inline = true, Muted = true }),
                 c.MemberId > 0 ? Ui.Badge(ctx.T("shop.adm.hasAccount"), UiTone.Success) : Ui.Badge(ctx.T("shop.adm.guest"), UiTone.Muted),
-                c.Orders, Money.Format(c.SpentCents, cfg.Currency, "de"), c.LastOrderUtc.ToLocalTime().ToString("dd.MM.yyyy", CultureInfo.InvariantCulture),
+                c.Orders, Money.Format(c.SpentCents, cfg.Currency, "de"), ShopTime.Local(c.LastOrderUtc).ToString("dd.MM.yyyy", CultureInfo.InvariantCulture),
                 Ui.Button(ctx.T("shop.adm.open"), ShopAdminCustomers.Url(c.Email), UiButtonKind.Ghost, small: true)) with { Tags = c.MemberId > 0 ? "account" : "guest" })),
             searchPlaceholder: ctx.T("action.search"), pageSize: 25, emptyText: ctx.T("shop.adm.noCustomers")) with
         {

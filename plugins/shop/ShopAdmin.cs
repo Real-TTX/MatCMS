@@ -34,15 +34,16 @@ internal static class ShopAdmin
         var paidOrders = await store.OrdersWhereAsync(DataQuery.Everything.Where("status", DataOp.In, new List<string> { OrderStatus.Paid, OrderStatus.Shipped, OrderStatus.Completed, OrderStatus.Refunded })
             .Where("paid", DataOp.Ge, since).Page(0, 2000), ct);
         var revenue = paidOrders.Sum(o => o.TotalCents - o.RefundedCents);
-        var products = await store.ProductsAsync(true, ct: ct);
+        // Only the number of active products: counted, not read.
+        var activeProducts = await store.CountProductsAsync(true, ct);
         var low = await store.LowStockAsync(cfg.LowStock, ct);
         var currency = paidOrders.Select(o => o.Currency).FirstOrDefault(c => !string.IsNullOrEmpty(c)) ?? cfg.Currency;
 
         var tiles = Ui.Stats(
             Ui.Stat(ctx.T("shop.adm.dash.toShip"), Intl(toShip), null, toShip > 0 ? UiTone.Warning : UiTone.Default, $"{Section}/orders?status={OrderStatus.Paid}"),
             Ui.Stat(ctx.T("shop.adm.dash.awaiting"), Intl(open), null, UiTone.Default, $"{Section}/orders?status={OrderStatus.AwaitingPayment}"),
-            Ui.Stat(ctx.T("shop.adm.dash.revenue"), Money.Format(revenue, currency, "de"), ctx.T("shop.adm.dash.orders30", paidOrders.Count), UiTone.Success, $"{Section}/orders"),
-            Ui.Stat(ctx.T("shop.adm.dash.products"), Intl(products.Total), low.Count > 0 ? ctx.T("shop.adm.dash.lowHint", low.Count) : null, low.Count > 0 ? UiTone.Warning : UiTone.Default, $"{Section}/products"));
+            Ui.Stat(ctx.T("shop.adm.dash.revenue"), Money.Format(revenue, currency, "de"), paidOrders.Count == 1 ? ctx.T("shop.adm.dash.orders30One") : ctx.T("shop.adm.dash.orders30", paidOrders.Count), UiTone.Success, $"{Section}/orders"),
+            Ui.Stat(ctx.T("shop.adm.dash.products"), Intl(activeProducts), low.Count > 0 ? ctx.T("shop.adm.dash.lowHint", low.Count) : null, low.Count > 0 ? UiTone.Warning : UiTone.Default, $"{Section}/products"));
 
         var (latest, _) = await store.OrdersAsync(null, null, take: 8, ct: ct);
         var latestTable = Ui.Table(
@@ -53,7 +54,7 @@ internal static class ShopAdmin
                 Ui.Button(ctx.T("shop.adm.open"), OrderUrl(o.Id), UiButtonKind.Ghost, small: true))),
             emptyText: ctx.T("shop.adm.noOrders"));
 
-        var notes = (await AttentionAsync(ctx, ct)).ToList();
+        var notes = (await NotesAsync(ctx, low, ct)).ToList();
         var attention = notes.Count == 0
             ? new UiNode?[] { Ui.Muted(ctx.T("shop.adm.dash.allGood")) }
             : notes.Take(6).Select(n => (UiNode?)Ui.Alert(n.Title + (string.IsNullOrWhiteSpace(n.Text) ? "" : " — " + n.Text), n.Tone)).ToArray();
@@ -69,7 +70,7 @@ internal static class ShopAdmin
         return PluginResult.Page(Ui.Stack(
             Ui.PageHead(null, ctx.T("shop.nav"),
                 Ui.Button(ctx.T("shop.adm.dash.openShop"), "/shop", UiButtonKind.Ghost, icon: "ti-external-link", small: true) with { NewTab = true },
-                Ui.Button(ctx.T("shop.adm.newProduct"), $"{Section}/products/0", products.Total == 0 ? UiButtonKind.Primary : UiButtonKind.Ghost, icon: "ti-plus", small: true)),
+                Ui.Button(ctx.T("shop.adm.newProduct"), $"{Section}/products/0", activeProducts == 0 ? UiButtonKind.Primary : UiButtonKind.Ghost, icon: "ti-plus", small: true)),
             tiles,
             Ui.Columns(new UiNode?[] { Ui.Card(ctx.T("shop.adm.dash.latest"), latestTable, Ui.Inline(Ui.Button(ctx.T("shop.adm.dash.allOrders"), $"{Section}/orders", UiButtonKind.Ghost, small: true))) }, side)),
             ctx.T("shop.nav"));
@@ -96,8 +97,14 @@ internal static class ShopAdmin
         var store = new ShopStore(ctx.Data);
         var status = ctx.Request.Q("status");
         var chosen = OrderStatus.All.Contains(status) ? status : ctx.Request.Q("filter");
-        var search = ctx.Request.Q("q");
-        var (orders, total) = await store.OrdersAsync(null, search.Length > 0 ? search : null, take: 400, ct: ct);
+        var search = ctx.Request.Q("q").Length > 0 ? ctx.Request.Q("q") : null;
+        var (latest, total) = await store.OrdersAsync(null, search, take: 400, ct: ct);
+        // The list filters in the browser while the filter's counts cover every order: an order that still waits for something (money, shipping, delivery) is
+        // therefore always in the list, however old — "to do (12)" must show twelve rows. Of the closed ones, the newest are enough.
+        var byId = latest.ToDictionary(o => o.Id);
+        foreach (var open in new[] { OrderStatus.AwaitingPayment, OrderStatus.Paid, OrderStatus.Shipped })
+            foreach (var o in (await store.OrdersAsync(open, search, ct: ct)).Items) byId.TryAdd(o.Id, o);
+        var orders = byId.Values.OrderByDescending(o => o.CreatedUtc).ThenByDescending(o => o.Id).ToList();
 
         // The status filter is a drop-down in the list's toolbar (the admin's own list shape), with "to do" first: what is paid and waits to be shipped.
         var counts = new Dictionary<string, long>();
@@ -106,12 +113,12 @@ internal static class ShopAdmin
         options.AddRange(OrderStatus.All.Select(s => (s, $"{ctx.T("shop.status." + s)} ({counts[s]})")));
 
         var table = Ui.Table(
-            new[] { Ui.Column("", actions: true), Ui.Column(ctx.T("shop.adm.number")), Ui.Column(ctx.T("shop.adm.date")), Ui.Column(ctx.T("shop.adm.customer")), Ui.Column(ctx.T("shop.adm.payment")),
-                    Ui.Column(ctx.T("shop.total"), right: true), Ui.Column(ctx.T("shop.adm.status")), Ui.Column("", actions: true) },
+            new[] { Ui.Column("", actions: true), Ui.Column(ctx.T("shop.adm.number")), Ui.Column(ctx.T("shop.adm.date")) with { Phone = false }, Ui.Column(ctx.T("shop.adm.customer")),
+                    Ui.Column(ctx.T("shop.adm.payment")) with { Phone = false }, Ui.Column(ctx.T("shop.total"), right: true), Ui.Column(ctx.T("shop.adm.status")), Ui.Column("", actions: true) },
             orders.Select(o => Ui.RowFor($"{o.Number} {o.Email} {o.Name} {o.InvoiceNumber}",
                 Ui.Html(Light(ctx, o.Status)),
                 Ui.Text(o.Number) with { Inline = true, Strong = true },
-                o.CreatedUtc.ToLocalTime().ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture),
+                ShopTime.Local(o.CreatedUtc).ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture),
                 o.Email.Length > 0 ? Ui.Link(string.IsNullOrWhiteSpace(o.Name) ? o.Email : o.Name + " · " + o.Email, ShopAdminCustomers.Url(o.Email)) : Ui.Text("—") with { Inline = true },
                 ctx.T("shop.pay." + (o.PaymentProvider.Length == 0 ? "none" : o.PaymentProvider)),
                 Money.Format(o.TotalCents, o.Currency, "de"),
@@ -133,7 +140,7 @@ internal static class ShopAdmin
     {
         var store = new ShopStore(ctx.Data);
         var cfg = ShopConfig.From(ctx.Settings);
-        if (!long.TryParse(ctx.Request.R("id"), out var id) || await store.OrderAsync(id, ct) is not { } order) return PluginResult.Redirect($"{Section}/orders");
+        if (!long.TryParse(ctx.Request.R("id"), out var id) || await store.OrderAsync(id, ct) is not { } order) return PluginResult.Redirect($"{Section}/orders", ctx.T("shop.adm.notFound"), true);
         var who = "admin:" + ctx.User.Name;
 
         // The packing slip: a page of its own that prints (no prices), opened from the order's head.
@@ -165,7 +172,7 @@ internal static class ShopAdmin
                 case "resend":
                 {
                     var key = ctx.Request.F("mail");
-                    if (!new[] { ShopMail.Placed, ShopMail.Paid, ShopMail.Shipped, ShopMail.Cancelled }.Contains(key)) return PluginResult.Redirect(back);
+                    if (!ResendableMails(order).Contains(key)) return PluginResult.Redirect(back, ctx.T("shop.adm.notPossible"), true);
                     var items = await store.ItemsAsync(id, ct);
                     var files = new List<ProductFile>();
                     foreach (var d in await store.DownloadsOfOrderAsync(id, ct)) if (!d.Revoked && await store.FileAsync(d.FileId, ct) is { } f) files.Add(f);
@@ -179,8 +186,14 @@ internal static class ShopAdmin
                 }
                 case "refund":
                 {
-                    var amount = Money.TryParse(ctx.Request.F("amount"), out var cents) ? cents : order.RefundableCents;
-                    if (amount <= 0 || amount > order.RefundableCents) return PluginResult.Redirect(back, ctx.T("shop.adm.refundRange", Money.Format(order.RefundableCents, order.Currency)), true);
+                    // The form names what was refunded when it was drawn. The target is "refunded so far + amount", read fresh, so a second click or a re-sent form after the
+                    // first refund went through would pay out once more (and give the provider a new idempotency key). A form without the field (opened before) goes on as before.
+                    if (ctx.Request.Form.ContainsKey("refunded")
+                        && (!long.TryParse(ctx.Request.F("refunded"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var shown) || shown != order.RefundedCents))
+                        return PluginResult.Redirect(back, ctx.T("shop.adm.refundStale", Money.Format(order.RefundedCents, order.Currency)), true);
+                    // An empty or unreadable amount is a slip of the hand, never "all of it": a refund cannot be taken back.
+                    if (!Money.TryParse(ctx.Request.F("amount"), out var amount) || amount <= 0 || amount > order.RefundableCents)
+                        return PluginResult.Redirect(back, ctx.T("shop.adm.refundRange", Money.Format(order.RefundableCents, order.Currency)), true);
                     var restock = ctx.Request.Form.ContainsKey("restock");
                     try
                     {
@@ -202,7 +215,7 @@ internal static class ShopAdmin
         var events = await store.EventsAsync(id, ct);
         var invoice = await store.InvoiceOfOrderAsync(id, ct);
         string Mo(long c) => Money.Format(c, order.Currency, "de");
-        string D(DateTime? d) => d is null ? "—" : d.Value.ToLocalTime().ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture);
+        string D(DateTime? d) => d is null ? "—" : ShopTime.Local(d.Value).ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture);
 
         var head = new List<UiNode?>();
         var docs = new List<UiNode?>();   // invoice, credit notes, packing slip, the customer's view: a card in the side column, so the head keeps only what moves the order on
@@ -260,6 +273,9 @@ internal static class ShopAdmin
                 Ui.Text(ctx.T("shop.adm.cancelConfirm")),
                 Ui.Form(Ui.Checkbox("notify", ctx.T("shop.adm.notifyCustomer"), true), Ui.FormActions(Ui.Submit(ctx.T("shop.adm.cancelOrder"), UiButtonKind.Danger, "action", "cancel")))));
         }
+        // A bank transfer that arrived after the job had cancelled the order for its expired deadline: the sale is real, the order comes back (MarkPaidAsync takes the stock again).
+        if (RevivableByHand(order))
+            steps.Add(Ui.Action(ctx.T("shop.adm.markPaid"), "paid", null, UiButtonKind.Ghost, confirm: ctx.T("shop.adm.markPaidRevive"), icon: "ti-check") with { WithLabel = true });
         if (order.Status == OrderStatus.Paid)
         {
             steps.Add(Ui.Submit(ctx.T("shop.adm.markShipped"), UiButtonKind.Primary, icon: "ti-truck-delivery", small: true) with { Opens = "ship-dialog" });
@@ -274,6 +290,7 @@ internal static class ShopAdmin
         {
             var stripe = order.PaymentIntent.Length > 0 && (order.PaymentProvider == Payments.Stripe && cfg.StripeReady || order.PaymentProvider == Payments.PayPal && cfg.PayPalReady);
             Card(ctx.T("shop.adm.refund"), Ui.Form(
+                Ui.Hidden("refunded", Intl(order.RefundedCents)),
                 Ui.Input("amount", ctx.T("shop.adm.refundAmount", order.Currency), Money.ForInput(order.RefundableCents)) with { Help = ctx.T(stripe ? "shop.adm.refundStripeHelp" : "shop.adm.refundManualHelp", Money.Format(order.RefundableCents, order.Currency)) },
                 Ui.Checkbox("restock", ctx.T("shop.adm.restock"), false),
                 Ui.FormActions(Ui.Submit(ctx.T("shop.adm.doRefund"), UiButtonKind.Danger, "action", "refund", confirm: ctx.T("shop.adm.refundConfirm")))));
@@ -285,14 +302,15 @@ internal static class ShopAdmin
                 Ui.FormActions(Ui.Submit(ctx.T("shop.adm.saveTracking"), UiButtonKind.Ghost, "action", "tracking"))),
                 link.Length > 0 ? Ui.Link(ctx.T("shop.trackShipment"), link, newTab: true) : null);
         }
+        var mails = ResendableMails(order);
         Card(ctx.T("shop.adm.mails"), Ui.Form(
-            Ui.Select("mail", ctx.T("shop.adm.mail"), ShopMail.Paid, Ui.Option(ShopMail.Placed, ctx.T("shop.adm.mailPlaced")), Ui.Option(ShopMail.Paid, ctx.T("shop.adm.mailPaid")), Ui.Option(ShopMail.Shipped, ctx.T("shop.adm.mailShipped")), Ui.Option(ShopMail.Cancelled, ctx.T("shop.adm.mailCancelled"))),
+            Ui.Select("mail", ctx.T("shop.adm.mail"), mails[^1], mails.Select(m => Ui.Option(m, MailLabel(ctx, m))).ToArray()),
             Ui.FormActions(Ui.Submit(ctx.T("shop.adm.resend"), UiButtonKind.Ghost, "action", "resend"))));
         Card(ctx.T("shop.adm.noteTitle"), Ui.Form(Ui.TextArea("text", ctx.T("shop.adm.note"), "", 2), Ui.FormActions(Ui.Submit(ctx.T("shop.adm.addNote"), UiButtonKind.Ghost, "action", "note"))));
 
         var history = Ui.Table(
             new[] { Ui.Column(ctx.T("shop.adm.date")), Ui.Column(ctx.T("shop.adm.by")), Ui.Column(ctx.T("shop.adm.what")) },
-            events.Select(e => Ui.Row(e.CreatedUtc.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss", CultureInfo.InvariantCulture), e.Actor,
+            events.Select(e => Ui.Row(ShopTime.Local(e.CreatedUtc).ToString("dd.MM.yyyy HH:mm:ss", CultureInfo.InvariantCulture), e.Actor,
                 e.Kind is "warning" or "mail-failed" or "payment-failed" ? (UiNode)Ui.Alert(e.Text, UiTone.Warning) : Ui.Text(e.Text) with { Inline = true })), emptyText: "—");
 
         // Main column: what was bought and what happened to it. Side column: the order's facts, the customer, and what can be done now.
@@ -303,6 +321,31 @@ internal static class ShopAdmin
         page.Add(Ui.Columns(new UiNode?[] { Ui.Card(ctx.T("shop.adm.items"), itemTable, totals), Ui.Card(ctx.T("shop.history"), history) }, side));
         return PluginResult.Page(Ui.Stack(page.ToArray()), ctx.T("shop.orderNo", order.Number));
     }
+
+    /// <summary>
+    /// The customer mails that fit what happened to the order, in the order they happen (the last is what the form preselects): the confirmation always, "payment received" once it
+    /// was paid, the shipping mail once it was shipped, the cancellation for a cancelled one. One click must never tell a customer who has not paid that their money arrived.
+    /// </summary>
+    internal static List<string> ResendableMails(Order order)
+    {
+        var mails = new List<string> { ShopMail.Placed };
+        if (order.Status is OrderStatus.Paid or OrderStatus.Shipped or OrderStatus.Completed or OrderStatus.Refunded) mails.Add(ShopMail.Paid);
+        if (order.Status is OrderStatus.Shipped or OrderStatus.Completed) mails.Add(ShopMail.Shipped);
+        if (order.Status == OrderStatus.Cancelled) mails.Add(ShopMail.Cancelled);
+        return mails;
+    }
+
+    private static string MailLabel(IPluginContext ctx, string mail) => mail switch
+    {
+        ShopMail.Paid => ctx.T("shop.adm.mailPaid"),
+        ShopMail.Shipped => ctx.T("shop.adm.mailShipped"),
+        ShopMail.Cancelled => ctx.T("shop.adm.mailCancelled"),
+        _ => ctx.T("shop.adm.mailPlaced")
+    };
+
+    /// <summary>A bank-transfer order the maintenance job cancelled because its payment deadline ran out: when the money comes in after all, the operator marks it paid by hand.</summary>
+    internal static bool RevivableByHand(Order order) =>
+        order.Status == OrderStatus.Cancelled && order.PaymentProvider == Payments.Bank && order.CancelReason == "expired" && OrderStatus.CanMove(order.Status, OrderStatus.Paid);
 
     /// <summary>The carrier of an order for a form: its own, else the operator's usual one (what is preselected when shipping).</summary>
     private static UiSelect CarrierSelect(IPluginContext ctx, ShopConfig cfg, Order order) =>
@@ -325,12 +368,15 @@ internal static class ShopAdmin
         var (orders, total) = await new ShopStore(ctx.Data).OrdersAsync(take: 30, ct: ct);
         return new DashboardCard(ctx.T("shop.adm.cardTitle"), orders.Select(o => new DashboardRow($"{ctx.T("shop.orderNo", o.Number)} · {Money.Format(o.TotalCents, o.Currency, "de")}", OrderUrl(o.Id))
         {
-            Icon = "ti-receipt", Meta = o.CreatedUtc.ToLocalTime().ToString("dd.MM. HH:mm", CultureInfo.InvariantCulture), Badge = ctx.T("shop.status." + o.Status)
+            Icon = "ti-receipt", Meta = ShopTime.Local(o.CreatedUtc).ToString("dd.MM. HH:mm", CultureInfo.InvariantCulture), Badge = ctx.T("shop.status." + o.Status)
         }).ToList())
         { AllUrl = $"{Section}/orders", AllLabel = ctx.T("shop.adm.dash.allOrders"), EmptyText = ctx.T("shop.adm.noOrders") };
     }
 
-    public static async Task<IEnumerable<AttentionNote>> AttentionAsync(IPluginContext ctx, CancellationToken ct)
+    public static Task<IEnumerable<AttentionNote>> AttentionAsync(IPluginContext ctx, CancellationToken ct) => NotesAsync(ctx, null, ct);
+
+    /// <summary>What needs the operator. <paramref name="lowStock"/> is the low-stock list when the caller already read it (the dashboard), so it is not read twice.</summary>
+    private static async Task<IEnumerable<AttentionNote>> NotesAsync(IPluginContext ctx, IReadOnlyList<Product>? lowStock, CancellationToken ct)
     {
         var store = new ShopStore(ctx.Data);
         var cfg = ShopConfig.From(ctx.Settings);
@@ -339,14 +385,15 @@ internal static class ShopAdmin
         // Withdrawals nobody has looked at yet: the law gives the customer his money back within 14 days.
         if (await store.CountWithdrawalsAsync(ShopWithdrawals.Received, ct) is var wdNew and > 0)
             notes.Add(new AttentionNote(ctx.T("shop.wd.att", wdNew), ctx.T("shop.wd.attText"), $"{Section}/withdrawals") { Tone = UiTone.Error, Icon = "ti-arrow-back-up" });
-        var stale = await store.OrdersWhereAsync(DataQuery.Everything.Eq("status", OrderStatus.Paid).Where("paid", DataOp.Lt, DateTime.UtcNow.AddDays(-3)), ct);
-        if (stale.Count > 0) notes.Add(new AttentionNote(ctx.T("shop.adm.attStale", stale.Count), "", $"{Section}/orders?status={OrderStatus.Paid}") { Tone = UiTone.Warning, Icon = "ti-package" });
+        var orders = ctx.Data.Table("orders");
+        var stale = await orders.CountAsync(DataQuery.Everything.Eq("status", OrderStatus.Paid).Where("paid", DataOp.Lt, DateTime.UtcNow.AddDays(-3)), ct);
+        if (stale > 0) notes.Add(new AttentionNote(stale == 1 ? ctx.T("shop.adm.attStaleOne") : ctx.T("shop.adm.attStale", stale), "", $"{Section}/orders?status={OrderStatus.Paid}") { Tone = UiTone.Warning, Icon = "ti-package" });
 
-        var waiting = await store.OrdersWhereAsync(DataQuery.Everything.Eq("status", OrderStatus.AwaitingPayment).Eq("payment_provider", Payments.Bank).Where("created", DataOp.Lt, DateTime.UtcNow.AddDays(-Math.Max(2, cfg.BankHoldDays / 2))), ct);
-        if (waiting.Count > 0) notes.Add(new AttentionNote(ctx.T("shop.adm.attBank", waiting.Count), ctx.T("shop.adm.attBankText"), $"{Section}/orders?status={OrderStatus.AwaitingPayment}") { Tone = UiTone.Info, Icon = "ti-building-bank" });
+        var waiting = await orders.CountAsync(DataQuery.Everything.Eq("status", OrderStatus.AwaitingPayment).Eq("payment_provider", Payments.Bank).Where("created", DataOp.Lt, DateTime.UtcNow.AddDays(-Math.Max(2, cfg.BankHoldDays / 2))), ct);
+        if (waiting > 0) notes.Add(new AttentionNote(waiting == 1 ? ctx.T("shop.adm.attBankOne") : ctx.T("shop.adm.attBank", waiting), ctx.T("shop.adm.attBankText"), $"{Section}/orders?status={OrderStatus.AwaitingPayment}") { Tone = UiTone.Info, Icon = "ti-building-bank" });
 
-        var low = await store.LowStockAsync(cfg.LowStock, ct);
-        if (low.Count > 0) notes.Add(new AttentionNote(ctx.T("shop.adm.attLow", low.Count), string.Join(", ", low.Take(5).Select(p => $"{p.Title} ({p.Stock})")), $"{Section}/products") { Tone = UiTone.Warning, Icon = "ti-alert-triangle" });
+        var low = lowStock ?? await store.LowStockAsync(cfg.LowStock, ct);
+        if (low.Count > 0) notes.Add(new AttentionNote(low.Count == 1 ? ctx.T("shop.adm.attLowOne") : ctx.T("shop.adm.attLow", low.Count), string.Join(", ", low.Take(5).Select(p => $"{p.Title} ({p.Stock})")), $"{Section}/products") { Tone = UiTone.Warning, Icon = "ti-alert-triangle" });
 
         if (cfg.StripeEnabled && !cfg.StripeReady) notes.Add(new AttentionNote(ctx.T("shop.adm.attStripeKey"), ctx.T("shop.adm.attStripeKeyText"), $"{Section}/_settings") { Tone = UiTone.Error });
         if (cfg.StripeReady && cfg.StripeWebhookSecret.Length == 0) notes.Add(new AttentionNote(ctx.T("shop.adm.attWebhook"), ctx.T("shop.adm.attWebhookText", ctx.Site.Origin + "/shop/webhook/stripe"), $"{Section}/_settings") { Tone = UiTone.Error });
@@ -360,11 +407,14 @@ internal static class ShopAdmin
         if (cfg.PayPalReady && cfg.PayPalWebhookId.Length == 0) notes.Add(new AttentionNote(ctx.T("shop.adm.attPayPalWebhook"), ctx.T("shop.adm.attPayPalWebhookText", ctx.Site.Origin + "/shop/webhook/paypal"), $"{Section}/_settings") { Tone = UiTone.Warning });
         if (!cfg.StripeReady && !cfg.PayPalReady && !cfg.BankEnabled) notes.Add(new AttentionNote(ctx.T("shop.adm.attNoPayment"), ctx.T("shop.adm.attNoPaymentText"), $"{Section}/_settings") { Tone = UiTone.Error });
         if (cfg.SellerName.Length == 0 || cfg.SellerAddress.Length == 0) notes.Add(new AttentionNote(ctx.T("shop.adm.attSeller"), ctx.T("shop.adm.attSellerText"), $"{Section}/_settings") { Tone = UiTone.Info });
-        var physical = await store.ProductsAsync(true, ct: ct);
+        // Two counts instead of the whole catalogue: is anything physical on sale, and how much of it is for collection only. ("kind" other than digital is physical,
+        // as ProductKind.Normalise reads it; Ne matches NULL too.)
+        var products = ctx.Data.Table("products");
+        var physical = DataQuery.Everything.Eq("active", true).Where("kind", DataOp.Ne, ProductKind.Digital);
         var activeRates = await store.RatesAsync(true, ct);
-        if (physical.Items.Any(p => !p.IsDigital) && activeRates.Count == 0)
+        if (activeRates.Count == 0 && await products.CountAsync(physical, ct) > 0)
             notes.Add(new AttentionNote(ctx.T("shop.adm.attShipping"), ctx.T("shop.adm.attShippingText"), $"{Section}/shipping") { Tone = UiTone.Error });
-        else if (physical.Items.Count(p => p.PickupOnly && !p.IsDigital) is var pickupOnly and > 0 && !activeRates.Any(r => r.Pickup))
+        else if (!activeRates.Any(r => r.Pickup) && await products.CountAsync(physical.Eq("pickup_only", true), ct) is var pickupOnly and > 0)
             notes.Add(new AttentionNote(ctx.T("shop.adm.attPickup"), ctx.T("shop.adm.attPickupText", pickupOnly), $"{Section}/shipping") { Tone = UiTone.Error });
         return notes;
     }

@@ -42,8 +42,8 @@ internal static class ShopAdminCoupons
         var cats = allCats.ToDictionary(c => c.Slug, c => ShopCategories.Label(allCats, c));
         string D(DateTime? d) => d is null ? "" : d.Value.ToLocalTime().ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
         var table = Ui.Table(
-            new[] { Ui.Column(ctx.T("shop.adm.cpCode")), Ui.Column(ctx.T("shop.adm.cpWorth")), Ui.Column(ctx.T("shop.adm.cpMin"), right: true), Ui.Column(ctx.T("shop.adm.cpUsed"), right: true),
-                    Ui.Column(ctx.T("shop.adm.cpValid")), Ui.Column(ctx.T("shop.adm.status")), Ui.Column("", actions: true) },
+            new[] { Ui.Column(ctx.T("shop.adm.cpCode")), Ui.Column(ctx.T("shop.adm.cpWorth")), Ui.Column(ctx.T("shop.adm.cpMin"), right: true) with { Phone = false }, Ui.Column(ctx.T("shop.adm.cpUsed"), right: true),
+                    Ui.Column(ctx.T("shop.adm.cpValid")) with { Phone = false }, Ui.Column(ctx.T("shop.adm.status")), Ui.Column("", actions: true) },
             coupons.Select(c =>
             {
                 var (key, tone) = StateOf(c);
@@ -73,7 +73,7 @@ internal static class ShopAdminCoupons
         var cfg = ShopConfig.From(ctx.Settings);
         var id = long.TryParse(ctx.Request.R("id"), out var parsed) ? parsed : 0;
         var coupon = id == 0 ? new Coupon { Kind = CouponKind.Percent, Value = 1000 } : await store.CouponAsync(id, ct);
-        if (coupon is null) return PluginResult.Redirect($"{Section}/coupons");
+        if (coupon is null) return PluginResult.Redirect($"{Section}/coupons", ctx.T("shop.adm.notFound"), true);
         string? error = null;
 
         if (ctx.Request.IsPost && ctx.Request.Action == "save")

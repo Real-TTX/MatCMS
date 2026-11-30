@@ -20,6 +20,8 @@ internal static class Payments
     public const string Stripe = "stripe";
     public const string PayPal = "paypal";
     public const string Bank = "bank";
+    /// <summary>The provider an order is recorded with when another plugin's method takes the payment; only such an order may be paid by <c>shop.payment.paid</c>.</summary>
+    public const string ExternalProvider = "external";
     private const string External = "x:";
 
     public static async Task<IReadOnlyList<PayMethod>> MethodsAsync(IPluginContext ctx, ShopConfig cfg, long totalCents, CancellationToken ct = default)
@@ -87,7 +89,14 @@ internal static class Payments
         return head + (cfg.BankDetails.Length > 0 ? "\n\n" + cfg.BankDetails : "");
     }
 
-    /// <summary>The line items of an order as Stripe wants them: every order line, then shipping — and the sum is exactly the order's total, so Stripe's amount can be checked against ours.</summary>
+    /// <summary>
+    /// Is the order held already for this payment that settles later (a debit, an e-check)? The hold writes the payment's id into <c>payment_intent</c>, which a waiting order
+    /// has not carried before; a payment without an id counts as held once the hold reaches beyond the first day (a new order is held for half an hour).
+    /// </summary>
+    internal static bool HeldFor(Order order, string paymentId) =>
+        paymentId.Length > 0 ? order.PaymentIntent == paymentId : order.ReservedUntilUtc > order.CreatedUtc.AddDays(1);
+
+    /// <summary>The order's currency as Stripe writes it: lower case (<c>eur</c>).</summary>
     public static string Currency(Order o) => o.Currency.ToLowerInvariant();
 }
 
@@ -119,6 +128,8 @@ internal static class StripePayments
             form.Add(new($"{p}[price_data][product_data][name]", name.Length > 250 ? name[..250] : name));
             form.Add(new($"{p}[quantity]", qty.ToString(CultureInfo.InvariantCulture)));
         }
+        // The line items as Stripe wants them: every order line, then shipping (and below, the coupon) — the sum is exactly the order's total, so Stripe's amount can be
+        // checked against ours when it reports the payment.
         foreach (var i in items) Line(i.DisplayTitle, i.UnitCents, i.Qty);
         if (order.ShippingCents > 0) Line(string.IsNullOrWhiteSpace(order.ShippingMethod) ? ctx.T("shop.shipping") : ctx.T("shop.shippingNamed", order.ShippingMethod), order.ShippingCents, 1);
 
@@ -164,7 +175,12 @@ internal static class StripePayments
             {
                 var old = await client.GetAsync("/v1/checkout/sessions/" + Uri.EscapeDataString(order.PaymentRef), ct);
                 if (old["status"]?.GetValue<string>() == "complete") { await ApplySessionAsync(ctx, cfg, new ShopStore(ctx.Data), old, ct); return new PaymentStart(null, ctx.T("shop.err.alreadyPaid")); }
-                if (old["status"]?.GetValue<string>() == "open") await client.PostAsync("/v1/checkout/sessions/" + Uri.EscapeDataString(order.PaymentRef) + "/expire", Array.Empty<KeyValuePair<string, string>>(), null, ct);
+                if (old["status"]?.GetValue<string>() == "open")
+                {
+                    // The order lets go of the old session first: its "expired" may arrive before the new session is stored, and must not end the order then.
+                    await new ShopStore(ctx.Data).UpdateOrderAsync(order.Id, new Dictionary<string, object?> { ["payment_ref"] = "" }, ct);
+                    await client.PostAsync("/v1/checkout/sessions/" + Uri.EscapeDataString(order.PaymentRef) + "/expire", Array.Empty<KeyValuePair<string, string>>(), null, ct);
+                }
             }
             catch (StripeException ex) { ctx.Log($"Alte Sitzung von {order.Number}: {ex.Message}"); }
         }
@@ -220,8 +236,12 @@ internal static class StripePayments
             case "checkout.session.expired":
             case "checkout.session.async_payment_failed":
             {
+                // Only the order's CURRENT session can end it: paying again closes the old session, whose "expired" then arrives while the customer pays the new one
+                // (the order is found by its number, but the session is not its own any more). RestartAsync lets go of the old session BEFORE closing it, so an
+                // "expired" that overtakes the new session's creation finds no session of the order; an order without one is ended by the upkeep job when its time is up.
                 var order = await OrderOfSessionAsync(store, obj, ct);
-                if (order is not null)
+                var sessionId = obj["id"]?.GetValue<string>() ?? "";
+                if (order is not null && sessionId.Length > 0 && order.PaymentRef == sessionId)
                     await ShopOrders.CancelAsync(ctx, cfg, order.Id, type.EndsWith("failed", StringComparison.Ordinal) ? "payment_failed" : "expired", "stripe",
                         type.EndsWith("failed", StringComparison.Ordinal) ? "Zahlung fehlgeschlagen" : "Stripe-Sitzung abgelaufen, nicht bezahlt", ct: ct);
                 break;
@@ -265,9 +285,10 @@ internal static class StripePayments
             }
             await ShopOrders.MarkPaidAsync(ctx, cfg, order.Id, "stripe", "Zahlung per Stripe erhalten", session["id"]?.GetValue<string>(), intent, ct);
         }
-        else if (order.Status == OrderStatus.AwaitingPayment)
+        else if (order.Status == OrderStatus.AwaitingPayment && !Payments.HeldFor(order, intent))
         {
-            // A payment method that settles later (a direct debit): the session is complete, the money is not. Hold the goods for as long as that takes.
+            // A payment method that settles later (a direct debit): the session is complete, the money is not. Hold the goods for as long as that takes — ONCE per payment:
+            // the upkeep job asks Stripe again every quarter of an hour, and pushing the hold on each time meant it never ran out. The intent written here marks it as held.
             await store.UpdateOrderAsync(order.Id, new Dictionary<string, object?> { ["reserved_until"] = DateTime.UtcNow.AddDays(7), ["payment_intent"] = intent }, ct);
             await store.AddEventAsync(order.Id, "payment", "Stripe: Zahlung wurde veranlasst, das Geld ist noch nicht da (verzögerte Zahlungsart)", "stripe", null, ct);
         }

@@ -66,6 +66,8 @@ internal static class ShopCoupons
         if (c.Kind == CouponKind.Shipping)
         {
             if (!cart.NeedsShipping) return ctx.T("shop.coupon.noShipping");
+            // Collected goods have no shipping to take off: the coupon would save nothing and still be used up.
+            if (cart.PickupOnly) return ctx.T("shop.coupon.pickupOnly");
         }
         else if (EligibleGoods(c, cart, await ScopeAsync(store, c, ct)) <= 0) return ctx.T("shop.coupon.nothingEligible");
         if (c.MinOrderCents > 0 && cart.SubtotalCents < c.MinOrderCents) return ctx.T("shop.coupon.minOrder", Money.Format(c.MinOrderCents, cfg.Currency, ctx.Locale));

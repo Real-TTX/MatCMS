@@ -54,7 +54,7 @@ internal static class ShopReports
 
     public static Sales Compute(IReadOnlyList<Order> orders, IReadOnlyList<OrderItem> items, Period period, int top = 10)
     {
-        bool InPeriod(Order o) { var d = DateOnly.FromDateTime(CountedOn(o).ToLocalTime()); return d >= period.From && d <= period.To; }
+        bool InPeriod(Order o) { var d = DateOnly.FromDateTime(ShopTime.Local(CountedOn(o))); return d >= period.From && d <= period.To; }
         var mine = orders.Where(o => Counts(o) && InPeriod(o)).ToList();
         var ids = mine.Select(o => o.Id).ToHashSet();
         var lines = items.Where(i => ids.Contains(i.OrderId)).ToList();
@@ -64,7 +64,7 @@ internal static class ShopReports
         long TaxLeft(Order o) => o.TotalCents <= 0 ? 0 : (long)Math.Round((decimal)o.TaxCents * Left(o) / o.TotalCents, MidpointRounding.AwayFromZero);
 
         var byMonth = period.Days > 62;
-        var course = mine.GroupBy(o => { var d = CountedOn(o).ToLocalTime(); return byMonth ? new DateOnly(d.Year, d.Month, 1) : DateOnly.FromDateTime(d); })
+        var course = mine.GroupBy(o => { var d = ShopTime.Local(CountedOn(o)); return byMonth ? new DateOnly(d.Year, d.Month, 1) : DateOnly.FromDateTime(d); })
             .OrderBy(g => g.Key).Select(g => new Bucket(g.Key.ToString(byMonth ? "yyyy-MM" : "yyyy-MM-dd", CultureInfo.InvariantCulture), g.Count(), g.Sum(Left), g.Sum(TaxLeft))).ToList();
 
         var products = lines.GroupBy(i => i.ProductId > 0 ? "p" + i.ProductId : "t" + i.Title)
@@ -91,8 +91,10 @@ internal static class ShopReports
         var margin = new DateTime(period.From.Year, period.From.Month, period.From.Day, 0, 0, 0, DateTimeKind.Utc).AddDays(-2);
         var q = DataQuery.Everything.Where("status", DataOp.In, new List<string> { OrderStatus.Paid, OrderStatus.Shipped, OrderStatus.Completed, OrderStatus.Refunded }).Where("paid", DataOp.Ge, margin).Page(0, 50000);
         var orders = await store.OrdersWhereAsync(q, ct);
-        var items = new List<OrderItem>();
-        foreach (var o in orders.Where(Counts)) items.AddRange(await store.ItemsAsync(o.Id, ct));
+        // The lines of all of them in a few queries ("Gesamt" reads thousands of orders), kept in the order they were read one by one before.
+        var counted = orders.Where(Counts).ToList();
+        var byOrder = await store.ItemsOfOrdersAsync(counted.Select(o => o.Id), ct);
+        var items = counted.SelectMany(o => byOrder.TryGetValue(o.Id, out var lines) ? lines : new List<OrderItem>()).ToList();
         return (orders, items);
     }
 
@@ -101,7 +103,7 @@ internal static class ShopReports
         var cfg = ShopConfig.From(ctx.Settings);
         var store = new ShopStore(ctx.Data);
         string Pick(string k) => ctx.Request.IsPost ? ctx.Request.F(k) : ctx.Request.Q(k);          // the date form posts, the tabs link
-        var period = Resolve(Pick("period"), Pick("from"), Pick("to"), DateOnly.FromDateTime(DateTime.Now));
+        var period = Resolve(Pick("period"), Pick("from"), Pick("to"), DateOnly.FromDateTime(ShopTime.Local(DateTime.UtcNow)));
         var (orders, items) = await LoadAsync(store, period, ct);
         var s = Compute(orders, items, period);
         var cur = cfg.Currency;
@@ -114,9 +116,9 @@ internal static class ShopReports
                 Ui.Submit(ctx.T("shop.rep.show"), UiButtonKind.Ghost)));
 
         var tiles = Ui.Stats(
-            Ui.Stat(ctx.T("shop.rep.revenue"), M(s.GrossCents), ctx.T("shop.rep.ordersN", s.Orders), UiTone.Success),
+            Ui.Stat(ctx.T("shop.rep.revenue"), M(s.GrossCents), s.Orders == 1 ? ctx.T("shop.rep.ordersOne") : ctx.T("shop.rep.ordersN", s.Orders), UiTone.Success),
             Ui.Stat(ctx.T("shop.rep.net"), M(s.NetCents), ctx.T("shop.rep.taxN", M(s.TaxCents))),
-            Ui.Stat(ctx.T("shop.rep.avg"), M(s.AverageCents), ctx.T("shop.rep.unitsN", s.Units)),
+            Ui.Stat(ctx.T("shop.rep.avg"), M(s.AverageCents), s.Units == 1 ? ctx.T("shop.rep.unitsOne") : ctx.T("shop.rep.unitsN", s.Units)),
             Ui.Stat(ctx.T("shop.rep.refunds"), M(s.RefundedCents), s.DiscountCents > 0 ? ctx.T("shop.rep.discountN", M(s.DiscountCents)) : null, s.RefundedCents > 0 ? UiTone.Warning : UiTone.Default));
 
         var max = Math.Max(1, s.Course.Count == 0 ? 1 : s.Course.Max(b => b.GrossCents));

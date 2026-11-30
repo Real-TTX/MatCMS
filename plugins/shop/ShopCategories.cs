@@ -71,6 +71,28 @@ internal static class ShopCategories
         return set;
     }
 
+    /// <summary><see cref="SlugsUnder"/> for every category at once, by its slug: the children are looked up in one map built once instead of a scan of the list per step.</summary>
+    public static Dictionary<string, HashSet<string>> SlugsUnderAll(IReadOnlyList<Category> cats)
+    {
+        var kids = cats.Where(c => c.ParentId != c.Id).GroupBy(c => c.ParentId).ToDictionary(g => g.Key, g => g.Select(c => c.Id).ToList());
+        var slugsOf = cats.GroupBy(c => c.Id).ToDictionary(g => g.Key, g => g.Select(c => c.Slug).ToList());
+        var result = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (var c in cats)
+        {
+            if (result.ContainsKey(c.Slug)) continue;                 // like SlugsUnder: the first category of a slug speaks for it
+            var ids = new HashSet<long> { c.Id };
+            var queue = new Queue<long>();
+            queue.Enqueue(c.Id);
+            while (queue.Count > 0)
+                if (kids.TryGetValue(queue.Dequeue(), out var below))
+                    foreach (var k in below) if (ids.Add(k)) queue.Enqueue(k);
+            var set = new HashSet<string>(StringComparer.Ordinal) { c.Slug };
+            foreach (var id in ids) set.UnionWith(slugsOf[id]);
+            result[c.Slug] = set;
+        }
+        return result;
+    }
+
     /// <summary>From the top level down to the category itself; empty for an unknown slug.</summary>
     public static List<Category> Path(IReadOnlyList<Category> cats, string slug)
     {
@@ -88,17 +110,4 @@ internal static class ShopCategories
 
     /// <summary>"Kaffee › Bohnen" — the name with its ancestors, for a list where the tree is not drawn.</summary>
     public static string Label(IReadOnlyList<Category> cats, Category c) => string.Join(" › ", Path(cats, c.Slug).Select(p => p.Name));
-
-    /// <summary>How many active products each category holds INCLUDING everything below it, from the per-category counts of the products themselves.</summary>
-    public static Dictionary<string, int> RollUp(IReadOnlyList<Category> cats, IReadOnlyDictionary<string, int> own)
-    {
-        var total = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var (slug, n) in own)
-        {
-            var path = Path(cats, slug);
-            if (path.Count == 0) { total[slug] = total.GetValueOrDefault(slug) + n; continue; }
-            foreach (var c in path) total[c.Slug] = total.GetValueOrDefault(c.Slug) + n;
-        }
-        return total;
-    }
 }

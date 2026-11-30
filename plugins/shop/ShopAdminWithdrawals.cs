@@ -53,7 +53,7 @@ internal static class ShopAdminWithdrawals
     {
         var store = new ShopStore(ctx.Data);
         long.TryParse(ctx.Request.R("id"), out var id);
-        if (await store.WithdrawalAsync(id, ct) is not { } w) return PluginResult.Redirect($"{Section}/withdrawals");
+        if (await store.WithdrawalAsync(id, ct) is not { } w) return PluginResult.Redirect($"{Section}/withdrawals", ctx.T("shop.adm.notFound"), true);
         if (ctx.Request.IsPost && ctx.Request.Action == "save")
         {
             var status = ShopWithdrawals.Statuses.Contains(ctx.Request.F("status")) ? ctx.Request.F("status") : w.Status;
@@ -61,7 +61,7 @@ internal static class ShopAdminWithdrawals
             if (note.Length > 4000) note = note[..4000];
             await store.SetWithdrawalAsync(w.Id, status, note, ct);
             if (status != w.Status && w.OrderId > 0)
-                await store.AddEventAsync(w.OrderId, "withdrawal", $"Widerruf {w.Number}: {ctx.T("shop.wd.st." + status)}", ctx.User.Name, null, ct);
+                await store.AddEventAsync(w.OrderId, "withdrawal", $"Widerruf {w.Number}: {ctx.T("shop.wd.st." + status)}", "admin:" + ctx.User.Name, null, ct);   // the actor in the form the order page writes
             return PluginResult.Redirect(Url(w.Id), ctx.T("shop.adm.saved"));
         }
 

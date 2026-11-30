@@ -154,7 +154,7 @@ public class ShopPayPalTests : IClassFixture<AppFactory>, IAsyncLifetime
         Assert.NotNull(paid.PaidUtc);
         Assert.Contains("Zahlung erhalten", page);
         var capture = _shop.PayPal.Calls.Single(c => c.Path == $"/v2/checkout/orders/{p.PayPalId}/capture");
-        Assert.Equal("capture-" + p.Order.Number, capture.Headers["PayPal-Request-Id"]);
+        Assert.Equal("capture-" + p.PayPalId, capture.Headers["PayPal-Request-Id"]);        // per PayPal order: a second one after "pay again" gets its own key
 
         await p.Visitor.GetStringAsync(ReturnUrl(p.Order));                                 // reload: nothing more happens
         Assert.Single(_shop.PayPal.Calls, c => c.Path.EndsWith("/capture") && c.Path.Contains(p.PayPalId));

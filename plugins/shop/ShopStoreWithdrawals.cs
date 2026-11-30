@@ -30,6 +30,14 @@ internal sealed partial class ShopStore
     public async Task<IReadOnlyList<Withdrawal>> WithdrawalsOfOrderAsync(long orderId, CancellationToken ct = default) =>
         (await T("withdrawals").QueryAsync(DataQuery.Everything.Eq("order_id", orderId).OrderBy("created"), ct)).Select(WithdrawalOf).ToList();
 
+    /// <summary>The declarations an account made while signed in (the data export lists them).</summary>
+    public async Task<IReadOnlyList<Withdrawal>> WithdrawalsOfMemberAsync(long memberId, CancellationToken ct = default) =>
+        memberId <= 0 ? Array.Empty<Withdrawal>() : (await T("withdrawals").QueryAsync(DataQuery.Everything.Eq("member_id", memberId).OrderBy("created"), ct)).Select(WithdrawalOf).ToList();
+
+    /// <summary>The declarations from this address about this order since <paramref name="sinceUtc"/> — to recognise "Widerruf bestätigen" pressed twice.</summary>
+    public async Task<IReadOnlyList<Withdrawal>> RecentWithdrawalsAsync(string email, string orderNumber, DateTime sinceUtc, CancellationToken ct = default) =>
+        (await T("withdrawals").QueryAsync(DataQuery.Everything.Eq("email", email).Eq("order_number", orderNumber).Where("created", DataOp.Ge, sinceUtc).OrderBy("id"), ct)).Select(WithdrawalOf).ToList();
+
     public Task<long> CountWithdrawalsAsync(string status, CancellationToken ct = default) =>
         T("withdrawals").CountAsync(DataQuery.Everything.Eq("status", status), ct);
 

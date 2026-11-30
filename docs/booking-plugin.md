@@ -1,6 +1,6 @@
 # Buchungs-Plugin — Entwurf
 
-Stand: 30.11.2026 — **B8 gebaut** (0.16: iCal zuverlässiger, Rentlio-Anbindung, §7a; Tests `BookingIcalReliabilityTests`, `BookingRentlioTests`). Davor 10.11.2026 — **B1–B6 gebaut** (`plugins/booking` 0.6: … B3 Belegungsplan, Zahlungen, PDF, Gästekartei; B4 iCal-Abgleich in beide Richtungen mit Konflikt-Meldung; B5 Online-Check-in (Felder je Land), Meldungen/CSV/PDF, Löschfrist, Gästemails vor/nach dem Aufenthalt, Reinigungsliste mit Teamkalender; B6 Kundenverbund (§8: Kartei-API, Abgleich mit Warteschlange, Zeitstempel je Feld); Tests `BookingTests`, `BookingFlowTests`, `BookingB3Tests`, `BookingIcalTests`, `BookingB5Tests`, `BookingFederationTests`). Demo: `matcms-demo-villa` (Villa Mirta). Abweichung vom Entwurf: das iCal-Fenster reicht drei Jahre voraus (Airbnb exportiert so weit).
+Stand: 30.11.2026 — **0.17 Feinschliff** (Ablauf, Rentlio-Heilung, Datenschutz, Texte; siehe README). Davor **B8 gebaut** (0.16: iCal zuverlässiger, Rentlio-Anbindung, §7a; Tests `BookingIcalReliabilityTests`, `BookingRentlioTests`). Davor 10.11.2026 — **B1–B6 gebaut** (`plugins/booking` 0.6: … B3 Belegungsplan, Zahlungen, PDF, Gästekartei; B4 iCal-Abgleich in beide Richtungen mit Konflikt-Meldung; B5 Online-Check-in (Felder je Land), Meldungen/CSV/PDF, Löschfrist, Gästemails vor/nach dem Aufenthalt, Reinigungsliste mit Teamkalender; B6 Kundenverbund (§8: Kartei-API, Abgleich mit Warteschlange, Zeitstempel je Feld); Tests `BookingTests`, `BookingFlowTests`, `BookingB3Tests`, `BookingIcalTests`, `BookingB5Tests`, `BookingFederationTests`). Demo: `matcms-demo-villa` (Villa Mirta). Abweichung vom Entwurf: das iCal-Fenster reicht drei Jahre voraus (Airbnb exportiert so weit).
 Apartments“): Belegungskalender, Buchungsanfragen, Saisonpreise, Gäste, Abgleich mit Booking.com/Airbnb/Rentlio, Check-in und Übergabe.
 Erste Seiten: **Villa Nika** und **Villa Sogi** (gemeinsame Gäste). Ergänzt `docs/plugin-system-v2.md`; wie beim Shop gilt: was das
 Plugin braucht und die API nicht kann, kommt **in die API**, nicht am Plugin vorbei.
@@ -129,7 +129,8 @@ Entscheidung Matthias 30.11.: **P1 (iCal zuverlässiger) + P2 (Rentlio) bauen**,
 
 **P1 — iCal zuverlässiger**: Abrufintervall je Seite (5/15/30/60 Min.), „Alle jetzt lesen“; Airbnbs „Reserved“ und „Airbnb (Not available)“ werden
 unterschieden (nur ein Aufenthalt ist eine Reinigung; der Reservierungs-Link aus der Beschreibung steht im Belegungsplan); ein Kalender, der plötzlich
-leer antwortet, obwohl er eben noch ≥ 3 kommende Belegungen hatte, wird erst beim zweiten leeren Lesen geglaubt; je Kanal „zuletzt geändert“ und der Takt
+leer antwortet, obwohl er eben noch ≥ 3 kommende Belegungen hatte, wird erst beim zweiten leeren Lesen geglaubt (0.17: der Job frühestens eine Stunde nach
+dem ersten, „Jetzt lesen“ sofort); je Kanal „zuletzt geändert“ und der Takt
 des Portals.
 
 **P2 — Rentlio**
@@ -317,7 +318,12 @@ kein Konto nötig), Checkliste je Einheit, „erledigt“ mit Zeit. Druck als PD
   Auskunft/Löschung je Gast im Admin; Buchungen bleiben für die Aufbewahrungspflicht, ihr Gast wird anonymisiert.
 - Operationen für KI/Cloud sind entweder ohne Personendaten (Belegung, Preise, Saisons) oder `PersonalData` (nie an ein fremdes Modell, wie Bestellungen).
 - Die Gastseite gilt nur mit ihrem Schlüssel (lang, zufällig, nur als Hash gespeichert), Antworten `no-store`, kein Index.
-- Öffentliche Formulare: Antiforgery, `PostsPerMinute`, Spam-Schutz der Seite; der Preis kommt nie aus dem Formular.
+- Öffentliche Formulare: die Anfrage hat KEIN Antiforgery-Token (ein Block kann keins tragen) — dafür Honigtopf, `PostsPerMinute` = 6 je Adresse
+  (eine Anfrage hält Nächte, auch in den Portal-Kalendern und in Rentlio) und höchstens 3 offene Anfragen/Angebote je E-Mail-Adresse (0.17). Gastseite,
+  Annehmen und Check-in tragen Antiforgery. Der Preis kommt nie aus dem Formular.
+- Gemerkte Meldedaten (Check-in „merken“) füllen nur über einen Link vor, der per MAIL kam — der erste Link einer Buchung ist der, auf den das
+  Anfrageformular weiterleitet, und beweist nichts über die Adresse (0.17, `BookingFlow.MailedKeyAsync`).
+- „Daten löschen“ nimmt die Adresse auch aus dem Verlauf und anonymisiert den Spiegel einer Zentrale (`remote_stays`) mit dieser Adresse.
 - Feeds: nur https, keine privaten Adressen, Größen- und Zeitgrenze (§7).
 
 ## 12. Was die Plugin-API dafür noch braucht (zu prüfen beim Bau)

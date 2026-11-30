@@ -259,7 +259,7 @@ members (`AddAdminMenu`, `AddBlock`, …) stay for the plugins already written a
   here go to Rentlio as a STOP-SELL (`availrates` `closed`, never stock), only the differences, and only days THIS site closed are ever opened again
   (`rentlio_map.closed`). A Rentlio stay is changed/cancelled in Rentlio — admin and `stay.move` refuse. A portal stay over a night taken here keeps its
   free nights and gets `conflict` (never silently dropped). iCal: `blocks.kind` (Airbnb "Reserved" vs "Not available"; Booking.com's "CLOSED - Not
-  available" is both and stays unknown), an EMPTY answer of a calendar that had ≥ 3 coming stays is believed only on the second read. Every outgoing call
+  available" is both and stays unknown), an EMPTY answer of a calendar that had ≥ 3 coming stays is believed only on the second read (by the job no sooner than an hour after the first). A Rentlio stay with a `conflict` takes its missing nights as soon as they are free (`BookingRentlio.HealAsync`, before every push). Every outgoing call
   of the plugin takes `BookingNet.Handler()` (the public-address wall in the connect) — a new one must too. Test seams `BookingIcal.HandlerFactory`,
   `BookingRentlio.HandlerFactory` (`BookingChannelsTests`, a stand-in Rentlio built from its docs).
 - **The MatCMS Store** (`plugins/matcms-store`, native, key `matcms-store`; design and stages `docs/official-store.md`) is the store SERVER and runs on matcms.de

@@ -278,7 +278,8 @@ public static class BookingFederation
                 ["phone"] = S("phone", 60), ["adults"] = Count(o["adults"]), ["children"] = Count(o["children"]), ["message"] = S("message", 3000),
                 ["hold_until"] = S("hold_until", 40), ["offer_until"] = S("offer_until", 40), ["created"] = S("created", 40),
                 // a link into the house's own admin: only an https address (or the test server's http://localhost)
-                ["origin"] = S("origin", 200) is var og && (og.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || og.StartsWith("http://localhost", StringComparison.OrdinalIgnoreCase)) && !og.Contains('"') ? og.TrimEnd('/') : ""
+                ["origin"] = S("origin", 200) is var og && Uri.TryCreate(og, UriKind.Absolute, out var ou) && ou.UserInfo.Length == 0 && !og.Contains('"')
+                    && (ou.Scheme == Uri.UriSchemeHttps || (ou.Scheme == Uri.UriSchemeHttp && ou.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))) ? og.TrimEnd('/') : ""
             };
             var row = await t.FindAsync(DataQuery.Everything.Eq("site", site).Eq("ref", reference), ct);
             if (row is null) await t.InsertAsync(values, ct); else await t.UpdateAsync(row.Id, values, ct);
@@ -294,7 +295,7 @@ public static class BookingFederation
         var store = new BookingStore(ctx.Data);
         var units = (await store.UnitsAsync(ct)).ToDictionary(u => u.Id);
         var houses = (await store.PropertiesAsync(ct)).ToDictionary(p => p.Id, p => p.Name);
-        foreach (var b in (await BookingFlow.ListAsync(ctx.Data, null, ct)).Where(b => b.Email == email))
+        foreach (var b in (await ctx.Data.Table(BookingStore.TBookings).QueryAsync(DataQuery.Everything.Eq("email", email).OrderBy("arrival"), ct)).Select(BookingFlow.Map))
         {
             units.TryGetValue(b.UnitId, out var u);
             list.Add(new JsonObject
@@ -358,20 +359,8 @@ public static class BookingFederation
     {
         var key = (ctx.Settings.Get(KeyKey) ?? "").Trim();
         if (key.Length == 0) throw new HttpRequestException(BookingStrings.Pack("booking.fed.err.noKey"));
-        var handler = HandlerFactory?.Invoke() ?? new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false, AutomaticDecompression = DecompressionMethods.All, PooledConnectionLifetime = TimeSpan.FromMinutes(1),
-            // the same wall as for the portals' calendars: only PUBLIC addresses, checked on the resolved IP inside the connect itself
-            ConnectCallback = async (context, token) =>
-            {
-                var addresses = IPAddress.TryParse(context.DnsEndPoint.Host, out var literal) ? new[] { literal } : await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, token);
-                var allowed = addresses.Where(BookingIcal.IsPublic).ToList();
-                if (allowed.Count == 0) throw new HttpRequestException(BookingStrings.Pack("booking.net.notPublic"));
-                var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-                try { await socket.ConnectAsync(allowed[0], context.DnsEndPoint.Port, token); return new NetworkStream(socket, ownsSocket: true); }
-                catch { socket.Dispose(); throw; }
-            }
-        };
+        // the same wall as every other outgoing call of the plugin: only PUBLIC addresses, checked on the resolved IP inside the connect itself
+        var handler = HandlerFactory?.Invoke() ?? BookingNet.Handler();
         var client = new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(20) };
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
         client.DefaultRequestHeaders.UserAgent.ParseAdd("MatCMS-Buchungen/1.0");
@@ -384,9 +373,7 @@ public static class BookingFederation
         if (body is not null) req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
         using var res = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
         if (notFoundIsNull && res.StatusCode == HttpStatusCode.NotFound) return null;
-        if (res.Content.Headers.ContentLength > MaxBytes) throw new HttpRequestException(BookingStrings.Pack("booking.fed.err.tooBig"));
-        var bytes = await res.Content.ReadAsByteArrayAsync(ct);
-        if (bytes.Length > MaxBytes) throw new HttpRequestException(BookingStrings.Pack("booking.fed.err.tooBig"));
+        var bytes = await BookingNet.ReadAsync(res, MaxBytes, "booking.fed.err.tooBig", ct);
         JsonObject? json = null;
         try { json = JsonNode.Parse(bytes) as JsonObject; } catch { /* not JSON — said below */ }
         if (res.IsSuccessStatusCode) return json ?? throw new HttpRequestException(BookingStrings.Pack("booking.fed.err.notMatcms"));
@@ -487,11 +474,21 @@ public static class BookingFederation
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or OperationCanceledException) { /* the job sends it again */ }
     }
 
-    /// <summary>A page or route that changes bookings: after a POST, the house hands the change on at once (see <see cref="PushNowAsync"/>).</summary>
+    /// <summary>
+    /// After a change of bookings: to the central site of a federation and to Rentlio, each at most 5 seconds (one after the other — both write their
+    /// state into the plugin's tables, and SQLite takes one writer at a time). Either does nothing where it is not set up.
+    /// </summary>
+    public static async Task PushAllNowAsync(IPluginContext ctx, CancellationToken ct)
+    {
+        await PushNowAsync(ctx, ct);
+        await BookingRentlio.PushNowAsync(ctx, ct);
+    }
+
+    /// <summary>A page or route that changes bookings: after a POST, the house hands the change on at once (see <see cref="PushAllNowAsync"/>).</summary>
     public static PluginHandler Pushing(PluginHandler handler) => async (ctx, ct) =>
     {
         var result = await handler(ctx, ct);
-        if (ctx.Request.IsPost) { await PushNowAsync(ctx, ct); await BookingRentlio.PushNowAsync(ctx, ct); }
+        if (ctx.Request.IsPost) await PushAllNowAsync(ctx, ct);
         return result;
     };
 

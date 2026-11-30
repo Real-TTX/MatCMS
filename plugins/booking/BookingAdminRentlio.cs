@@ -75,7 +75,7 @@ public static class BookingAdminRentlio
             error.Length > 0 ? Ui.Alert(ctx.T("booking.rl.lastError", BookingStrings.Shown(ctx.T, error)), UiTone.Error) : null,
             BookingRentlio.ReadOnly(ctx) ? Ui.Alert(ctx.T("booking.rl.readOnlyOn"), UiTone.Warning) : null,
             Ui.KeyValue(
-                (ctx.T("booking.rl.lastRun"), lastRun is null ? ctx.T("booking.rl.never") : BookingMail.Local(lastRun)),
+                (ctx.T("booking.rl.lastRun"), lastRun is null ? ctx.T("booking.rl.never") : BookingMail.Local(ctx.T, lastRun)),
                 (ctx.T("booking.rl.webhookUrl"), BookingRentlio.WebhookUrl(ctx, token)),
                 (ctx.T("booking.rl.webhookToken"), token)),
             Ui.Muted(ctx.T("booking.rl.webhookHelp")),
@@ -104,9 +104,10 @@ public static class BookingAdminRentlio
                             Ui.Submit(ctx.T("booking.rl.map"), UiButtonKind.Ghost, "action", "map", small: true)),
                         m is null ? Ui.Muted(ctx.T("booking.rl.notMapped"))
                             : m.PushError.Length > 0 ? Ui.Badge(ctx.T("booking.admin.error", BookingStrings.Shown(ctx.T, m.PushError)), UiTone.Error)
-                            : Ui.Stack(Ui.Badge(m.PushedAt is null ? ctx.T("booking.rl.notPushed") : ctx.T("booking.rl.pushedAt", BookingMail.Local(m.PushedAt)), m.PushedAt is null ? UiTone.Warning : UiTone.Success),
+                            : Ui.Stack(Ui.Badge(m.PushedAt is null ? ctx.T("booking.rl.notPushed") : ctx.T("booking.rl.pushedAt", BookingMail.Local(ctx.T, m.PushedAt)), m.PushedAt is null ? UiTone.Warning : UiTone.Success),
                                 Ui.Muted(ctx.T("booking.rl.closedDays", m.Closed.Count(d => d >= B.Today)))));
-                }), emptyText: ctx.T("booking.rl.noUnits")),
+                }), emptyText: ctx.T("booking.rl.noUnits"))
+                with { Below = units.Count == 0 ? new UiNode[] { Ui.Button(ctx.T("booking.admin.addUnit"), R + "units/new", icon: "ti-plus") } : Array.Empty<UiNode>() },
             Ui.Muted(ctx.T("booking.rl.mappingHelp"))));
 
         return PluginResult.Page(Ui.Stack(head, Ui.Columns(new UiNode?[] { mapping }, new UiNode?[] { state })), ctx.T("booking.rl.nav"));

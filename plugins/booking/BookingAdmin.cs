@@ -10,6 +10,17 @@ public static class BookingAdmin
 {
     public const string Root = "/admin/p/booking/";
 
+    /// <summary>A column that is only a detail stays out of the card a row becomes on a phone (UiColumn.Phone, CMS 1.13.371). On an older host the
+    /// property does not exist — the column is simply shown, the page must not fail.</summary>
+    internal static UiColumn NotOnPhone(UiColumn c)
+    {
+        try { return OffPhone(c); }
+        catch (Exception ex) when (ex is MissingMethodException or TypeLoadException) { return c; }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static UiColumn OffPhone(UiColumn c) => c with { Phone = false };
+
     public static void Configure(IPluginBuilder b)
     {
         var section = b.Admin.Section("booking.admin.nav", "ti-calendar-check", AdminGroup.Content, 26)
@@ -185,7 +196,7 @@ public static class BookingAdmin
         string House(long id) => houses.FirstOrDefault(h => h.Id == id)?.Name ?? "–";
         return PluginResult.Page(Ui.Stack(
             Ui.PageHead(null, ctx.T("booking.admin.units")),
-            Ui.Table(new[] { Ui.Column(ctx.T("booking.admin.unit")), Ui.Column(ctx.T("booking.admin.property")), Ui.Column(ctx.T("booking.admin.colPersons")), Ui.Column(ctx.T("booking.admin.colBasePrice"), right: true), Ui.Column(ctx.T("booking.admin.colStatus")) },
+            Ui.Table(new[] { Ui.Column(ctx.T("booking.admin.unit")), Ui.Column(ctx.T("booking.admin.property")), Ui.Column(ctx.T("booking.admin.colPersons")), NotOnPhone(Ui.Column(ctx.T("booking.admin.colBasePrice"), right: true)), Ui.Column(ctx.T("booking.admin.colStatus")) },
                 units.Select(u => Ui.RowFor(u.Name + " " + House(u.PropertyId), Ui.Inline(Ui.Link(u.Name, Root + "units/" + u.Id), u.Contains.Count > 0 ? Ui.Badge(ctx.T("booking.admin.wholeHouse"), UiTone.Info) : null),
                     House(u.PropertyId), u.GuestsStd == u.GuestsMax ? B.Num(u.GuestsMax) : u.GuestsStd + "–" + u.GuestsMax, B.Money(ctx.T, u.BasePrice, Cur(ctx)) + ctx.T("booking.admin.perNightSlash"),
                     u.Active ? Ui.Badge(ctx.T("booking.admin.bookable"), UiTone.Success) : Ui.Badge(ctx.T("booking.admin.inactive")))),
@@ -230,7 +241,11 @@ public static class BookingAdmin
             var std = Int(ctx.Request.F("guests_std"), 2, 1, 50);
             var max = Math.Max(std, Int(ctx.Request.F("guests_max"), std, 1, 50));
             // only units of the same house, never itself, never a "whole house" (one level)
-            var contains = all.Where(o => o.Id != u?.Id && o.PropertyId == house.Id && o.Contains.Count == 0 && B.Checked(ctx.Request.F("contains_" + o.Id))).Select(o => B.Num(o.Id));
+            var contains = all.Where(o => o.Id != u?.Id && o.PropertyId == house.Id && o.Contains.Count == 0 && B.Checked(ctx.Request.F("contains_" + o.Id))).Select(o => B.Num(o.Id)).ToList();
+            // a stay of the whole house wrote its nights into the apartments it contained THEN — an apartment added now would look free under it
+            if (u is not null && contains.Any(c => !u.Contains.Any(x => B.Num(x) == c))
+                && (await store.NightsAsync(new[] { u.Id }, B.Today, B.Today.AddYears(3), ct)).Any(n => n.Origin == u.Id))
+                return PluginResult.Redirect(self, ctx.T("booking.admin.containsBusy"), true);
             var values = new Dictionary<string, object?>
             {
                 ["property_id"] = house.Id, ["name"] = name, ["slug"] = await store.FreeSlugAsync(BookingStore.TUnits, ctx.Request.F("slug") is { Length: > 0 } sl ? sl : name, u?.Id ?? 0, ct),

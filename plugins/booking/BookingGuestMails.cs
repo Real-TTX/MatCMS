@@ -26,9 +26,9 @@ public static class BookingGuestMails
             "Bald geht's los: Ihr Online-Check-in für {{einheit}}",
             "Hallo {{name}},\n\nin wenigen Tagen ist es so weit – wir freuen uns auf Sie! Bitte tragen Sie vorab die Angaben aller Mitreisenden ein (wir müssen unsere Gäste melden):\n{{checkin_link}}\n\nAnreise: {{anreise}}, Check-in ab {{checkin}} Uhr\n\nAnfahrt:\n{{anfahrt}}\n\nHausregeln:\n{{hausregeln}}\n\nDen Zugang (Schlüssel/Code) schicken wir Ihnen am Tag vor der Anreise.\n\nViele Grüße\n{{website}}\n")
         { Placeholders = Common.Concat(new[] { Ph("checkin_link", "Link zum Online-Check-in"), Ph("anfahrt", "Anfahrt aus dem Objekt"), Ph("hausregeln", "Hausregeln aus dem Objekt") }).ToArray() },
-        new(ArrivalMail, "Buchungen: Zugang am Tag vor der Anreise (an den Gast)", "Am Tag vor der Anreise: Zugang (Schlüssel, Türcode) und WLAN aus der Einheit.",
-            "Morgen ist Anreise: so kommen Sie in {{einheit}}",
-            "Hallo {{name}},\n\nmorgen ist Ihr Anreisetag. Check-in ab {{checkin}} Uhr.\n\nZugang:\n{{zugang}}\n\nWLAN: {{wlan}}\n\nAlles zu Ihrer Buchung: {{link}}\n\nGute Reise!\n{{website}}\n")
+        new(ArrivalMail, "Buchungen: Zugang am Tag vor der Anreise (an den Gast)", "Am Tag vor der Anreise (bei kurzfristigen Buchungen am Anreisetag): Zugang (Schlüssel, Türcode) und WLAN aus der Einheit.",
+            "Ihre Anreise am {{anreise}}: so kommen Sie in {{einheit}}",
+            "Hallo {{name}},\n\nam {{anreise}} ist Ihr Anreisetag. Check-in ab {{checkin}} Uhr.\n\nZugang:\n{{zugang}}\n\nWLAN: {{wlan}}\n\nAlles zu Ihrer Buchung: {{link}}\n\nGute Reise!\n{{website}}\n")
         { Placeholders = Common.Concat(new[] { Ph("zugang", "Zugang aus der Einheit (Schlüssel, Code)"), Ph("wlan", "WLAN aus der Einheit") }).ToArray() },
         new(DepartureMail, "Buchungen: Abreise (an den Gast)", "Am Morgen des Abreisetags: die Hinweise zur Abreise aus dem Objekt.",
             "Heute ist Abreise – ein paar Hinweise",
@@ -62,8 +62,7 @@ public static class BookingGuestMails
     public static async Task RunAsync(IPluginContext ctx, CancellationToken ct)
     {
         var today = B.Today;
-        int hour;
-        try { hour = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin")).Hour; } catch (TimeZoneNotFoundException) { hour = DateTime.UtcNow.Hour; }
+        var hour = B.Local(DateTime.UtcNow).Hour;
         var days = double.TryParse(ctx.Settings.Get(BookingCheckin.DaysKey), NumberStyles.Number, CultureInfo.InvariantCulture, out var d) && d >= 1 ? (int)d : 7;
         var store = new BookingStore(ctx.Data);
         foreach (var b in await BookingFlow.ListAsync(ctx.Data, new[] { BookingStatus.Confirmed }, ct))
@@ -86,8 +85,10 @@ public static class BookingGuestMails
             values["checkin_link"] = values["link"] + "/checkin";
             values["anfahrt"] = house?.Directions is { Length: > 0 } dir ? dir : "–";
             values["hausregeln"] = house?.HouseRules is { Length: > 0 } hr ? hr : "–";
-            values["zugang"] = unit?.AccessInfo is { Length: > 0 } acc ? acc : "Wir melden uns persönlich bei Ihnen.";
-            values["wlan"] = unit?.Wifi is { Length: > 0 } w ? w : "–";
+            // the way in and the Wi-Fi only in the mail of the day before — a template that names them anywhere else gets "–", never the code weeks early
+            var near = due == ArrivalMail;
+            values["zugang"] = !near ? "–" : unit?.AccessInfo is { Length: > 0 } acc ? acc : "Wir melden uns persönlich bei Ihnen.";
+            values["wlan"] = near && unit?.Wifi is { Length: > 0 } w ? w : "–";
             values["abreise_info"] = house?.CheckoutInfo ?? "";
             values["bewertung"] = ctx.Settings.Get(ReviewKey) is { Length: > 0 } rv ? "Wenn es Ihnen gefallen hat, freuen wir uns sehr über eine Bewertung:\n" + rv : "";
             var label = due switch { CheckinMail => "Check-in-Link", ArrivalMail => "Zugang", DepartureMail => "Abreise", _ => "Danke" };

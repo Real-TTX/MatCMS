@@ -37,7 +37,10 @@ public static class BookingCleaning
         var store = new BookingStore(data);
         var units = (await store.UnitsAsync(ct)).Where(u => u.Active && u.Contains.Count == 0).ToList();
         var nights = await store.NightsAsync(units.Select(u => u.Id), from.AddDays(-1), to.AddDays(60), ct);
-        var bookings = (await BookingFlow.ListAsync(data, null, ct)).ToDictionary(b => b.Id);
+        // only the bookings these nights belong to, not every stay ever made
+        var bookings = new Dictionary<long, Booking>();
+        foreach (var part in nights.Where(n => n.BookingId > 0).Select(n => (object)n.BookingId).Distinct().Chunk(500))
+            foreach (var r in await data.Table(BookingStore.TBookings).QueryAsync(DataQuery.Everything.Where("id", DataOp.In, part), ct)) bookings[r.Id] = BookingFlow.Map(r);
         var blocks = new Dictionary<long, Block>();
         foreach (var u in units) foreach (var bl in await store.BlocksAsync(u.Id, ct)) blocks[bl.Id] = bl;
         var fees = new Dictionary<long, string>();
@@ -117,14 +120,15 @@ public static class BookingCleaning
                     case "assign": await SetAsync(ctx.Data, unitId, day, new() { ["assignee"] = Cleaners(ctx).Contains(f.F("assignee")) ? f.F("assignee") : "" }, ct); break;
                     case "done": await SetAsync(ctx.Data, unitId, day, new() { ["done_at"] = DateTime.UtcNow }, ct); break;
                     case "undo": await SetAsync(ctx.Data, unitId, day, new() { ["done_at"] = null }, ct); break;
-                    case "note": await SetAsync(ctx.Data, unitId, day, new() { ["note"] = B.Clip(f.F("note"), 300) }, ct); break;
+                    // 0.17: the "note" action had no form and its text was shown nowhere — removed; the column stays (backups, older rows)
                 }
             }
             return PluginResult.Redirect(self);
         }
         var tasks = await TasksAsync(ctx.Data, from, to, ct, ctx.T);
         var cleaners = Cleaners(ctx);
-        var house = await new BookingStore(ctx.Data).PropertiesAsync(ct) is { Count: > 0 } hs ? hs[0] : null;
+        // the deadline of a turnover is the check-in time of the unit's OWN house, not of the first one
+        var checkIns = (await new BookingStore(ctx.Data).PropertiesAsync(ct)).ToDictionary(h => h.Id, h => h.CheckIn);
         UiNode Assign(CleaningTask t) => cleaners.Count == 0 ? Ui.Muted(t.Assignee.Length > 0 ? t.Assignee : "–") : Ui.Form(
             Ui.Hidden("action", "assign"), Ui.Hidden("unit", B.Num(t.Unit.Id)), Ui.Hidden("day", B.Iso(t.Day)),
             Ui.Inline(Ui.Select("assignee", ctx.T("booking.clean.assignee"), t.Assignee, new[] { Ui.Option("", ctx.T("booking.clean.nobody")) }.Concat(cleaners.Select(c => Ui.Option(c, c))).ToArray()),
@@ -141,7 +145,7 @@ public static class BookingCleaning
                 with { Action = BookingAdmin.Root + "cleaning" },
             Ui.Table(new[] { Ui.Column(ctx.T("booking.clean.col.day")), Ui.Column(ctx.T("booking.clean.col.unit")), Ui.Column(ctx.T("booking.clean.col.departure")), Ui.Column(ctx.T("booking.clean.col.next")), Ui.Column(ctx.T("booking.clean.assignee")), Ui.Column("", actions: true) },
                 tasks.Select(t => Ui.Row(
-                    Ui.Stack(Ui.Text(B.Weekday(ctx.T, t.Day) + " " + B.Date(ctx.T, t.Day)), t.Turnover ? Ui.Badge(house?.CheckIn is { Length: > 0 } ci ? ctx.T("booking.clean.turnoverUntil", ci) : ctx.T("booking.clean.turnover"), UiTone.Warning) : null),
+                    Ui.Stack(Ui.Text(B.Weekday(ctx.T, t.Day) + " " + B.Date(ctx.T, t.Day)), t.Turnover ? Ui.Badge(checkIns.GetValueOrDefault(t.Unit.PropertyId) is { Length: > 0 } ci ? ctx.T("booking.clean.turnoverUntil", ci) : ctx.T("booking.clean.turnover"), UiTone.Warning) : null),
                     t.Unit.Name, t.Leaving,
                     t.NextArrival is { } n ? (n == t.Day ? ctx.T("booking.clean.today") : B.Weekday(ctx.T, n) + " " + B.Date(ctx.T, n)) + (t.NextPersons > 0 ? " · " + ctx.T("booking.clean.persons", t.NextPersons) : "") + (t.NextExtras.Length > 0 ? " · " + t.NextExtras : "") : "–",
                     Assign(t), Done(t))),

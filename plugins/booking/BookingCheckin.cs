@@ -73,9 +73,9 @@ public static class BookingCheckin
         ["Personalausweis"] = "booking.checkin.opt.idcard", ["Reisepass"] = "booking.checkin.opt.passport"
     };
 
-    private static string OptionText(Tr t, string value) => OptionKeys.TryGetValue(value, out var k) ? t(k) : value;
+    internal static string OptionText(Tr t, string value) => OptionKeys.TryGetValue(value, out var k) ? t(k) : value;
 
-    private static string ArrivalText(Tr t, string value) =>
+    internal static string ArrivalText(Tr t, string value) =>
         Array.IndexOf(ArrivalTimes, value) is var i and > 0 ? t("booking.checkin.arr." + i.ToString(CultureInfo.InvariantCulture)) : value;
 
     // ---- data -------------------------------------------------------------------------------------------------------
@@ -87,7 +87,10 @@ public static class BookingCheckin
             .Select(r => new Traveller((int)r.Int("idx"), Columns.ToDictionary(c => c, c => r.Text(c)))).ToList();
 
     /// <summary>Writes the travellers of a booking (all at once, replacing what was there) and what the check-in says about the arrival.</summary>
-    public static async Task SaveAsync(IPluginData data, Booking b, IReadOnlyList<Traveller> people, string arrivalTime, string travel, bool remember, CancellationToken ct = default)
+    /// <param name="touchCard">Whether the guest card may be written at all: only behind a link that came by mail (BookingFlow.MailedKeyAsync) — the
+    /// request form's own link proves no address, and its holder must neither fill nor empty another guest's remembered data.</param>
+    public static async Task SaveAsync(IPluginData data, Booking b, IReadOnlyList<Traveller> people, string arrivalTime, string travel, bool remember, CancellationToken ct = default,
+        bool touchCard = true)
     {
         await data.InTransactionAsync(async tx =>
         {
@@ -102,7 +105,7 @@ public static class BookingCheckin
             {
                 ["checkin_at"] = DateTime.UtcNow, ["arrival_time"] = B.Clip(arrivalTime, 40), ["travel"] = B.Clip(travel, 200)
             }, ct);
-            if (b.GuestId > 0)
+            if (b.GuestId > 0 && touchCard)
             {
                 // kept on the guest card ONLY when the guest asked for it; otherwise what an earlier stay remembered goes too
                 JsonArray? keep = null;
@@ -121,7 +124,7 @@ public static class BookingCheckin
                     await tx.Table(BookingStore.TGuests).UpdateAsync(b.GuestId, BookingFederation.StampLocal(card, new Dictionary<string, object?> { ["checkin"] = keep?.ToJsonString() ?? "", ["updated"] = DateTime.UtcNow }, DateTime.UtcNow), ct);
             }
         }, ct);
-        await BookingFlow.NoteAsync(data, b.Id, "Online-Check-in ausgefüllt (" + people.Count + (people.Count == 1 ? " Person" : " Personen") + ")" + (remember ? ", für den nächsten Aufenthalt gemerkt" : ""), ct);
+        await BookingFlow.NoteAsync(data, b.Id, "Online-Check-in ausgefüllt (" + people.Count + (people.Count == 1 ? " Person" : " Personen") + ")" + (remember && touchCard ? ", für den nächsten Aufenthalt gemerkt" : ""), ct);
     }
 
     /// <summary>What the guest card remembers from an earlier check-in (only when the guest ticked it).</summary>
@@ -176,7 +179,10 @@ public static class BookingCheckin
     }
 
     /// <summary>The form's HTML (the guest page's look — the site's variables). Prefilled from what was entered or remembered.</summary>
-    public static string Form(string profile, int count, IReadOnlyList<Traveller> prefill, string arrivalTime, string travel, string antiforgery, string? problem, Tr? tr = null)
+    /// <param name="network">The site is in a federation: what the guest card remembers travels to the other houses, and the box says so.</param>
+    /// <param name="canRemember">The "remember" box is offered only behind a mailed link (see <see cref="SaveAsync"/>).</param>
+    public static string Form(string profile, int count, IReadOnlyList<Traveller> prefill, string arrivalTime, string travel, string antiforgery, string? problem, Tr? tr = null, bool network = false,
+        bool canRemember = true)
     {
         var tx = tr ?? BookingStrings.German;
         var sb = new StringBuilder();
@@ -207,14 +213,17 @@ public static class BookingCheckin
         sb.Append("<div class=\"bk-row\"><label>").Append(tx("booking.checkin.expectedArrival")).Append("<select name=\"arrival_time\">");
         foreach (var a in ArrivalTimes) sb.Append("<option").Append(a == arrivalTime ? " selected" : "").Append(" value=\"").Append(B.H(a)).Append("\">").Append(a.Length == 0 ? tx("booking.checkin.unclear") : B.H(ArrivalText(tx, a))).Append("</option>");
         sb.Append("</select></label><label>").Append(tx("booking.checkin.travel")).Append("<input name=\"travel\" maxlength=\"200\" value=\"").Append(B.H(travel)).Append("\"></label></div>");
-        sb.Append("<label class=\"bk-check\"><input type=\"checkbox\" name=\"remember\" value=\"1\"> <span>").Append(tx("booking.checkin.remember")).Append("</span></label>");
+        if (canRemember)
+            sb.Append("<label class=\"bk-check\"><input type=\"checkbox\" name=\"remember\" value=\"1\"> <span>").Append(tx("booking.checkin.remember"))
+            .Append(network ? " " + tx("booking.checkin.rememberNetwork") : "").Append("</span></label>");
         sb.Append("<p><button class=\"btn bk-btn\" type=\"submit\">").Append(tx("booking.checkin.submit")).Append("</button></p></form>");
         return sb.ToString();
     }
 
     // ---- exports ------------------------------------------------------------------------------------------------------
 
-    private static string C(string s) { s ??= ""; if (s.Length > 0 && "=+-@".Contains(s[0])) s = "'" + s; return "\"" + s.Replace("\"", "\"\"") + "\""; }
+    // formula guard: a cell a spreadsheet would read as a formula (= + - @, and a leading tab or CR that some of them skip) gets a quote in front
+    private static string C(string s) { s ??= ""; if (s.Length > 0 && "=+-@\t\r".Contains(s[0])) s = "'" + s; return "\"" + s.Replace("\"", "\"\"") + "\""; }
 
     /// <summary>The registration list as CSV: one row per traveller, all fields (empty where the country does not ask), the stay in front.</summary>
     public static string Csv(IEnumerable<(Booking B, string Unit, IReadOnlyList<Traveller> People)> stays, Tr? tr = null)

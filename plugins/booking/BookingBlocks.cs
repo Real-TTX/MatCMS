@@ -26,7 +26,7 @@ public static class BookingBlocks
             IconSvg = "<rect x=\"3\" y=\"4\" width=\"18\" height=\"17\" rx=\"2\"/><path d=\"M3 9h18\"/><path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><path d=\"M9 15l2 2 4-4\"/>",
             Fields = new[]
             {
-                new FieldSpec("heading", "booking.block.heading") { Placeholder = "Jetzt anfragen" },
+                new FieldSpec("heading", "booking.block.heading"),
                 new FieldSpec("intro", "booking.block.intro", FieldKind.Textarea),
                 new FieldSpec("unit", "booking.block.unit", FieldKind.Select) { OptionsSource = "units", Help = "booking.block.unitHelp" }
             }
@@ -38,7 +38,7 @@ public static class BookingBlocks
             IconSvg = "<rect x=\"3\" y=\"4\" width=\"18\" height=\"17\" rx=\"2\"/><path d=\"M3 9h18\"/><path d=\"M8 13h2\"/><path d=\"M14 13h2\"/><path d=\"M8 17h2\"/>",
             Fields = new[]
             {
-                new FieldSpec("heading", "booking.block.heading") { Placeholder = "Belegung" },
+                new FieldSpec("heading", "booking.block.heading"),
                 new FieldSpec("unit", "booking.block.unit", FieldKind.Select) { OptionsSource = "units" },
                 new FieldSpec("months", "booking.block.months", FieldKind.Select)
                 {
@@ -53,10 +53,10 @@ public static class BookingBlocks
             IconSvg = "<path d=\"M3 21h18\"/><path d=\"M5 21V8l7-5 7 5v13\"/><path d=\"M9 21v-6h6v6\"/>",
             Fields = new[]
             {
-                new FieldSpec("heading", "booking.block.heading") { Placeholder = "Unsere Unterkünfte" },
+                new FieldSpec("heading", "booking.block.heading"),
                 new FieldSpec("intro", "booking.block.intro", FieldKind.Textarea),
                 new FieldSpec("link", "booking.block.link") { Default = "#anfrage", Help = "booking.block.linkHelp" },
-                new FieldSpec("button", "booking.block.button") { Placeholder = "Anfragen" }
+                new FieldSpec("button", "booking.block.button")
             }
         }, UnitsBlockAsync);
     }
@@ -92,16 +92,12 @@ public static class BookingBlocks
         var unit = units.FirstOrDefault(u => u.Slug == B.Slug(key));
         if (unit is null || !unit.Active) return PluginResult.Json(new JsonObject { ["ok"] = false, ["error"] = ctx.T("booking.err.unknownUnit") }, 404);
         var today = B.Today;
-        var from = B.Day(ctx.Request.Q("von")) is { } f && f > today ? f : today;
+        // at most ten years ahead (a "von" of 9999-12-01 would run past the calendar's end)
+        var from = B.Day(ctx.Request.Q("von")) is { } f && f > today ? (f < today.AddYears(10) ? f : today.AddYears(10)) : today;
         var to = B.Day(ctx.Request.Q("bis")) is { } t && t > from ? t : from.AddMonths(3);
         if (to.DayNumber - from.DayNumber > 400) to = from.AddDays(400);
 
-        var buffer = Math.Max(0, unit.BufferDays);
-        var nights = await store.NightsAsync(BookingStore.Occupies(unit, units), from.AddDays(-buffer), to.AddDays(buffer), ct);
-        var taken = new SortedSet<DateOnly>();
-        foreach (var n in nights)
-            for (var k = -buffer; k <= buffer; k++)
-                if (n.Day.AddDays(k) is var d && d >= from && d < to) taken.Add(d);
+        var taken = new SortedSet<DateOnly>(await store.TakenDaysAsync(unit, units, from, to, ct));
 
         var seasons = await store.SeasonsAsync(unit.PropertyId, ct);
         var rates = await store.RatesAsync(new[] { unit.Id }, ct);
@@ -244,7 +240,8 @@ fees();price();})();
         var today = B.Today;
         var first = new DateOnly(today.Year, today.Month, 1);
         var end = first.AddMonths(months);
-        var taken = (await store.NightsAsync(BookingStore.Occupies(unit, units), first, end, ct)).Select(n => n.Day).ToHashSet();
+        // widened by the buffer days, as the date picker and the request see it — a day shown free here is one a guest can ask for
+        var taken = await store.TakenDaysAsync(unit, units, first, end, ct);
         sb.Append("<div class=\"bk-cal-wrap\"><div class=\"bk-cal-nav\" hidden><button type=\"button\" class=\"bk-cal-prev\" aria-label=\"").Append(ctx.T("booking.block.prevMonth")).Append("\">‹</button>")
           .Append("<button type=\"button\" class=\"bk-cal-next\" aria-label=\"").Append(ctx.T("booking.block.nextMonth")).Append("\">›</button></div>");
         sb.Append("<div class=\"bk-cal\" data-unit=\"").Append(B.H(unit.Slug)).Append("\">");
@@ -267,8 +264,8 @@ fees();price();})();
             while (col++ < 7) sb.Append("<td class=\"bk-empty\"></td>");
             sb.Append("</tr></tbody></table></div>");
         }
-        sb.Append("</div></div><p class=\"bk-legend\"><span><i style=\"background:color-mix(in srgb,#16a34a 25%,transparent)\"></i>").Append(ctx.T("booking.block.free")).Append("</span>")
-          .Append("<span><i style=\"background:color-mix(in srgb,#dc2626 30%,transparent)\"></i>").Append(takenWord).Append("</span><span>").Append(ctx.T("booking.block.legend")).Append("</span></p>");
+        sb.Append("</div></div><p class=\"bk-legend\"><span><i class=\"bk-lg-free\"></i>").Append(ctx.T("booking.block.free")).Append("</span>")
+          .Append("<span><i class=\"bk-lg-taken\"></i>").Append(takenWord).Append("</span><span>").Append(ctx.T("booking.block.legend")).Append("</span></p>");
         sb.Append("<script>").Append(CalendarScript).Append("</script></div></section>");
         return PluginResult.Fragment(sb.ToString());
     }
@@ -307,6 +304,7 @@ var form=document.getElementById('anfrage');if(form)form.scrollIntoView({behavio
         Head(sb, "bk-units-block", F(ctx, "heading").Trim() is { Length: > 0 } h ? h : ctx.T("booking.block.unitsHeading"), F(ctx, "intro").Trim());
         var link = F(ctx, "link").Trim() is { Length: > 0 } l && (l.StartsWith('/') || l.StartsWith('#')) && !l.StartsWith("//") ? l : "#anfrage";
         var button = F(ctx, "button").Trim() is { Length: > 0 } bt ? bt : ctx.T("booking.block.enquire");
+        if (units.Count == 0) return PluginResult.Fragment(sb.Append("<p class=\"bk-muted\">").Append(ctx.T("booking.block.noUnits")).Append("</p></div></section>").ToString());
         sb.Append("<div class=\"bk-units\">");
         foreach (var u in units)
         {

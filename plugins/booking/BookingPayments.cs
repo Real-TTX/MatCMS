@@ -61,7 +61,8 @@ public static class BookingPayments
     public static async Task<PaymentPlan> PlanAsync(IPluginContext ctx, Booking b, CancellationToken ct)
     {
         var paid = (await ListAsync(ctx.Data, b.Id, ct)).Sum(p => p.Amount);
-        var confirmed = b.ConfirmedAt is { } c ? DateOnly.FromDateTime(c) : B.Today;
+        // a booking confirmed before "confirmed_at" existed counts from its making — "today" would move its deposit's due day on every day
+        var confirmed = b.ConfirmedAt is { } c ? DateOnly.FromDateTime(B.Local(c)) : b.Created is { } made ? DateOnly.FromDateTime(B.Local(made)) : B.Today;
         return Plan(b.Total, confirmed, b.Arrival, N(ctx, DepositKey, 30), N(ctx, DepositDaysKey, 7), N(ctx, RestDaysKey, 30), paid);
     }
 
@@ -115,7 +116,7 @@ public static class BookingPayments
             var house = unit is null ? null : await store.PropertyAsync(unit.PropertyId, ct);
             var values = BookingMail.Values(ctx, b, unit, house, await BookingFlow.NewKeyAsync(ctx.Data, b.Id, ct));
             values["faellig"] = B.Money(plan.Overdue(today), BookingPlugin.Currency(ctx));
-            values["was"] = which == "rest" ? "den Restbetrag" : "die Anzahlung";
+            values["was"] = which == "rest" ? "der Restbetrag" : "die Anzahlung";
             await BookingFlow.NoteAsync(ctx.Data, b.Id, "Zahlungserinnerung (" + (which == "rest" ? "Rest" : "Anzahlung") + "): " + await BookingMail.SendAsync(ctx, BookingMail.Reminder, b.Email, values, ct), ct);
         }
     }

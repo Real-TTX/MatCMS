@@ -145,9 +145,7 @@ public static class BookingRentlio
         using var req = new HttpRequestMessage(method, path);
         if (body is not null) req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
         using var res = await c.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
-        if (res.Content.Headers.ContentLength > MaxBytes) throw new HttpRequestException(BookingStrings.Pack("booking.rl.err.tooBig"));
-        var bytes = await res.Content.ReadAsByteArrayAsync(ct);
-        if (bytes.Length > MaxBytes) throw new HttpRequestException(BookingStrings.Pack("booking.rl.err.tooBig"));
+        var bytes = await BookingNet.ReadAsync(res, MaxBytes, "booking.rl.err.tooBig", ct);
         JsonNode? json = null;
         try { json = bytes.Length == 0 ? null : JsonNode.Parse(bytes); } catch { /* not JSON — said below */ }
         if (res.IsSuccessStatusCode) return json;
@@ -236,9 +234,7 @@ public static class BookingRentlio
         if (v.TryGetValue<string>(out var s) && B.Day(s) is { } d) return d;
         var secs = L(o, k);
         if (secs <= 0) return null;
-        var utc = DateTimeOffset.FromUnixTimeSeconds(secs).UtcDateTime;
-        try { return DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(utc, TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin"))); }
-        catch (TimeZoneNotFoundException) { return DateOnly.FromDateTime(utc.AddHours(2)); }
+        return DateOnly.FromDateTime(B.Local(DateTimeOffset.FromUnixTimeSeconds(secs).UtcDateTime));
     }
 
     // ---- IN: a reservation becomes a booking ----------------------------------------------------------------------
@@ -271,7 +267,18 @@ public static class BookingRentlio
             await BookingFlow.MoveAsync(ctx.Data, existing.Id, BookingStatus.Cancelled, "In Rentlio storniert (" + channel + ", Reservierung " + id + ")", null, ct);
             return "cancelled";
         }
-        if (map is null) return "skipped";
+        if (map is null)
+        {
+            // moved in Rentlio onto a unit type not connected here, off a unit that still is: its old nights here must not stay taken
+            // (only when Rentlio named the new type — a reservation whose type could not be read is left as it is — and never a stay that is over:
+            // after the host re-mapped the unit, the old type's PAST stays must not turn into cancellations)
+            if (typeId > 0 && existing is { Holds: true } && existing.Departure > B.Today && maps.Any(m => m.UnitId == existing.UnitId))
+            {
+                await BookingFlow.MoveAsync(ctx.Data, existing.Id, BookingStatus.Cancelled, "In Rentlio auf eine hier nicht verbundene Einheit verlegt (" + channel + ", Reservierung " + id + ")", null, ct);
+                return "cancelled";
+            }
+            return "skipped";
+        }
         var unit = await store.UnitAsync(map.UnitId, ct);
         if (unit is null || Day(r, "arrivalDate") is not { } arrival) return "skipped";
         var nights = (int)Math.Clamp(L(r, "totalNights"), 0, Pricing.MaxNights);
@@ -365,8 +372,9 @@ public static class BookingRentlio
     private static async Task<string> PlaceAsync(IPluginData tx, long bookingId, Unit unit, IReadOnlyList<Unit> all, DateOnly arrival, DateOnly departure, string channel, CancellationToken ct)
     {
         var units = BookingStore.Occupies(unit, all);
-        var taken = (await BookingStore.NightsIn(tx, units, arrival, departure, ct)).Where(n => n.BookingId != bookingId).ToList();
-        var busy = taken.Select(n => (n.UnitId, n.Day)).ToHashSet();
+        var present = await BookingStore.NightsIn(tx, units, arrival, departure, ct);
+        var taken = present.Where(n => n.BookingId != bookingId).ToList();
+        var busy = present.Select(n => (n.UnitId, n.Day)).ToHashSet();                 // its own nights too: placing again only adds what is missing
         for (var d = arrival; d < departure; d = d.AddDays(1))
             foreach (var u in units)
                 if (busy.Add((u, d)))
@@ -381,6 +389,34 @@ public static class BookingRentlio
         var clash = taken.Select(n => n.BookingId > 0 ? BookingStrings.Item("booking.ical.clashBooking", numbers[n.BookingId]) : BookingStrings.Item("booking.ical.clashBlock")).Distinct().ToList();
         var days = taken.Select(n => n.Day).Distinct().OrderBy(d => d).ToList();
         return BookingStrings.Pack("booking.ical.clash", channel, BookingStrings.Item("date", B.Iso(days[0])), BookingStrings.Item("date", B.Iso(days[^1].AddDays(1))), BookingStrings.List(clash));
+    }
+
+    /// <summary>
+    /// A stay a portal sold over nights taken here keeps only its free nights (<see cref="PlaceAsync"/>). Once the others are free again — the request
+    /// here ran out, the booking here was cancelled — they are the portal guest's: taken at once, so the site never offers them a second time and the
+    /// push keeps them closed in Rentlio. Runs before every push (a calendar's blocks heal the same way on each read).
+    /// </summary>
+    public static async Task HealAsync(IPluginContext ctx, CancellationToken ct)
+    {
+        var rows = (await ctx.Data.Table(BookingStore.TBookings).QueryAsync(DataQuery.Everything.Eq("source", Source).Eq("status", BookingStatus.Confirmed)
+            .Where("departure", DataOp.Gt, B.Iso(B.Today)), ct)).Where(r => r.Text("conflict").Length > 0).ToList();
+        if (rows.Count == 0) return;
+        var all = await new BookingStore(ctx.Data).UnitsAsync(ct);
+        foreach (var row in rows)
+        {
+            var b = BookingFlow.Map(row);
+            if (all.FirstOrDefault(u => u.Id == b.UnitId) is not { } unit) continue;
+            await ctx.Data.InTransactionAsync(async tx =>
+            {
+                await tx.Table(BookingStore.TMeta).UpdateWhereAsync(DataQuery.Everything.Eq("name", "__lock"), new Dictionary<string, object?> { ["value"] = "" }, ct);
+                var now = await tx.Table(BookingStore.TBookings).GetAsync(b.Id, ct);                 // read again under the lock: an import may have moved it
+                if (now is null || now.Text("status") != BookingStatus.Confirmed || now.Text("conflict").Length == 0
+                    || now.Text("arrival") != row.Text("arrival") || now.Text("departure") != row.Text("departure") || now.Int("unit_id") != row.Int("unit_id")) return;
+                var after = await PlaceAsync(tx, b.Id, unit, all, b.Arrival, b.Departure, now.Text("ext_channel"), ct);
+                if (after != now.Text("conflict"))
+                    await tx.Table(BookingStore.TBookings).UpdateAsync(b.Id, new Dictionary<string, object?> { ["conflict"] = after, ["updated"] = DateTime.UtcNow }, ct);
+            }, ct);
+        }
     }
 
     /// <summary>A NEW clash is mailed to the host once (the same template as a calendar's).</summary>
@@ -486,28 +522,20 @@ public static class BookingRentlio
                 result = await ApplyAsync(ctx, r, await UnitTypesAsync(c, maps.Select(m => m.PropertyId).Append(L(r, "propertiesId")), ct), maps, await CurrenciesAsync(c, ct), ct);
             }
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or BookingException)
+        // ANY failure is still a 200 (a busy database too): Rentlio switches a webhook off after 50 failed deliveries, and the job reads the reservation again
+        catch (Exception e) when (!ct.IsCancellationRequested)
         {
-            await SetMetaAsync(ctx.Data, MetaError, e is BookingException be ? be.Packed : Error(e), CancellationToken.None);
+            ctx.Log("Rentlio-Webhook: " + e.Message);
+            try { await SetMetaAsync(ctx.Data, MetaError, e is BookingException be ? be.Packed : Error(e), CancellationToken.None); } catch { /* said in the log */ }
         }
         finally { Gate.Release(); }
-        await PushNowAsync(ctx, ct);
-        await BookingFederation.PushNowAsync(ctx, ct);
+        try { await BookingFederation.PushAllNowAsync(ctx, ct); }
+        catch (Exception e) when (!ct.IsCancellationRequested) { ctx.Log("Rentlio-Webhook: " + e.Message); }
         return PluginResult.Json(new JsonObject { ["ok"] = true, ["result"] = result }).WithHeader("Cache-Control", "no-store");
     }
 
     // ---- OUT: closing days in Rentlio -------------------------------------------------------------------------------
 
-    /// <summary>The days a unit cannot be sold from: its taken nights and those of the units it contains (a house is taken when one apartment is), widened by the buffer.</summary>
-    public static async Task<HashSet<DateOnly>> BusyDaysAsync(BookingStore store, Unit unit, IReadOnlyList<Unit> all, DateOnly from, DateOnly to, CancellationToken ct)
-    {
-        var nights = await store.NightsAsync(BookingStore.Occupies(unit, all), from.AddDays(-unit.BufferDays), to.AddDays(unit.BufferDays), ct);
-        var days = new HashSet<DateOnly>();
-        foreach (var d in nights.Select(n => n.Day).Distinct())
-            for (var i = -unit.BufferDays; i <= unit.BufferDays; i++)
-                if (d.AddDays(i) is var x && x >= from && x < to) days.Add(x);
-        return days;
-    }
 
     /// <summary>
     /// Closes in Rentlio what is taken here and opens what THIS site closed before and is free again — only the differences to the last push. Never
@@ -515,7 +543,9 @@ public static class BookingRentlio
     /// </summary>
     public static async Task PushAsync(IPluginContext ctx, CancellationToken ct)
     {
-        if (!Connected(ctx) || ReadOnly(ctx)) return;
+        if (!Connected(ctx)) return;
+        await HealAsync(ctx, ct);                                                        // first: nights that became its own are taken before anything is opened
+        if (ReadOnly(ctx)) return;
         var maps = await MapAsync(ctx.Data, ct);
         if (maps.Count == 0) return;
         var store = new BookingStore(ctx.Data);
@@ -529,7 +559,7 @@ public static class BookingRentlio
             {
                 var unit = all.FirstOrDefault(u => u.Id == m.UnitId);
                 if (unit is null) continue;
-                var busy = await BusyDaysAsync(store, unit, all, today, end, ct);
+                var busy = await store.TakenDaysAsync(unit, all, today, end, ct);
                 var before = m.Closed.Where(d => d >= today).ToHashSet();
                 var change = busy.Where(d => !before.Contains(d)).ToDictionary(d => d, _ => true);
                 foreach (var d in before.Where(d => !busy.Contains(d) && d < end)) change[d] = false;
@@ -541,7 +571,8 @@ public static class BookingRentlio
                     values["closed"] = string.Join(",", busy.Order().Select(B.Iso));
                     values["pushed_at"] = DateTime.UtcNow; values["push_error"] = "";
                 }
-                catch (HttpRequestException e) { values["push_error"] = B.Clip(Error(e), 300); }
+                // a timeout of ONE unit type is its own error — the other types are still pushed
+                catch (Exception e) when (e is HttpRequestException || (e is TaskCanceledException && !ct.IsCancellationRequested)) { values["push_error"] = B.Clip(Error(e), 300); }
                 await ctx.Data.Table(BookingStore.TRentlioMap).UpdateAsync(m.Id, values, ct);
             }
         }

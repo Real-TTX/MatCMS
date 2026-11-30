@@ -37,6 +37,8 @@ public static class BookingIcal
     public const string IntervalKey = "ical.interval";
     /// <summary>A calendar that had at least this many coming stays and suddenly answers with none is not believed at once (see <see cref="RunAsync"/>).</summary>
     public const int EmptyGuard = 3;
+    /// <summary>How long the job keeps believing the blocks of a calendar that suddenly came back empty (see <see cref="RunAsync"/>).</summary>
+    public static readonly TimeSpan EmptyHold = TimeSpan.FromHours(1);
 
     /// <summary>The minutes between two reads of a portal's calendar (setting, 5–60, default 15). The job runs every 5 minutes and reads what is due.</summary>
     public static int IntervalMinutes(IPluginContext ctx) => ctx.Settings.Get(IntervalKey) is { } v && int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out var m) && m is 5 or 15 or 30 or 60 ? m : 15;
@@ -111,8 +113,8 @@ public static class BookingIcal
 
     private static async Task ClearAsync(IPluginData tx, long feedId, CancellationToken ct)
     {
-        foreach (var blk in await tx.Table(BookingStore.TBlocks).QueryAsync(DataQuery.Everything.Eq("source", "feed:" + feedId), ct))
-            await tx.Table(BookingStore.TNights).DeleteWhereAsync(DataQuery.Everything.Eq("block_id", blk.Id), ct);
+        var ids = (await tx.Table(BookingStore.TBlocks).QueryAsync(DataQuery.Everything.Eq("source", "feed:" + feedId), ct)).Select(r => (object)r.Id).ToList();
+        foreach (var part in ids.Chunk(500)) await tx.Table(BookingStore.TNights).DeleteWhereAsync(DataQuery.Everything.Where("block_id", DataOp.In, part), ct);
         await tx.Table(BookingStore.TBlocks).DeleteWhereAsync(DataQuery.Everything.Eq("source", "feed:" + feedId), ct);
     }
 
@@ -277,8 +279,14 @@ public static class BookingIcal
         return url.Length <= 300 && Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps && u.UserInfo.Length == 0 ? url : "";
     }
 
-    private static DateOnly? Date(string value) =>
-        value.Length >= 8 && DateOnly.TryParseExact(value[..8], "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
+    private static DateOnly? Date(string value)
+    {
+        // a moment in UTC ("20270630T220000Z" = midnight in Croatia) is a day in the houses' time — read as it stands it would be a day early
+        if (value.Length >= 16 && value.EndsWith('Z') && DateTime.TryParseExact(value[..16], "yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var utc))
+            return DateOnly.FromDateTime(B.Local(utc));
+        return value.Length >= 8 && DateOnly.TryParseExact(value[..8], "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
+    }
 
     // ---- IN: fetching -------------------------------------------------------------------------------------------------
 
@@ -302,17 +310,7 @@ public static class BookingIcal
                 continue;
             }
             if (!res.IsSuccessStatusCode) throw new HttpRequestException(BookingStrings.Pack("booking.net.status", (int)res.StatusCode + " " + res.ReasonPhrase));
-            if (res.Content.Headers.ContentLength > MaxBytes) throw new HttpRequestException(BookingStrings.Pack("booking.ical.tooBig"));
-            await using var stream = await res.Content.ReadAsStreamAsync(ct);
-            using var ms = new MemoryStream();
-            var buf = new byte[16384];
-            int n;
-            while ((n = await stream.ReadAsync(buf, ct)) > 0)
-            {
-                if (ms.Length + n > MaxBytes) throw new HttpRequestException(BookingStrings.Pack("booking.ical.tooBig"));
-                ms.Write(buf, 0, n);
-            }
-            var text = Encoding.UTF8.GetString(ms.ToArray());
+            var text = Encoding.UTF8.GetString(await BookingNet.ReadAsync(res, MaxBytes, "booking.ical.tooBig", ct));
             if (!text.Contains("BEGIN:VCALENDAR", StringComparison.OrdinalIgnoreCase)) throw new HttpRequestException(BookingStrings.Pack("booking.ical.noCalendar"));
             return text;
         }
@@ -339,7 +337,7 @@ public static class BookingIcal
         var units = BookingStore.Occupies(unit, await store.UnitsAsync(ct));
         var today = B.Today;
         var keep = events.Where(e => e.To > today && e.From < today.AddYears(3)).ToList();
-        var bookings = (await BookingFlow.ListAsync(data, null, ct)).ToDictionary(b => b.Id, b => b.Number);
+        var numbers = new Dictionary<long, string>();                          // the numbers of the bookings a clash names — read only when there is one
         var conflicts = new List<string>();
         await data.InTransactionAsync(async tx =>
         {
@@ -351,8 +349,10 @@ public static class BookingIcal
                 var from = e.From < today ? today : e.From;
                 var all = await BookingStore.NightsIn(tx, units, from, e.To, ct);
                 var taken = all.Where(n => !mine.Contains(n.BlockId)).ToList();
+                foreach (var bid in taken.Where(n => n.BookingId > 0 && !numbers.ContainsKey(n.BookingId)).Select(n => n.BookingId).Distinct().ToList())
+                    numbers[bid] = (await tx.Table(BookingStore.TBookings).GetAsync(bid, ct))?.Text("number") is { Length: > 0 } no ? no : "#" + bid;
                 var clash = taken.Select(n => n.BookingId > 0
-                    ? BookingStrings.Item("booking.ical.clashBooking", bookings.TryGetValue(n.BookingId, out var no) ? no : "#" + n.BookingId)
+                    ? BookingStrings.Item("booking.ical.clashBooking", numbers[n.BookingId])
                     : BookingStrings.Item("booking.ical.clashBlock")).Distinct().ToList();
                 // stored as key + arguments and put into words where it is shown (BookingStrings.Shown): German in the mail, the reader's language in the admin
                 var note = clash.Count == 0 ? "" : BookingStrings.Pack("booking.ical.clash", feed.Name,
@@ -385,9 +385,12 @@ public static class BookingIcal
     /// the calendar). A NEW conflict (one that was not there on the last run) is mailed to the host once.
     /// <para>An EMPTY answer from a calendar that had <see cref="EmptyGuard"/> or more coming stays is not believed at once: portals have answered with an
     /// empty calendar during an outage, and believing it opens every night for a direct booking. The blocks stay, the feed says so, and only a SECOND
-    /// empty read in a row (the next run, or "Jetzt lesen") frees them. A pasted calendar is the host's own decision and is taken as it is.</para>
+    /// empty read frees them — by the job no sooner than <see cref="EmptyHold"/> after the first (an outage outlasts one interval), by hand ("Jetzt
+    /// lesen") at once. A pasted calendar is the host's own decision and is taken as it is.</para>
+    /// <para>A calendar that says exactly what it said last time, with nothing in conflict, is not written again (every run used to replace all its
+    /// nights in one write transaction, and a guest's request waits for that lock) — except on the first read of a day and by hand, which always write.</para>
     /// </summary>
-    public static async Task RunAsync(IPluginContext ctx, Feed feed, CancellationToken ct, string? text = null)
+    public static async Task RunAsync(IPluginContext ctx, Feed feed, CancellationToken ct, string? text = null, bool byHand = false)
     {
         var values = new Dictionary<string, object?> { ["last_run"] = DateTime.UtcNow };
         try
@@ -398,17 +401,24 @@ public static class BookingIcal
             if (!pasted && !events.Any(e => e.To > today))
             {
                 var coming = (await ctx.Data.Table(BookingStore.TBlocks).QueryAsync(DataQuery.Everything.Eq("source", "feed:" + feed.Id).Where("to_day", DataOp.Gt, B.Iso(today)), ct)).Count;
-                if (coming >= EmptyGuard && feed.EmptySince is null)
+                if (coming >= EmptyGuard && (feed.EmptySince is null || (!byHand && feed.EmptySince > DateTime.UtcNow - EmptyHold)))
                 {
-                    values["empty_since"] = DateTime.UtcNow; values["last_error"] = "";
+                    values["empty_since"] = feed.EmptySince ?? DateTime.UtcNow; values["last_error"] = "";
                     await ctx.Data.Table(BookingStore.TFeeds).UpdateAsync(feed.Id, values, ct);
                     return;
                 }
             }
+            var hash = Fingerprint(events);
+            if (!pasted && !byHand && hash == feed.Hash && feed.Conflicts.Length == 0 && feed.EmptySince is null && feed.LastError.Length == 0
+                && feed.LastOk is { } ok && DateOnly.FromDateTime(B.Local(ok)) == today)
+            {
+                values["last_ok"] = DateTime.UtcNow; values["events"] = events.Count;
+                await ctx.Data.Table(BookingStore.TFeeds).UpdateAsync(feed.Id, values, ct);
+                return;
+            }
             var conflicts = await ApplyAsync(ctx.Data, feed, events, ct);
             values["last_ok"] = DateTime.UtcNow; values["last_error"] = ""; values["events"] = events.Count; values["conflicts"] = string.Join("\n", conflicts);
             values["empty_since"] = null;
-            var hash = Fingerprint(events);
             values["hash"] = hash;
             if (hash != feed.Hash) values["last_change"] = DateTime.UtcNow;
             // compared in German words: a conflict stored by an older version (as finished German text) is the same conflict, not a new one

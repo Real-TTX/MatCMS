@@ -13,7 +13,7 @@ public static class BookingAdminFederation
 
     public static IAdminSection Register(IAdminSection s) => s.Page("federation", null, PageAsync).Page("federation/bookings", null, AllAsync);
 
-    private static string When(IPluginContext ctx, DateTime d) => d == DateTime.MinValue ? ctx.T("booking.fed.never") : BookingMail.Local(d);
+    private static string When(IPluginContext ctx, DateTime d) => d == DateTime.MinValue ? ctx.T("booking.fed.never") : BookingMail.Local(ctx.T, d);
 
     /// <summary>A booking as the central site lists it — its own or the mirror of another house's.</summary>
     private sealed record Entry(string House, string Number, string Guest, string Email, string Unit, DateOnly? Arrival, DateOnly? Departure, int Persons,
@@ -49,7 +49,15 @@ public static class BookingAdminFederation
     };
     private static bool IsOpen(Entry e) => e.Status is BookingStatus.Request or BookingStatus.Offer;
 
-    private static UiNode Tabs(IPluginContext ctx, string active) => Ui.Tabs(Ui.Tab(ctx.T("booking.fed.tabOverview"), R + "federation", active == "overview"), Ui.Tab(ctx.T("booking.bookings.all"), R + "federation/bookings", active == "all"));
+    // ONE tab bar for the overview and the three lists of all houses' bookings (the lists' addresses and their ?tab= values are unchanged)
+    private static UiNode Tabs(IPluginContext ctx, string active)
+    {
+        var list = R + "federation/bookings";
+        return Ui.Tabs(Ui.Tab(ctx.T("booking.fed.tabOverview"), R + "federation", active == "overview"),
+            Ui.Tab(ctx.T("booking.bookings.tabOpen"), list, active == "offen"),
+            Ui.Tab(ctx.T("booking.bookings.tabComing"), list + "?tab=kommend", active == "kommend"),
+            Ui.Tab(ctx.T("booking.bookings.all"), list + "?tab=alle", active == "alle"));
+    }
 
     private static async Task<PluginResult> PageAsync(IPluginContext ctx, CancellationToken ct)
     {
@@ -119,7 +127,7 @@ public static class BookingAdminFederation
             // how to connect a house is said only while none is connected
             Ui.Card(ctx.T("booking.fed.housesIn"), Ui.Stack(
                 Ui.Table(new[] { Ui.Column(ctx.T("booking.fed.colKey")), Ui.Column(ctx.T("booking.fed.colLastReport")) },
-                    seen.Select(x => Ui.Row(x.Site, x.At is { } at ? BookingMail.Local(at) : "–")),
+                    seen.Select(x => Ui.Row(x.Site, x.At is { } at ? BookingMail.Local(ctx.T, at) : "–")),
                     emptyText: ctx.T("booking.fed.noHouse", ctx.Site.Origin))))), ctx.T("booking.fed.title"));
     }
 
@@ -136,11 +144,9 @@ public static class BookingAdminFederation
             _ => all.Where(IsOpen).OrderBy(e => e.Created ?? DateTime.MaxValue).ToList()
         };
         var houses = all.Select(e => e.House).Distinct().OrderBy(h => h).ToList();
-        var self = R + "federation/bookings";
         return PluginResult.Page(Ui.Stack(
             Ui.PageHead(null, ctx.T("booking.fed.title")),
-            Tabs(ctx, "all"),
-            Ui.Tabs(Ui.Tab(ctx.T("booking.bookings.tabOpen"), self, tab == "offen"), Ui.Tab(ctx.T("booking.bookings.tabComing"), self + "?tab=kommend", tab == "kommend"), Ui.Tab(ctx.T("booking.bookings.tabAll"), self + "?tab=alle", tab == "alle")),
+            Tabs(ctx, tab),
             Ui.Table(Columns(ctx),
                 list.Select(e => Ui.RowFor(e.Number + " " + e.House + " " + e.Guest + " " + e.Email, Open(e), e.House, e.Guest, e.Unit, Period(ctx, e), B.Money(ctx.T, e.Total, e.Currency), StatusBadge(ctx, e.Status))),
                 searchPlaceholder: ctx.T("booking.fed.search"),

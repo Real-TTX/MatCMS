@@ -19,7 +19,8 @@ public static class B
     /// </summary>
     public static long? ParseMoney(string? s)
     {
-        s = new string((s ?? "").Where(c => char.IsDigit(c) || c is '.' or ',' or '-').ToArray());
+        // "−" (U+2212) is the minus the plugin writes itself (Money) — copied back into a field it must stay a minus, not vanish into a plus
+        s = new string((s ?? "").Replace('−', '-').Where(c => char.IsAsciiDigit(c) || c is '.' or ',' or '-').ToArray());
         if (s.Length == 0) return null;
         var neg = s.StartsWith('-');
         s = s.Replace("-", "");
@@ -79,13 +80,42 @@ public static class B
         DateOnly.TryParseExact((s ?? "").Trim().Length >= 10 ? s!.Trim()[..10] : s ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
 
     /// <summary>Today where the houses are (Central European time) — in UTC a late evening is already "tomorrow" or still "yesterday".</summary>
-    public static DateOnly Today
+    public static DateOnly Today => DateOnly.FromDateTime(Local(DateTime.UtcNow));
+
+    /// <summary>
+    /// A UTC moment in the houses' time — Central European for now (all houses so far are in CET/CEST countries). The ONE place that reads the time
+    /// zone: without time zone data (no tzdata in an image) it falls back to the EU rule, never to UTC.
+    /// </summary>
+    public static DateTime Local(DateTime utc)
     {
-        get
+        utc = DateTime.SpecifyKind(utc, DateTimeKind.Utc);
+        try { return TimeZoneInfo.ConvertTimeFromUtc(utc, Zone ??= TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin")); }
+        catch (TimeZoneNotFoundException) { return utc.AddHours(Summer(utc) ? 2 : 1); }
+    }
+
+    /// <summary>The UTC moment at which <paramref name="day"/> begins in the houses' time.</summary>
+    public static DateTime ToUtc(DateOnly day)
+    {
+        var local = day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
+        try { return TimeZoneInfo.ConvertTimeToUtc(local, Zone ??= TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin")); }
+        catch (TimeZoneNotFoundException)
         {
-            try { return DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin"))); }
-            catch (TimeZoneNotFoundException) { return DateOnly.FromDateTime(DateTime.UtcNow); }
+            var guess = DateTime.SpecifyKind(local.AddHours(-1), DateTimeKind.Utc);
+            return Summer(guess) ? guess.AddHours(-1) : guess;
         }
+    }
+
+    private static TimeZoneInfo? Zone;
+
+    /// <summary>CEST by the EU rule: from the last Sunday of March to the last Sunday of October, 01:00 UTC each.</summary>
+    private static bool Summer(DateTime utc)
+    {
+        static DateTime LastSunday(int year, int month)
+        {
+            var d = new DateTime(year, month, DateTime.DaysInMonth(year, month), 1, 0, 0, DateTimeKind.Utc);
+            return d.AddDays(-(int)d.DayOfWeek);
+        }
+        return utc >= LastSunday(utc.Year, 3) && utc < LastSunday(utc.Year, 10);
     }
 
     public static string Iso(DateOnly d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);

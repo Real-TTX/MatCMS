@@ -94,10 +94,13 @@ public static class Pricing
 
         var (firstSeason, first) = RateOf(unit, stay.Arrival, seasons, rates);
         var min = Math.Max(1, first.MinNights);
-        if (stay.Nights < min) problems.Add((firstSeason is null ? "" : firstSeason.Name + ": ") + t("booking.price.minNights", min));
+        if (stay.Nights < min) problems.Add(firstSeason is null ? t("booking.price.minNights", min) : t("booking.price.minNightsIn", firstSeason.Name, min));
         if (first.ArrivalDays.Count > 0 && !first.ArrivalDays.Contains(B.IsoDay(stay.Arrival.DayOfWeek)))
-            problems.Add(t("booking.price.arrivalOnly", (firstSeason is null ? "" : firstSeason.Name + ": ") + t("booking.price.arrival"),
-                string.Join(", ", first.ArrivalDays.OrderBy(d => d).Select(d => B.DayName(t, d)))));
+        {
+            var days = first.ArrivalDays.OrderBy(d => d).Select(d => B.DayName(t, d)).ToList();
+            var list = days.Count == 1 ? days[0] : string.Join(", ", days.Take(days.Count - 1)) + " " + t("booking.price.or") + " " + days[^1];
+            problems.Add(t("booking.price.arrivalOnly", (firstSeason is null ? "" : firstSeason.Name + ": ") + t("booking.price.arrival"), list));
+        }
         if (stay.Nights > MaxNights) return new Quote(lines, problems, min, first.ArrivalDays);
 
         // nights, grouped into runs of the same season — a week price applies to whole weeks inside one run
@@ -146,7 +149,7 @@ public static class Pricing
         var parts = new List<string> { B.Money(t, f.Amount, currency) + " " + FeePer.Label(t, f.Per) };
         if (f.Per is FeePer.Person or FeePer.PersonNight)
         {
-            var who = t("booking.price.adults", stay.Adults);
+            var who = stay.Adults == 1 ? t("booking.price.adult") : t("booking.price.adults", stay.Adults);
             if (stay.Children > 0)
                 who += ", " + (stay.Children == 1 ? t("booking.price.child") : t("booking.price.children", stay.Children))
                     + (!f.TouristTax || f.Children == "full" ? "" : " " + (f.Children == "half" ? t("booking.price.childHalf") : t("booking.price.childFree")));

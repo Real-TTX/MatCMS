@@ -195,8 +195,12 @@
     }
     @if (!string.IsNullOrEmpty(gaId))
     {
-        <script async src="https://www.googletagmanager.com/gtag/js?id=@gaId"></script>
-        <script>
+        @* Waits for consent: as type="text/plain" the browser neither fetches gtag.js nor runs the config, so no request reaches
+           Google before the visitor agreed to statistics. A consent manager starts both, in this order, once "statistik" is granted —
+           the Cookie-Banner plugin's convention (data-consent="statistik"). It used to be written as a live script, loaded before any
+           plugin's banner could ask. Without a banner on the site the tag therefore never runs; the settings field says so. *@
+        <script type="text/plain" data-consent="statistik" async src="https://www.googletagmanager.com/gtag/js?id=@gaId"></script>
+        <script type="text/plain" data-consent="statistik">
             window.dataLayer = window.dataLayer || [];
             function gtag(){ dataLayer.push(arguments); }
             gtag('js', new Date());

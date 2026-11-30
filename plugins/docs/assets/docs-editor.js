@@ -67,9 +67,11 @@
     }
     function sep() { return el("span", "docs-ed-sep"); }
 
-    var modes = el("div", "docs-ed-modes");
-    var bVisual = el("button", "", w("visual")); bVisual.type = "button";
-    var bMd = el("button", "", w("markdown")); bMd.type = "button";
+    // the switch is MatUi's segmented control (the toolkit's, not a box of its own)
+    var modes = el("div", "mat-seg docs-ed-modes");
+    modes.setAttribute("role", "group");
+    var bVisual = el("button", "mat-seg__btn", w("visual")); bVisual.type = "button";
+    var bMd = el("button", "mat-seg__btn", w("markdown")); bMd.type = "button";
     modes.appendChild(bVisual); modes.appendChild(bMd);
     bar.appendChild(modes);
 
@@ -121,6 +123,8 @@
 
     // ---- modes ------------------------------------------------------------------------------------------------------
     var mode = "md";
+    var cheatTable = document.querySelector("[data-docs-cheat]");
+    var cheat = cheatTable ? cheatTable.closest(".card") || cheatTable : null;
     var snaps = new WeakMap();      // block element -> { raw, html } as the server gave it
     var lead = "";
     var busy = false;
@@ -130,8 +134,10 @@
         visual.classList.toggle("docs-ed-hidden", !v);
         field.classList.toggle("docs-ed-hidden", v);
         tools.style.display = v ? "contents" : "none";
-        bVisual.classList.toggle("is-on", v);
-        bMd.classList.toggle("is-on", !v);
+        bVisual.setAttribute("aria-pressed", v ? "true" : "false");
+        bMd.setAttribute("aria-pressed", v ? "false" : "true");
+        // the Markdown reference is for the text area; the visual mode has its toolbar
+        if (cheat) cheat.classList.toggle("docs-ed-hidden", v);
         modeIn.value = v ? "visual" : "md";
     }
 
@@ -512,6 +518,13 @@
     function imageFiles(list) {
         return Array.prototype.filter.call(list || [], function (f) { return /^image\/(png|jpeg|gif|webp|svg\+xml)$/.test(f.type); });
     }
+    // A pasted screenshot has no useful name ("image.png" from every browser): it gets a neutral one of its own, and no alt text — a
+    // made-up name read out by a screen reader helps nobody. A real file's name is its alt text until the author writes a better one.
+    function pasted(file) { return !file.name || file.name === "image.png"; }
+    function uploadName(file) {
+        return pasted(file) ? "image-" + Date.now() + "." + (file.type.split("/")[1] || "png").replace("svg+xml", "svg").replace("jpeg", "jpg") : file.name;
+    }
+    function altOf(file, name) { return pasted(file) ? "" : name.replace(/\.[a-z0-9]+$/i, "").replace(/[-_\]\[]+/g, " ").trim(); }
     function uploadImages(files) {
         saveRange();
         var queue = files.slice();
@@ -520,15 +533,14 @@
             if (!file) { status.textContent = ""; return; }
             status.textContent = w("uploading");
             var fd = new FormData();
-            // a pasted screenshot has no useful name ("image.png" from every browser): give it one of its own
-            var name = file.name && file.name !== "image.png" ? file.name : "bild-" + Date.now() + "." + (file.type.split("/")[1] || "png").replace("svg+xml", "svg").replace("jpeg", "jpg");
+            var name = uploadName(file);
             fd.append("file", file, name);
             fetch("/admin/api/upload", { method: "POST", body: fd, credentials: "same-origin" })
                 .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
                 .then(function (r) {
                     if (!r.ok || !r.j.url) throw new Error((r.j && r.j.error) || "");
                     restoreRange();
-                    var img = make("img", { src: r.j.url, alt: name.replace(/\.[a-z0-9]+$/i, "").replace(/[-_]+/g, " ") });
+                    var img = make("img", { src: r.j.url, alt: altOf(file, name) });
                     var at = rootBlock();
                     if (at && at.tagName === "P" && !at.textContent.trim() && !at.querySelector("img")) insertInline(img);   // an empty line: right there
                     else {
@@ -577,14 +589,14 @@
         if (!file) return;
         status.textContent = w("uploading");
         var fd = new FormData();
-        var name = file.name && file.name !== "image.png" ? file.name : "bild-" + Date.now() + ".png";
+        var name = uploadName(file);
         fd.append("file", file, name);
         fetch("/admin/api/upload", { method: "POST", body: fd, credentials: "same-origin" })
             .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
             .then(function (r) {
                 status.textContent = "";
                 if (!r.ok || !r.j.url) throw new Error((r.j && r.j.error) || "");
-                var md = "![" + name.replace(/\.[a-z0-9]+$/i, "").replace(/[-_\]\[]+/g, " ") + "](" + r.j.url + ")";
+                var md = "![" + altOf(file, name) + "](" + r.j.url + ")";
                 // a paragraph of its own: a blank line before and after unless one is there already
                 var before = ta.value.slice(0, ta.selectionStart), after = ta.value.slice(ta.selectionEnd);
                 if (before.length && !/\n\s*\n$/.test(before)) md = (/\n$/.test(before) ? "\n" : "\n\n") + md;

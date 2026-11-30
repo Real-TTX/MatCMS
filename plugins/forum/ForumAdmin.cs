@@ -9,13 +9,12 @@ namespace MatCMS.Plugin.Forum;
 internal static class ForumAdmin
 {
     private const string Base = "/admin/p/forum/";
-    private static string S(long n) => n.ToString("#,0", CultureInfo.GetCultureInfo("de-DE"));
 
     private static string AccessLabel(IPluginContext ctx, string access, string role) => access switch
     {
         Access.All => ctx.T("forum.access.all"),
         Access.Members => ctx.T("forum.access.members"),
-        Access.Role => ctx.T("forum.access.role") + (role.Length > 0 ? " „" + role + "“" : ""),
+        Access.Role => role.Length > 0 ? ctx.T("forum.access.roleNamed", role) : ctx.T("forum.access.role"),
         _ => ctx.T("forum.access.mods")
     };
 
@@ -24,6 +23,16 @@ internal static class ForumAdmin
         : [Ui.Option(Access.All, ctx.T("forum.access.all")), Ui.Option(Access.Members, ctx.T("forum.access.members")), Ui.Option(Access.Role, ctx.T("forum.access.role")), Ui.Option(Access.Mods, ctx.T("forum.access.mods"))];
 
     private static string When(IPluginContext ctx, DateTime? utc) => ForumHtml.When(ctx, utc);
+
+    /// <summary>A detail column that stays out of the card a row becomes on a phone (UiColumn.Phone, CMS 1.13.371); an older host shows it.</summary>
+    private static UiColumn NotOnPhone(UiColumn c)
+    {
+        try { return OffPhone(c); }
+        catch (Exception ex) when (ex is MissingMethodException or TypeLoadException) { return c; }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static UiColumn OffPhone(UiColumn c) => c with { Phone = false };
 
     // ---- overview -----------------------------------------------------------------------------------------------------
 
@@ -46,10 +55,10 @@ internal static class ForumAdmin
         UiNode start = boards.Count == 0
             ? Ui.Alert(ctx.T("forum.admin.startHint"), UiTone.Info)
             : Ui.Stats(
-                Ui.Stat(ctx.T("forum.stat.threads"), S(threads), href: Base + "threads"),
-                Ui.Stat(ctx.T("forum.stat.posts"), S(posts)),
-                Ui.Stat(ctx.T("forum.stat.members"), S(members), href: Base + "members"),
-                Ui.Stat(ctx.T("forum.admin.openReports"), S(open), tone: open > 0 ? UiTone.Warning : UiTone.Default, href: Base + "reports"));
+                Ui.Stat(ctx.T("forum.stat.threads"), ForumHtml.N(ctx, threads), href: Base + "threads"),
+                Ui.Stat(ctx.T("forum.stat.posts"), ForumHtml.N(ctx, posts)),
+                Ui.Stat(ctx.T("forum.stat.members"), ForumHtml.N(ctx, members), href: Base + "members"),
+                Ui.Stat(ctx.T("forum.admin.openReports"), ForumHtml.N(ctx, open), tone: open > 0 ? UiTone.Warning : UiTone.Default, href: Base + "reports"));
 
         return PluginResult.Page(Ui.Stack(
             Ui.PageHead(null, null,
@@ -57,7 +66,7 @@ internal static class ForumAdmin
                 boards.Count == 0 ? Ui.Button(ctx.T("forum.admin.newBoard"), Base + "boards/new", icon: "ti-plus") : null),
             start,
             Ui.Card(ctx.T("forum.latestPosts"),
-                Ui.Table(new[] { Ui.Column(ctx.T("forum.admin.col.post")), Ui.Column(ctx.T("forum.admin.col.author")), Ui.Column(ctx.T("forum.admin.col.board")), Ui.Column(ctx.T("forum.admin.col.when")) },
+                Ui.Table(new[] { Ui.Column(ctx.T("forum.admin.col.post")), Ui.Column(ctx.T("forum.admin.col.author")), NotOnPhone(Ui.Column(ctx.T("forum.admin.col.board"))), Ui.Column(ctx.T("forum.admin.col.when")) },
                     rows, emptyText: ctx.T("forum.noPosts")))), ForumSettings.Title(ctx));
     }
 
@@ -83,7 +92,7 @@ internal static class ForumAdmin
             b.Category,
             AccessLabel(ctx, b.ReadAccess, b.Role),
             b.Locked ? (object)Ui.Badge(ctx.T("forum.locked"), UiTone.Warning) : AccessLabel(ctx, b.WriteAccess, b.Role),
-            S(b.ThreadCount), S(b.PostCount),
+            ForumHtml.N(ctx, b.ThreadCount), ForumHtml.N(ctx, b.PostCount),
             Ui.Inline(
                 i > 0 ? Ui.Action(ctx.T("forum.admin.up"), "up", b.Id.ToString(CultureInfo.InvariantCulture), icon: "ti-arrow-up") : null,
                 i < boards.Count - 1 ? Ui.Action(ctx.T("forum.admin.down"), "down", b.Id.ToString(CultureInfo.InvariantCulture), icon: "ti-arrow-down") : null,
@@ -91,8 +100,8 @@ internal static class ForumAdmin
                 Ui.Button(ctx.T("forum.admin.open"), ForumUrls.Board(b), UiButtonKind.Ghost, "ti-external-link", small: true) with { IconOnly = true, NewTab = true })));
 
         return PluginResult.Page(Ui.Table(
-            new[] { Ui.Column(ctx.T("forum.admin.col.board")), Ui.Column(ctx.T("forum.admin.col.category")), Ui.Column(ctx.T("forum.admin.col.read")), Ui.Column(ctx.T("forum.admin.col.write")),
-                Ui.Column(ctx.T("forum.threads"), right: true), Ui.Column(ctx.T("forum.posts"), right: true), Ui.Column("", actions: true) },
+            new[] { Ui.Column(ctx.T("forum.admin.col.board")), Ui.Column(ctx.T("forum.admin.col.category")), NotOnPhone(Ui.Column(ctx.T("forum.admin.col.read"))), NotOnPhone(Ui.Column(ctx.T("forum.admin.col.write"))),
+                NotOnPhone(Ui.Column(ctx.T("forum.threads"), right: true)), Ui.Column(ctx.T("forum.posts"), right: true), Ui.Column("", actions: true) },
             rows, ctx.T("forum.admin.searchBoards"), emptyText: ctx.T("forum.admin.noBoards")) with
         {
             Below = [Ui.Button(ctx.T("forum.admin.newBoard"), Base + "boards/new", icon: "ti-plus")]
@@ -152,12 +161,12 @@ internal static class ForumAdmin
 
         var side = board is null ? Array.Empty<UiNode>() : new UiNode[]
         {
-            Ui.Card(ctx.T("forum.admin.figures"), Ui.KeyValue((ctx.T("forum.threads"), S(board.ThreadCount)), (ctx.T("forum.posts"), S(board.PostCount)),
+            Ui.Card(ctx.T("forum.admin.figures"), Ui.KeyValue((ctx.T("forum.threads"), ForumHtml.N(ctx, board.ThreadCount)), (ctx.T("forum.posts"), ForumHtml.N(ctx, board.PostCount)),
                 (ctx.T("forum.admin.lastPost"), board.LastPostAt is null ? "–" : When(ctx, board.LastPostAt))),
                 Ui.Button(ctx.T("forum.admin.open"), ForumUrls.Board(board), UiButtonKind.Ghost, "ti-external-link") with { NewTab = true }),
             Ui.Card(ctx.T("forum.admin.danger"),
                 Ui.Action(ctx.T("forum.admin.deleteBoard"), "delete", board.Id.ToString(CultureInfo.InvariantCulture), UiButtonKind.Danger,
-                    confirm: ctx.T("forum.admin.confirmDeleteBoard", board.Title, S(board.ThreadCount), S(board.PostCount))) with { WithLabel = true })
+                    confirm: ctx.T("forum.admin.confirmDeleteBoard", board.Title, ForumHtml.Count(ctx, board.ThreadCount, "forum.nThreads"), ForumHtml.Count(ctx, board.PostCount, "forum.nPosts"))) with { WithLabel = true })
         };
         return PluginResult.Page(Ui.Columns(new UiNode?[] { Ui.Card(form) }, side), board?.Title ?? ctx.T("forum.admin.newBoard"));
     }
@@ -191,11 +200,11 @@ internal static class ForumAdmin
             if (x.Sticky) status.Add(Ui.Badge(ctx.T("forum.sticky"), UiTone.Info));
             if (x.Closed) status.Add(Ui.Badge(ctx.T("forum.closed"), UiTone.Warning));
             return Ui.RowFor(x.Title + " " + x.AuthorName + " " + board.Title,
-                Ui.Inline(new UiNode?[] { Ui.Link(x.Title, ForumUrls.Thread(x), newTab: true) }.Concat(status).ToArray()), board.Title, x.AuthorName, S(x.ReplyCount), When(ctx, x.LastPostAt),
+                Ui.Inline(new UiNode?[] { Ui.Link(x.Title, ForumUrls.Thread(x), newTab: true) }.Concat(status).ToArray()), board.Title, x.AuthorName, ForumHtml.N(ctx, x.ReplyCount), When(ctx, x.LastPostAt),
                 Ui.Inline(
                     Ui.Action(ctx.T(x.Sticky ? "forum.mod.unsticky" : "forum.mod.sticky"), "sticky", id, icon: x.Sticky ? "ti-pinned-off" : "ti-pin"),
                     Ui.Action(ctx.T(x.Closed ? "forum.mod.open" : "forum.mod.close"), "close", id, icon: x.Closed ? "ti-lock-open" : "ti-lock"),
-                    Ui.Action(ctx.T("forum.mod.delete"), "delete", id, UiButtonKind.Danger, ctx.T("forum.admin.confirmDeleteThread", x.Title, S(x.ReplyCount + 1)), "ti-trash"))) with
+                    Ui.Action(ctx.T("forum.mod.delete"), "delete", id, UiButtonKind.Danger, ctx.T("forum.admin.confirmDeleteThread", x.Title, ForumHtml.Count(ctx, x.ReplyCount + 1, "forum.nPosts")), "ti-trash"))) with
             {
                 Tags = "b" + board.Id.ToString(CultureInfo.InvariantCulture)
             };
@@ -203,8 +212,8 @@ internal static class ForumAdmin
 
         var table = Ui.Table(
             new[] { Ui.Column(ctx.T("forum.admin.col.thread")), Ui.Column(ctx.T("forum.admin.col.board")), Ui.Column(ctx.T("forum.admin.col.author")),
-                Ui.Column(ctx.T("forum.replies"), right: true), Ui.Column(ctx.T("forum.admin.lastPost")), Ui.Column("", actions: true) },
-            rows, ctx.T("forum.admin.searchThreads"), pageSize: 50, emptyText: ctx.T("forum.noThreads")) with
+                NotOnPhone(Ui.Column(ctx.T("forum.replies"), right: true)), Ui.Column(ctx.T("forum.admin.lastPost")), Ui.Column("", actions: true) },
+            rows, ctx.T("forum.admin.searchThreads"), pageSize: 50, emptyText: ctx.T("forum.admin.noThreads")) with
         {
             // the first, empty option is "all boards" – without it the list opened on the first board and hid every other thread
             Filter = boards.Count > 1 ? Ui.ListFilter(ctx.T("forum.admin.allBoards"), new[] { ("", ctx.T("forum.admin.allBoards")) }
@@ -229,8 +238,10 @@ internal static class ForumAdmin
                     await store.Reports.UpdateAsync(rid, new Dictionary<string, object?> { ["done"] = false }, ct);
                     return PluginResult.Redirect(Base + "reports?show=done", ctx.T("forum.ok.saved"));
                 case "deletepost" when await store.PostAsync(report.Int("post_id"), ct) is { } post:
+                    // the first post stands for its thread: deleting it takes the thread along (and the question said so)
+                    var whole = await store.ThreadAsync(post.ThreadId, ct) is { } of && of.FirstPostId == post.Id ? of : null;
                     await store.DeletePostAsync(post, ct);
-                    return PluginResult.Redirect(Base + "reports", ctx.T("forum.admin.postDeleted"));
+                    return PluginResult.Redirect(Base + "reports", whole is null ? ctx.T("forum.admin.postDeleted") : ctx.T("forum.admin.threadDeleted", whole.Title));
             }
             return PluginResult.Redirect(Base + "reports");
         }
@@ -250,7 +261,9 @@ internal static class ForumAdmin
                 Ui.Inline(
                     showDone ? Ui.Action(ctx.T("forum.admin.reopen"), "reopen", id, icon: "ti-arrow-back-up")
                              : Ui.Action(ctx.T("forum.admin.markDone"), "done", id, icon: "ti-check"),
-                    post is null ? null : Ui.Action(ctx.T("forum.deletePost"), "deletepost", id, UiButtonKind.Danger, ctx.T("forum.confirmDeletePost"), "ti-trash"))));
+                    post is null ? null : thread?.FirstPostId == post.Id
+                        ? Ui.Action(ctx.T("forum.mod.delete"), "deletepost", id, UiButtonKind.Danger, ctx.T("forum.admin.confirmDeleteThread", thread.Title, ForumHtml.Count(ctx, thread.ReplyCount + 1, "forum.nPosts")), "ti-trash")
+                        : Ui.Action(ctx.T("forum.deletePost"), "deletepost", id, UiButtonKind.Danger, ctx.T("forum.confirmDeletePost"), "ti-trash"))));
         }
         return PluginResult.Page(Ui.Stack(
             Ui.Tabs(Ui.Tab(ctx.T("forum.admin.reportsOpen"), Base + "reports", !showDone), Ui.Tab(ctx.T("forum.admin.reportsDone"), Base + "reports?show=done", showDone)),
@@ -294,14 +307,14 @@ internal static class ForumAdmin
             if (account is { IsActive: false }) status.Add(Ui.Badge(ctx.T("forum.admin.inactive"), UiTone.Warning));
             rows.Add(Ui.RowFor(name + " " + email,
                 Ui.Stack(account is null ? Ui.Text(name) : Ui.Link(name, ForumUrls.Member(p.MemberId), newTab: true), email.Length > 0 ? Ui.Muted(email) : null),
-                S(p.PostCount), p.LastPostAt is null ? "–" : When(ctx, p.LastPostAt), Ui.Inline(status.ToArray()),
+                ForumHtml.N(ctx, p.PostCount), p.LastPostAt is null ? "–" : When(ctx, p.LastPostAt), Ui.Inline(status.ToArray()),
                 Ui.Inline(
                     p.Banned ? Ui.Action(ctx.T("forum.admin.unban"), "unban", id, icon: "ti-lock-open")
                              : Ui.Action(ctx.T("forum.admin.ban"), "ban", id, UiButtonKind.Danger, ctx.T("forum.admin.confirmBan", name), "ti-ban"),
-                    p.Signature.Length > 0 ? Ui.Action(ctx.T("forum.admin.clearSignature"), "clearsig", id, icon: "ti-eraser") : null)));
+                    p.Signature.Length > 0 ? Ui.Action(ctx.T("forum.admin.clearSignature"), "clearsig", id, confirm: ctx.T("forum.admin.confirmClearSignature", name), icon: "ti-eraser") : null)));
         }
         return PluginResult.Page(
-            Ui.Table(new[] { Ui.Column(ctx.T("forum.admin.col.member")), Ui.Column(ctx.T("forum.posts"), right: true), Ui.Column(ctx.T("forum.admin.lastPost")),
+            Ui.Table(new[] { Ui.Column(ctx.T("forum.admin.col.member")), Ui.Column(ctx.T("forum.posts"), right: true), NotOnPhone(Ui.Column(ctx.T("forum.admin.lastPost"))),
                 Ui.Column(ctx.T("forum.admin.col.status")), Ui.Column("", actions: true) }, rows, ctx.T("forum.admin.searchMembers"), pageSize: 50,
                 emptyText: ctx.T("forum.admin.noMembers")), ctx.T("forum.admin.members"));
     }
@@ -314,8 +327,8 @@ internal static class ForumAdmin
         if (await store.Boards.CountAsync(null, ct) == 0) return null;
         var (threads, posts, _) = await store.TotalsAsync(ct);
         var open = await store.OpenReportCountAsync(ct);
-        return Ui.Stat(ctx.T("forum.stat.posts"), S(posts),
-            open > 0 ? ctx.T("forum.admin.tileReports", S(open)) : ctx.T("forum.admin.tileThreads", S(threads)),
+        return Ui.Stat(ctx.T("forum.stat.posts"), ForumHtml.N(ctx, posts),
+            open > 0 ? ForumHtml.Count(ctx, open, "forum.admin.tileReports") : ForumHtml.Count(ctx, threads, "forum.admin.tileThreads"),
             open > 0 ? UiTone.Warning : UiTone.Default, Base + (open > 0 ? "reports" : "dashboard"));
     }
 
@@ -324,7 +337,7 @@ internal static class ForumAdmin
         var open = await new ForumStore(ctx.Data).OpenReportCountAsync(ct);
         return open == 0
             ? Array.Empty<AttentionNote>()
-            : new[] { new AttentionNote(ctx.T("forum.admin.attentionTitle"), ctx.T("forum.admin.attentionText", S(open)), Base + "reports") { Tone = UiTone.Warning, Icon = "ti-flag" } };
+            : new[] { new AttentionNote(ctx.T("forum.admin.attentionTitle"), ForumHtml.Count(ctx, open, "forum.admin.attentionText"), Base + "reports") { Tone = UiTone.Warning, Icon = "ti-flag" } };
     }
 
     public static async Task<DashboardCard?> CardAsync(IPluginContext ctx, CancellationToken ct)

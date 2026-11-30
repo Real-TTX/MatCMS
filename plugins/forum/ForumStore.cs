@@ -69,12 +69,15 @@ internal sealed class ForumStore
         d.Table("posts", t => t
             .Int("thread_id", required: true).Int("board_id", required: true).Int("author_id", def: "0").Text("author_name", def: "")
             .Text("body", required: true).Timestamp("created_at").Timestamp("edited_at").Text("edited_by", def: "")
-            .Index("thread_id").Index("author_id").Index("created_at"));
+            .Index("thread_id").Index("author_id").Index("created_at")
+            // a board's posts: its recount (count + newest), deleting it, the latest posts of the readable boards
+            .Index("board_id", "created_at"));
         d.Table("profiles", t => t
             .Int("member_id", required: true).Int("post_count", def: "0").Text("signature", def: "").Timestamp("last_post_at")
             .Bool("banned", def: "0").Text("ban_reason", def: "")
             .UniqueIndex("member_id"));
-        d.Table("reads", t => t.Int("member_id", required: true).Int("thread_id", required: true).Int("last_post_id", def: "0").UniqueIndex("member_id", "thread_id"));
+        d.Table("reads", t => t.Int("member_id", required: true).Int("thread_id", required: true).Int("last_post_id", def: "0").UniqueIndex("member_id", "thread_id")
+            .Index("thread_id"));   // deleting a thread or a board clears its marks: without it, a scan of the biggest table
         d.Table("subs", t => t.Int("member_id", required: true).Int("thread_id", required: true).UniqueIndex("member_id", "thread_id").Index("thread_id"));
         d.Table("reports", t => t
             .Int("post_id", required: true).Int("thread_id", def: "0").Int("member_id", def: "0").Text("member_name", def: "")
@@ -222,7 +225,7 @@ internal sealed class ForumStore
     {
         var q = DataQuery.Everything.Eq("board_id", boardId);
         var total = await Threads.CountAsync(q, ct);
-        var rows = await Threads.QueryAsync(q.OrderBy("sticky", true).OrderBy("last_post_at", true).Page((page - 1) * size, size), ct);
+        var rows = await Threads.QueryAsync(q.OrderBy("sticky", true).OrderBy("last_post_at", true).OrderBy("id", true).Page((page - 1) * size, size), ct);
         return (rows.Select(ToThread).ToList(), total);
     }
 
@@ -286,11 +289,15 @@ internal sealed class ForumStore
         var seen = new HashSet<long>();
         foreach (var t in threadRows.Select(ToThread).Where(t => All(t.Title)))
             if (seen.Add(t.Id)) hits.Add((t, null));
-        var threadCache = new Dictionary<long, ForumThread?>();
-        foreach (var p in postRows.Select(ToPost))
+        // the threads of all post hits in one query (one lookup per post was up to 400 round trips)
+        var posts = postRows.Select(ToPost).ToList();
+        var threadIds = posts.Select(p => (object?)p.ThreadId).Distinct().ToList();
+        var threadsById = threadIds.Count == 0 ? new Dictionary<long, ForumThread>()
+            : (await Threads.QueryAsync(DataQuery.Everything.Where("id", DataOp.In, threadIds), ct)).Select(ToThread).ToDictionary(t => t.Id);
+        foreach (var p in posts)
         {
-            if (!threadCache.TryGetValue(p.ThreadId, out var t)) threadCache[p.ThreadId] = t = await ThreadAsync(p.ThreadId, ct);
-            if (t is null || !All(t.Title + " " + p.Body)) continue;
+            // a post whose thread was moved meanwhile counts by the thread's board (its own board_id may lag behind a move)
+            if (!threadsById.TryGetValue(p.ThreadId, out var t) || !boardIds.Contains(t.BoardId) || !All(t.Title + " " + p.Body)) continue;
             if (seen.Add(t.Id)) hits.Add((t, p));
             if (hits.Count >= take) break;
         }
@@ -326,6 +333,19 @@ internal sealed class ForumStore
             return (threadId, postId);
         }, ct);
     }
+
+    /// <summary>
+    /// The thread of a piece of content ("blog:slug"), started by its first comment — unless it exists by now. The lookup and the start share one
+    /// transaction, which takes the write lock when it begins, so a second first comment waits and then finds the thread.
+    /// </summary>
+    public async Task<(long ThreadId, long PostId, ForumThread? Existing)> StartSourceThreadAsync(Board board, PluginMember author, string title, string body,
+        string source, string sourceUrl, CancellationToken ct = default) =>
+        await _data.InTransactionAsync(async _ =>
+        {
+            if (await ThreadBySourceAsync(source, ct) is { } existing) return (0L, 0L, existing);
+            var (threadId, postId) = await CreateThreadAsync(board, author, title, body, ct, source, sourceUrl);
+            return (threadId, postId, (ForumThread?)null);
+        }, ct);
 
     /// <summary>A reply — one transaction with the thread's and the board's counters.</summary>
     public async Task<long> ReplyAsync(ForumThread thread, PluginMember author, string body, CancellationToken ct = default)
@@ -366,7 +386,12 @@ internal sealed class ForumStore
         await profiles.UpdateAsync(row.Id, new Dictionary<string, object?> { ["last_post_at"] = now }, ct);
     }
 
-    public static string AuthorName(PluginMember m) => (m.DisplayName.Length > 0 ? m.DisplayName : m.Username).Trim() is { Length: > 0 } n ? (n.Length > 60 ? n[..60] : n) : "Mitglied " + m.Id;
+    /// <summary>The name a post is signed with: the display name, else the user name — but never an e-mail address (the user name of accounts made by
+    /// the site's sign-up, an invitation or the shop), which would stand on every page the post appears on.</summary>
+    public static string AuthorName(PluginMember m) =>
+        (m.DisplayName.Length > 0 ? m.DisplayName : m.Username).Trim() is { Length: > 0 } n && !n.Contains('@') ? (n.Length > 60 ? n[..60] : n) : FallbackName(m.Id);
+
+    public static string FallbackName(long id) => "Mitglied " + id.ToString(CultureInfo.InvariantCulture);
 
     public async Task EditPostAsync(long postId, string body, string editedBy, CancellationToken ct = default) =>
         await Posts.UpdateAsync(postId, new Dictionary<string, object?> { ["body"] = body, ["edited_at"] = DateTime.UtcNow, ["edited_by"] = editedBy }, ct);
@@ -514,7 +539,30 @@ internal sealed class ForumStore
     {
         if (memberId <= 0 || boardIds.Count == 0) return;
         var threads = await Threads.QueryAsync(DataQuery.Everything.Where("board_id", DataOp.In, boardIds.Cast<object?>().ToList()), ct);
-        foreach (var t in threads) await MarkReadAsync(memberId, t.Id, t.Int("last_post_id"), ct);
+        // The member's marks are read ONCE and only what changes is written, all in one transaction — thread by thread with a lookup each, a forum
+        // with a few thousand threads took that many round trips (and as many commits) for one click.
+        var marks = (await Reads.QueryAsync(DataQuery.Everything.Eq("member_id", memberId), ct))
+            .GroupBy(r => r.Int("thread_id")).ToDictionary(g => g.Key, g => g.First());
+        var changes = threads.Select(t => (Thread: t.Id, Last: t.Int("last_post_id"), Mark: marks.GetValueOrDefault(t.Id)))
+            .Where(c => c.Mark is null || c.Mark.Int("last_post_id") < c.Last).ToList();
+        if (changes.Count == 0) return;
+        try
+        {
+            await _data.InTransactionAsync(async d =>
+            {
+                var reads = d.Table("reads");
+                foreach (var (thread, last, mark) in changes)
+                {
+                    if (mark is null) await reads.InsertAsync(new Dictionary<string, object?> { ["member_id"] = memberId, ["thread_id"] = thread, ["last_post_id"] = last }, ct);
+                    else await reads.UpdateAsync(mark.Id, new Dictionary<string, object?> { ["last_post_id"] = last }, ct);
+                }
+            }, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // another tab of the same member wrote a mark in between (the unique index refused the insert): the slow way copes with that
+            foreach (var (thread, last, _) in changes) await MarkReadAsync(memberId, thread, last, ct);
+        }
     }
 
     public async Task<bool> IsSubscribedAsync(long memberId, long threadId, CancellationToken ct = default) =>
@@ -546,8 +594,15 @@ internal sealed class ForumStore
             ["reason"] = reason, ["created_at"] = DateTime.UtcNow
         }, ct);
 
+    /// <summary>Has this member already reported this post, and the report is still open?</summary>
+    public async Task<bool> HasOpenReportAsync(long postId, long memberId, CancellationToken ct = default) =>
+        await Reports.FindAsync(DataQuery.Everything.Eq("post_id", postId).Eq("member_id", memberId).Eq("done", false), ct) is not null;
+
     public async Task<IReadOnlyList<ForumReport>> ReportsAsync(bool open, CancellationToken ct = default) =>
         (await Reports.QueryAsync(DataQuery.Everything.Eq("done", !open ? true : false).OrderBy("created_at", true).Page(0, 300), ct)).Select(ToReport).ToList();
+
+    public async Task<IReadOnlyList<ForumReport>> ReportsOfAsync(long memberId, CancellationToken ct = default) =>
+        (await Reports.QueryAsync(DataQuery.Everything.Eq("member_id", memberId).OrderBy("created_at"), ct)).Select(ToReport).ToList();
 
     public async Task<ForumReport?> ReportByIdAsync(long id, CancellationToken ct = default) => await Reports.GetAsync(id, ct) is { } r ? ToReport(r) : null;
 
@@ -566,8 +621,23 @@ internal sealed class ForumStore
     public async Task EraseMemberAsync(long memberId, string deletedName, CancellationToken ct = default)
     {
         if (memberId <= 0) return;
+        var own = (await Posts.QueryAsync(DataQuery.Everything.Eq("author_id", memberId), ct)).Select(r => r.Id).ToList();
         await _data.InTransactionAsync(async d =>
         {
+            // Quoting writes the quoted author's name INTO the other member's post ("[quote=Name|12]"): those names go too, or they would stay on the
+            // page and in the search after the account is gone.
+            foreach (var postId in own)
+            {
+                var marker = "|" + postId.ToString(CultureInfo.InvariantCulture) + "]";
+                var pattern = new System.Text.RegularExpressions.Regex(@"\[quote=[^\]\|]*\|" + postId.ToString(CultureInfo.InvariantCulture) + @"\]",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                foreach (var row in await d.Table("posts").QueryAsync(DataQuery.Everything.Where("body", DataOp.Contains, marker), ct))
+                {
+                    var body = row.Text("body");
+                    var cleaned = pattern.Replace(body, "[quote=" + deletedName + marker);
+                    if (cleaned != body) await d.Table("posts").UpdateAsync(row.Id, new Dictionary<string, object?> { ["body"] = cleaned }, ct);
+                }
+            }
             var anon = new Dictionary<string, object?> { ["author_id"] = 0L, ["author_name"] = deletedName };
             await d.Table("posts").UpdateWhereAsync(DataQuery.Everything.Eq("author_id", memberId), anon, ct);
             await d.Table("threads").UpdateWhereAsync(DataQuery.Everything.Eq("author_id", memberId), anon, ct);
@@ -575,7 +645,6 @@ internal sealed class ForumStore
                 new Dictionary<string, object?> { ["last_author_id"] = 0L, ["last_author"] = deletedName }, ct);
             await d.Table("boards").UpdateWhereAsync(DataQuery.Everything.Eq("last_author_id", memberId),
                 new Dictionary<string, object?> { ["last_author_id"] = 0L, ["last_author"] = deletedName }, ct);
-            await d.Table("posts").UpdateWhereAsync(DataQuery.Everything.Eq("edited_by", "member:" + memberId), new Dictionary<string, object?> { ["edited_by"] = "" }, ct);
             await d.Table("profiles").DeleteWhereAsync(DataQuery.Everything.Eq("member_id", memberId), ct);
             await d.Table("reads").DeleteWhereAsync(DataQuery.Everything.Eq("member_id", memberId), ct);
             await d.Table("subs").DeleteWhereAsync(DataQuery.Everything.Eq("member_id", memberId), ct);
@@ -589,5 +658,7 @@ internal sealed class ForumStore
     // ---- figures ------------------------------------------------------------------------------------------------
 
     public async Task<(long Threads, long Posts, long Members)> TotalsAsync(CancellationToken ct = default) =>
-        (await Threads.CountAsync(null, ct), await Posts.CountAsync(null, ct), await Profiles.CountAsync(DataQuery.Everything.Where("post_count", DataOp.Gt, 0L), ct));
+        (await Threads.CountAsync(null, ct), await Posts.CountAsync(null, ct), await MembersWithPostsAsync(ct));
+
+    public Task<long> MembersWithPostsAsync(CancellationToken ct = default) => Profiles.CountAsync(DataQuery.Everything.Where("post_count", DataOp.Gt, 0L), ct);
 }

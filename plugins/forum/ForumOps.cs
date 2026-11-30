@@ -10,7 +10,8 @@ namespace MatCMS.Plugin.Forum;
 /// <para>Everything goes through <see cref="ForumStore"/> — the same code the admin's forms use, with the same rules (title lengths, access values, a free
 /// slug, counters recounted on a move). Nothing an argument names becomes a column or a table. What is NOT offered, on purpose: starting threads or
 /// writing posts (a post needs an author account, and an AI writing in a member's name is not moderation), deleting threads or posts and deleting a board
-/// with threads (none of them can be undone — closing a thread, locking a board or reading it to moderators only switches off without losing anything).</para>
+/// with threads (none of them can be undone — closing a thread, locking a board or reading it to moderators only switches off without losing anything).
+/// Subscriptions and read marks have no operation either: they are each member's own bookkeeping, not content an operator manages.</para>
 /// <para>Reports (who reported) and members (e-mail, signature, ban) are personal data: those operations are never offered to the assistant, whose every
 /// answer goes to an outside model provider.</para>
 /// </summary>
@@ -24,7 +25,7 @@ internal static class ForumOps
         "Foren auflisten (Reihenfolge der Übersicht): id, Titel, Adresse, Kategorie, Beschreibung, wer lesen darf (read: all | members | role | mods), wer schreiben darf (write: members | role | mods), Rolle, gesperrt, Reihenfolge, Zahl der Themen und Beiträge, letzter Beitrag.",
         "{}", Writes: false);
     public static readonly PluginOperationSpec BoardRead = new("board.read",
-        "Ein Forum lesen: alle Felder wie bei board.list, dazu seine neuesten Themen (höchstens 20).",
+        "Ein Forum lesen: alle Felder wie bei board.list, dazu seine Themen wie auf der Forenseite (angeheftete zuerst, dann nach letzter Aktivität; höchstens 20).",
         """{"id": 3} oder {"slug": "allgemeines"}""", Writes: false);
     public static readonly PluginOperationSpec BoardCreate = new("board.create",
         "Neues Forum anlegen. title: 2–80 Zeichen. slug: Adresse unter /forum/ (ohne Angabe aus dem Titel; eine belegte oder reservierte Adresse bekommt eine Nummer). category: Foren gleicher Kategorie stehen in der Übersicht zusammen. read: wer lesen darf (all | members | role | mods), write: wer schreiben darf (members | role | mods); bei role muss role (Rolle der Mitgliederkonten) gesetzt sein. locked: nur Moderatoren schreiben. sort: Reihenfolge (kleiner = weiter oben; ohne Angabe ans Ende).",
@@ -41,7 +42,7 @@ internal static class ForumOps
     // ---- threads --------------------------------------------------------------------------------------------------------
 
     public static readonly PluginOperationSpec ThreadList = new("thread.list",
-        "Themen auflisten: id, Titel, Forum, Verfasser (Anzeigename), Antworten, Aufrufe, angeheftet, geschlossen, letzter Beitrag, Adresse. board: nur dieses Forum (id oder Adresse; dann angeheftete zuerst), sonst alle nach letzter Aktivität. search: Wörter in Titel oder Text (mind. 2 Zeichen). limit ≤ 100 (Standard 30), offset zum Blättern.",
+        "Themen auflisten: id, Titel, Forum, Verfasser (Anzeigename), Antworten, Aufrufe, angeheftet, geschlossen, letzter Beitrag, Adresse. board: nur dieses Forum (id oder Adresse; dann angeheftete zuerst), sonst alle nach letzter Aktivität. search: Wörter in Titel oder Text (mind. 2 Zeichen). limit ≤ 100 (Standard 30), offset zum Blättern; more: true = es gibt weitere.",
         """{"board"?: "allgemeines", "search"?: "text", "limit"?: 30, "offset"?: 0}""", Writes: false);
     public static readonly PluginOperationSpec ThreadRead = new("thread.read",
         "Ein Thema lesen mit seinen Beiträgen, ältester zuerst: Verfasser (Anzeigename), Zeit, bearbeitet, Text als BBCode (je höchstens 4000 Zeichen). Höchstens limit Beiträge (≤ 50, Standard 20) der Seite page.",
@@ -60,7 +61,7 @@ internal static class ForumOps
         "Eine Meldung als erledigt markieren (done: true) oder wieder öffnen (done: false).", """{"id": 7, "done": true}""", PersonalData: true);
     public static readonly PluginOperationSpec ReportRestore = new("report.restore", "Setzt den Stand einer Meldung aus einer Rückgängig-Aufzeichnung zurück.", PersonalData: true, Internal: true);
     public static readonly PluginOperationSpec MemberList = new("member.list",
-        "Mitglieder des Forums (Konten mit Forenprofil) auflisten: id (Kontonummer), Name, E-Mail, Konto vorhanden, Moderator, gesperrt, Sperrgrund, Beitragszahl, letzter Beitrag, Signatur. search: in Name oder E-Mail. limit ≤ 300.",
+        "Mitglieder des Forums (Konten mit Forenprofil) auflisten: id (Kontonummer), Name, E-Mail, Konto vorhanden, Konto aktiv, Moderator, gesperrt, Sperrgrund, Beitragszahl, letzter Beitrag, Signatur. search: in Name oder E-Mail. limit ≤ 300.",
         """{"search"?: "…", "limit"?: 50}""", Writes: false, PersonalData: true);
     public static readonly PluginOperationSpec MemberUpdate = new("member.update",
         "Ein Mitglied im Forum sperren oder entsperren (banned: true | false; banReason: Grund, nur im Admin sichtbar) oder seine Signatur entfernen (clearSignature: true). Das Konto der Website bleibt unverändert.",
@@ -139,8 +140,8 @@ internal static class ForumOps
     private static JsonObject ThreadJson(ForumThread t, IReadOnlyList<Board> boards) => new()
     {
         ["id"] = t.Id, ["title"] = t.Title, ["boardId"] = t.BoardId, ["board"] = boards.FirstOrDefault(b => b.Id == t.BoardId)?.Title ?? "",
-        ["author"] = t.AuthorName, ["created"] = ForumHtml.Iso(t.CreatedAt), ["replies"] = t.ReplyCount, ["views"] = t.ViewCount,
-        ["sticky"] = t.Sticky, ["closed"] = t.Closed, ["lastPostAt"] = ForumHtml.Iso(t.LastPostAt), ["lastAuthor"] = t.LastAuthor, ["url"] = ForumUrls.Thread(t),
+        ["author"] = ForumHtml.Shown(t.AuthorName, t.AuthorId), ["created"] = ForumHtml.Iso(t.CreatedAt), ["replies"] = t.ReplyCount, ["views"] = t.ViewCount,
+        ["sticky"] = t.Sticky, ["closed"] = t.Closed, ["lastPostAt"] = ForumHtml.Iso(t.LastPostAt), ["lastAuthor"] = ForumHtml.Shown(t.LastAuthor, t.LastAuthorId), ["url"] = ForumUrls.Thread(t),
     };
 
     // ---- boards -------------------------------------------------------------------------------------------------------
@@ -265,17 +266,24 @@ internal static class ForumOps
         var search = Clip((Str(o, "search") ?? "").Trim(), 100);
         IReadOnlyList<ForumThread> items;
         long total;
+        bool more;
         if (search.Length > 0)
         {
             if (search.Length < 2) return Answer("failed", "Die Suche braucht mindestens 2 Zeichen.");
-            var hits = await store.SearchAsync(search, board is null ? boards.Select(b => b.Id).ToList() : [board.Id], offset + limit, ct);
-            total = hits.Count;
+            // One hit more than the window: the search is not counted to its end, so "total" alone used to say there was nothing after this page.
+            var hits = await store.SearchAsync(search, board is null ? boards.Select(b => b.Id).ToList() : [board.Id], offset + limit + 1, ct);
+            more = hits.Count > offset + limit;
+            total = Math.Min(hits.Count, offset + limit);
             items = hits.Select(h => h.Thread).Skip(offset).Take(limit).ToList();
         }
-        else (items, total) = await store.ThreadsWindowAsync(board?.Id ?? 0, offset, limit, ct);
-        return Answer("applied", $"{items.Count} von {total} Themen.", new JsonObject
+        else
         {
-            ["total"] = total, ["offset"] = offset, ["threads"] = new JsonArray(items.Select(t => (JsonNode)ThreadJson(t, boards)).ToArray())
+            (items, total) = await store.ThreadsWindowAsync(board?.Id ?? 0, offset, limit, ct);
+            more = offset + items.Count < total;
+        }
+        return Answer("applied", more && search.Length > 0 ? $"{items.Count} Themen, es gibt weitere (offset {offset + limit})." : $"{items.Count} von {total} Themen.", new JsonObject
+        {
+            ["total"] = total, ["offset"] = offset, ["more"] = more, ["threads"] = new JsonArray(items.Select(t => (JsonNode)ThreadJson(t, boards)).ToArray())
         });
     }
 
@@ -294,7 +302,7 @@ internal static class ForumOps
         data["pages"] = Math.Max(1, (total + limit - 1) / limit);
         data["posts"] = new JsonArray(posts.Select(p => (JsonNode)new JsonObject
         {
-            ["id"] = p.Id, ["author"] = p.AuthorName, ["created"] = ForumHtml.Iso(p.CreatedAt), ["edited"] = ForumHtml.Iso(p.EditedAt),
+            ["id"] = p.Id, ["author"] = ForumHtml.Shown(p.AuthorName, p.AuthorId), ["created"] = ForumHtml.Iso(p.CreatedAt), ["edited"] = ForumHtml.Iso(p.EditedAt),
             ["first"] = p.Id == t.FirstPostId, ["body"] = p.Body.Length > MaxBodyOut ? p.Body[..MaxBodyOut] + "…" : p.Body, ["url"] = ForumUrls.Post(p.Id),
         }).ToArray());
         return Answer("applied", "Thema „" + t.Title + "“.", data);
@@ -414,8 +422,15 @@ internal static class ForumOps
         return Answer("applied", list.Count + " Mitglieder.", new JsonObject { ["members"] = list });
     }
 
-    private static JsonObject MemberState(long id, ForumProfile? p) =>
-        new() { ["id"] = id, ["banned"] = p?.Banned ?? false, ["banReason"] = p?.BanReason ?? "", ["signature"] = p?.Signature ?? "" };
+    /// <summary>What <c>member.restore</c> puts back: only the fields this change touched (a later edit of the member's own signature survives the
+    /// undo of a ban), and whether there was a profile at all (a member who never posted is not left with an empty one).</summary>
+    private static JsonObject MemberState(long id, ForumProfile? p, bool ban, bool signature)
+    {
+        var o = new JsonObject { ["id"] = id, ["profile"] = p is not null };
+        if (ban) { o["banned"] = p?.Banned ?? false; o["banReason"] = p?.BanReason ?? ""; }
+        if (signature) o["signature"] = p?.Signature ?? "";
+        return o;
+    }
 
     private static async Task<JsonNode?> MemberUpdateAsync(IPluginContext ctx, JsonNode? args, CancellationToken ct)
     {
@@ -441,16 +456,25 @@ internal static class ForumOps
         if (banned is null && reason is not null) done.Add("Sperrgrund gesetzt");
         if (clear) done.Add("Signatur entfernt");
         return Answer("applied", "Mitglied " + id.ToString(CultureInfo.InvariantCulture) + ": " + string.Join(", ", done) + ".", new JsonObject { ["id"] = id },
-            Undo(MemberRestore, MemberState(id, profile)));
+            Undo(MemberRestore, MemberState(id, profile, ban: banned is not null || reason is not null, signature: clear)));
     }
 
     private static async Task<JsonNode?> MemberRestoreAsync(IPluginContext ctx, JsonNode? args, CancellationToken ct)
     {
         if (args is not JsonObject o || Long(o, "id") is not { } id || id <= 0) return Answer("failed", "id fehlt.");
-        await new ForumStore(ctx.Data).SaveProfileAsync(id, new Dictionary<string, object?>
+        var store = new ForumStore(ctx.Data);
+        // There was no profile before and the member has not written since: the profile the change made goes again.
+        if (Flag(o, "profile") == false && await store.ProfileAsync(id, ct) is { PostCount: 0 } made && made.Signature.Length == 0)
         {
-            ["banned"] = Flag(o, "banned") ?? false, ["ban_reason"] = Str(o, "banReason") ?? "", ["signature"] = Str(o, "signature") ?? "",
-        }, ct);
+            await store.Profiles.DeleteWhereAsync(DataQuery.Everything.Eq("member_id", id), ct);
+            return Answer("applied", "Mitglied wiederhergestellt.");
+        }
+        // Only what the change touched; an undo recorded before 1.6 names all three fields and still works.
+        var values = new Dictionary<string, object?>();
+        if (o.ContainsKey("banned")) values["banned"] = Flag(o, "banned") ?? false;
+        if (o.ContainsKey("banReason")) values["ban_reason"] = Str(o, "banReason") ?? "";
+        if (o.ContainsKey("signature")) values["signature"] = Str(o, "signature") ?? "";
+        if (values.Count > 0) await store.SaveProfileAsync(id, values, ct);
         return Answer("applied", "Mitglied wiederhergestellt.");
     }
 }

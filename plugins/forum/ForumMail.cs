@@ -22,7 +22,7 @@ internal static class ForumMail
         },
         new(NewThread, "Forum: neues Thema (an die Moderation)", "An die Adresse aus den Forum-Einstellungen, wenn jemand ein neues Thema eröffnet.",
             "Neues Thema im Forum: {{thread}}",
-            "{{author}} hat im Bereich „{{board}}“ ein neues Thema eröffnet:\n\n{{thread}}\n\n{{excerpt}}\n\nZum Thema: {{url}}")
+            "{{author}} hat im Forum „{{board}}“ ein neues Thema eröffnet:\n\n{{thread}}\n\n{{excerpt}}\n\nZum Thema: {{url}}")
         {
             Placeholders = [new("author", "Wer es eröffnet hat"), new("board", "Forum"), new("thread", "Titel"), new("excerpt", "Anfang des Beitrags"), new("url", "Adresse des Themas")]
         },

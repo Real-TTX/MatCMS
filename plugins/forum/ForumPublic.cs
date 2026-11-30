@@ -29,6 +29,9 @@ internal static partial class ForumPublic
     private static int PageOf(IPluginContext ctx) =>
         int.TryParse(ctx.Request.Q("seite"), NumberStyles.None, CultureInfo.InvariantCulture, out var p) && p > 0 ? Math.Min(p, 100000) : 1;
 
+    /// <summary>The state a moderator's switch asks for ("on" = 1 / 0), or <paramref name="toggled"/> when the form did not say.</summary>
+    private static bool Wanted(IPluginContext ctx, bool toggled) => ctx.Request.F("on") switch { "1" => true, "0" => false, _ => toggled };
+
     private static string Ok(IPluginContext ctx) => ctx.Request.Q("ok") switch
     {
         "reported" => Notice(ctx.T("forum.ok.reported"), "ok"),
@@ -68,6 +71,11 @@ internal static partial class ForumPublic
         var store = new ForumStore(ctx.Data);
         var v = await ViewerAsync(ctx, store, ct);
         var boards = await store.ReadableBoardsAsync(v, ct);
+        if (ctx.Request.IsPost && ctx.Request.Action == "allread" && v.Member is { } me)
+        {
+            await store.MarkAllReadAsync(me.Id, boards.Select(b => b.Id).ToList(), ct);
+            return PluginResult.Redirect(ForumUrls.Home + "?ok=read");
+        }
 
         var cats = new StringBuilder();
         if (boards.Count == 0) cats.Append($"<p class=\"forum-muted\">{E(ctx.T("forum.noBoards"))}</p>");
@@ -91,17 +99,15 @@ internal static partial class ForumPublic
             latestHtml.Append("</ul></section>");
         }
 
-        var (threads, posts, members) = await store.TotalsAsync(ct);
-        var stats = $"<div class=\"forum-stats\"><span>{E(ctx.T("forum.stat.threads"))}: <b>{N(threads)}</b></span><span>{E(ctx.T("forum.stat.posts"))}: <b>{N(posts)}</b></span><span>{E(ctx.T("forum.stat.members"))}: <b>{N(members)}</b></span></div>";
+        // Threads and posts are the sums of the boards this visitor may read (the boards keep their own counters — no count over the whole table, and a
+        // board for the team does not show in a guest's figures); members are counted as before.
+        long threads = boards.Sum(b => b.ThreadCount), posts = boards.Sum(b => b.PostCount);
+        var members = await store.MembersWithPostsAsync(ct);
+        var stats = $"<div class=\"forum-stats\"><span>{E(ctx.T("forum.stat.threads"))}: <b>{N(ctx, threads)}</b></span><span>{E(ctx.T("forum.stat.posts"))}: <b>{N(ctx, posts)}</b></span><span>{E(ctx.T("forum.stat.members"))}: <b>{N(ctx, members)}</b></span></div>";
 
         var actions = v.Member is not null && boards.Count > 0
             ? $"<form method=\"post\" class=\"forum-actions\">{ctx.Antiforgery}<input type=\"hidden\" name=\"action\" value=\"allread\"><button class=\"forum-btn ghost sm\" type=\"submit\">{E(ctx.T("forum.markAllRead"))}</button></form>"
             : "";
-        if (ctx.Request.IsPost && ctx.Request.Action == "allread" && v.Member is { } me)
-        {
-            await store.MarkAllReadAsync(me.Id, boards.Select(b => b.Id).ToList(), ct);
-            return PluginResult.Redirect(ForumUrls.Home + "?ok=read");
-        }
 
         var html = ctx.RenderPart("index", new Dictionary<string, string>
         {
@@ -120,7 +126,7 @@ internal static partial class ForumPublic
         var lockTag = b.Locked ? $" <span class=\"forum-tag\">{E(ctx.T("forum.locked"))}</span>" : "";
         return $"<div class=\"forum-row\"><span class=\"ico\">{(b.Locked ? IconLock : Icon)}</span>"
                + $"<div><a class=\"name\" href=\"{E(ForumUrls.Board(b))}\">{E(b.Title)}</a>{lockTag}{(b.Description.Length > 0 ? $"<p class=\"desc\">{E(b.Description)}</p>" : "")}</div>"
-               + $"<div class=\"num\"><b>{N(b.ThreadCount)}</b>{E(ctx.T("forum.threads"))}</div><div class=\"num\"><b>{N(b.PostCount)}</b>{E(ctx.T("forum.posts"))}</div>"
+               + $"<div class=\"num\"><b>{N(ctx, b.ThreadCount)}</b>{E(ctx.T("forum.threads"))}</div><div class=\"num\"><b>{N(ctx, b.PostCount)}</b>{E(ctx.T("forum.posts"))}</div>"
                + $"<div class=\"last\">{last}</div></div>";
     }
 
@@ -153,7 +159,7 @@ internal static partial class ForumPublic
                 var icon = t.Closed ? IconLock : t.Sticky ? IconPin : Icon;
                 list.Append($"<div class=\"forum-row{(t.Sticky ? " sticky" : "")}\"><span class=\"ico{(isNew ? " new" : "")}\">{icon}</span>")
                     .Append($"<div>{tags}<a class=\"name\" href=\"{E(ForumUrls.Thread(t))}\">{E(t.Title)}</a>{MiniPages(t, perPage)}<p class=\"desc\">{E(ctx.T("forum.by"))} {MemberLink(t.AuthorId, t.AuthorName)} · {TimeTag(ctx, t.CreatedAt)}</p></div>")
-                    .Append($"<div class=\"num\"><b>{N(t.ReplyCount)}</b>{E(ctx.T("forum.replies"))}</div><div class=\"num\"><b>{N(t.ViewCount)}</b>{E(ctx.T("forum.views"))}</div>")
+                    .Append($"<div class=\"num\"><b>{N(ctx, t.ReplyCount)}</b>{E(ctx.T("forum.replies"))}</div><div class=\"num\"><b>{N(ctx, t.ViewCount)}</b>{E(ctx.T("forum.views"))}</div>")
                     .Append($"<div class=\"last\"><span class=\"lbl\">{E(ctx.T("forum.lastPost"))}: </span><a href=\"{E(ForumUrls.Post(t.LastPostId))}\">{TimeTag(ctx, t.LastPostAt)}</a><br>{E(ctx.T("forum.by"))} {MemberLink(t.LastAuthorId, t.LastAuthor)}</div></div>");
             }
             list.Append("</div>");
@@ -186,9 +192,9 @@ internal static partial class ForumPublic
         var sb = new StringBuilder($"<form method=\"post\" class=\"forum-editor\" id=\"{id}\">{ctx.Antiforgery}");
         if (heading.Length > 0) sb.Append($"<h2>{E(heading)}</h2>");
         if (error is { Length: > 0 }) sb.Append(Notice(error, "err"));
-        if (withTitle) sb.Append($"<label for=\"{id}t\">{E(ctx.T("forum.field.title"))}</label><input type=\"text\" id=\"{id}t\" name=\"title\" maxlength=\"{MaxTitle}\" required value=\"{E(title)}\">");
+        if (withTitle) sb.Append($"<label for=\"{id}t\">{E(ctx.T("forum.field.title"))}</label><input type=\"text\" id=\"{id}t\" name=\"title\" minlength=\"3\" maxlength=\"{MaxTitle}\" required value=\"{E(title)}\">");
         sb.Append($"<label for=\"{id}b\">{E(ctx.T("forum.field.body"))}</label>");
-        sb.Append("<div class=\"forum-bb\" role=\"toolbar\">")
+        sb.Append($"<div class=\"forum-bb\" role=\"toolbar\" aria-label=\"{E(ctx.T("forum.bb.toolbar"))}\">")
           .Append(Bb("b", "<b>B</b>", ctx.T("forum.bb.bold"))).Append(Bb("i", "<i>I</i>", ctx.T("forum.bb.italic"))).Append(Bb("u", "<u>U</u>", ctx.T("forum.bb.underline")))
           .Append(Bb("s", "<s>S</s>", ctx.T("forum.bb.strike"))).Append(Bb("quote", "„“", ctx.T("forum.bb.quote"))).Append(Bb("code", "&lt;/&gt;", ctx.T("forum.bb.code")))
           .Append(Bb("url", "URL", ctx.T("forum.bb.link"))).Append(images ? Bb("img", "IMG", ctx.T("forum.bb.image")) : "").Append(Bb("list", "≡", ctx.T("forum.bb.list")))
@@ -313,7 +319,7 @@ internal static partial class ForumPublic
 
         var quoteId = long.TryParse(ctx.Request.Q("zitat"), out var qid) ? qid : 0;
         if (draft.Length == 0 && quoteId > 0 && await store.PostAsync(quoteId, ct) is { } quoted && quoted.ThreadId == thread.Id)
-            draft = ForumMarkup.Quote(quoted.AuthorName, quoted.Id, quoted.Body);
+            draft = ForumMarkup.Quote(Shown(quoted.AuthorName, quoted.AuthorId), quoted.Id, quoted.Body);
 
         var subsOn = ctx.Settings.GetBool(ForumSettings.Subscriptions);
         var subscribed = v.Member is not null && await store.IsSubscribedAsync(v.Member.Id, thread.Id, ct);
@@ -335,7 +341,7 @@ internal static partial class ForumPublic
         actions.Append("</div>");
 
         var badges = (thread.Sticky ? $"<span class=\"forum-tag\">{E(ctx.T("forum.sticky"))}</span>" : "") + (thread.Closed ? $"<span class=\"forum-tag\">{E(ctx.T("forum.closed"))}</span>" : "");
-        var meta = ctx.T("forum.threadMeta", thread.AuthorName, When(ctx, thread.CreatedAt), N(thread.ReplyCount), N(thread.ViewCount));
+        var meta = ctx.T("forum.threadMeta", Shown(thread.AuthorName, thread.AuthorId), When(ctx, thread.CreatedAt), Count(ctx, thread.ReplyCount, "forum.nReplies"), Count(ctx, thread.ViewCount, "forum.nViews"));
         var html = ctx.RenderPart("thread", new Dictionary<string, string>
         {
             ["title"] = thread.Title, ["meta"] = meta, ["badges_html"] = badges, ["toolbar_html"] = Toolbar(ctx, v, ForumUrls.Thread(thread)),
@@ -352,28 +358,30 @@ internal static partial class ForumPublic
     {
         var actions = new StringBuilder();
         if (canWrite) actions.Append($"<a href=\"{E(ForumUrls.Thread(thread))}?zitat={p.Id}#antworten\">{E(ctx.T("forum.quote"))}</a>");
-        if (CanEdit(ctx, v, thread, p)) actions.Append($"<a href=\"{E(ForumUrls.EditPost(p.Id))}\">{E(ctx.T("forum.edit"))}</a>");
+        if (CanEdit(ctx, v, board, thread, p)) actions.Append($"<a href=\"{E(ForumUrls.EditPost(p.Id))}\">{E(ctx.T("forum.edit"))}</a>");
         if (v.SignedIn && !v.Banned && v.Id != p.AuthorId) actions.Append($"<a href=\"{E(ForumUrls.ReportPost(p.Id))}\" rel=\"nofollow\">{E(ctx.T("forum.report"))}</a>");
         if (v.IsMod)
             actions.Append(Confirmed(ctx, ctx.T("forum.delete"), ctx.T(p.Id == thread.FirstPostId ? "forum.confirmDeleteThread" : "forum.confirmDeletePost"),
                 "delete_post", ("post", p.Id.ToString(CultureInfo.InvariantCulture))));
         var edited = p.EditedAt is { } at ? ctx.T(p.EditedBy == "mod" ? "forum.editedByMod" : "forum.edited", When(ctx, at)) : "";
-        var signature = ctx.Settings.GetBool(ForumSettings.Signatures) && prof is { Signature.Length: > 0 } ? ForumMarkup.ToHtml(prof.Signature) : "";
-        var authorMeta = p.AuthorId > 0 ? ctx.T("forum.authorPosts", N(prof?.PostCount ?? 0)) : "";
+        var images = ctx.Settings.GetBool(ForumSettings.Images);
+        var signature = ctx.Settings.GetBool(ForumSettings.Signatures) && prof is { Signature.Length: > 0 } ? ForumMarkup.ToHtml(prof.Signature, images) : "";
+        var authorMeta = p.AuthorId > 0 ? Count(ctx, prof?.PostCount ?? 0, "forum.authorPosts") : "";
         return ctx.RenderPart("post", new Dictionary<string, string>
         {
             ["id"] = p.Id.ToString(CultureInfo.InvariantCulture), ["number"] = number.ToString(CultureInfo.InvariantCulture), ["url"] = ForumUrls.Post(p.Id),
-            ["initials"] = Initials(p.AuthorName), ["author_html"] = MemberLink(p.AuthorId, p.AuthorName), ["author_meta"] = authorMeta,
-            ["date_html"] = TimeTag(ctx, p.CreatedAt), ["body_html"] = ForumMarkup.ToHtml(p.Body), ["edited"] = edited, ["signature_html"] = signature,
+            ["initials"] = Initials(Shown(p.AuthorName, p.AuthorId)), ["author_html"] = MemberLink(p.AuthorId, p.AuthorName), ["author_meta"] = authorMeta,
+            ["date_html"] = TimeTag(ctx, p.CreatedAt), ["body_html"] = ForumMarkup.ToHtml(p.Body, images), ["edited"] = edited, ["signature_html"] = signature,
             ["actions_html"] = actions.ToString(), ["is_first"] = p.Id == thread.FirstPostId ? "1" : ""
         });
     }
 
-    /// <summary>A member may change their own post (within the edit window, while the thread is open); a moderator any.</summary>
-    private static bool CanEdit(IPluginContext ctx, Viewer v, ForumThread t, ForumPost p)
+    /// <summary>A member may change their own post (within the edit window, while the thread is open and they may still write in its board — a locked
+    /// board or a role taken away ends it); a moderator any.</summary>
+    private static bool CanEdit(IPluginContext ctx, Viewer v, Board board, ForumThread t, ForumPost p)
     {
         if (v.IsMod) return true;
-        if (!v.SignedIn || v.Banned || p.AuthorId != v.Id || t.Closed) return false;
+        if (!v.SignedIn || v.Banned || p.AuthorId != v.Id || t.Closed || !ForumStore.CanWrite(board, v)) return false;
         var window = ForumSettings.EditWindow(ctx);
         return window == 0 || p.CreatedAt.AddMinutes(window) > DateTime.UtcNow;
     }
@@ -392,7 +400,8 @@ internal static partial class ForumPublic
             case "save":
             {
                 var body = ctx.Request.F("body");
-                if (!ForumStore.CanWrite(board, v) || thread.Closed && !v.IsMod) return (null, ctx.T("forum.err.noWrite"), body);
+                if (thread.Closed && !v.IsMod) return (null, ctx.T("forum.threadClosed"), body);
+                if (!ForumStore.CanWrite(board, v)) return (null, ctx.T(v.Banned ? "forum.err.banned" : "forum.err.noWrite"), body);
                 var error = await CheckPostAsync(ctx, store, v, body, null, ct);
                 if (error is not null) return (null, error, body);
                 var postId = await store.ReplyAsync(thread, me, body.Trim(), ct);
@@ -408,11 +417,14 @@ internal static partial class ForumPublic
             case "delete_post" when long.TryParse(ctx.Request.F("post"), out var pid) && await store.PostAsync(pid, ct) is { } post && post.ThreadId == thread.Id:
                 await store.DeletePostAsync(post, ct);
                 return (PluginResult.Redirect(post.Id == thread.FirstPostId ? ForumUrls.Board(board) + "?ok=deleted" : url + "?ok=deleted"), null, "");
-            case "sticky": await store.SetThreadFlagAsync(thread.Id, "sticky", !thread.Sticky, ct); break;
-            case "close": await store.SetThreadFlagAsync(thread.Id, "closed", !thread.Closed, ct); break;
+            // The buttons say which state they want ("on"): a double click sets it twice instead of switching it back. Without "on" (an older page) it toggles.
+            case "sticky": await store.SetThreadFlagAsync(thread.Id, "sticky", Wanted(ctx, !thread.Sticky), ct); break;
+            case "close": await store.SetThreadFlagAsync(thread.Id, "closed", Wanted(ctx, !thread.Closed), ct); break;
             case "rename":
                 var title = ctx.Request.F("title").Trim();
-                if (title.Length is >= 3 and <= MaxTitle) await store.RenameThreadAsync(thread.Id, title, ct);
+                // a title out of bounds is not "saved": the page says nothing instead of claiming success (the field itself asks for 3 to 120 characters)
+                if (title.Length is < 3 or > MaxTitle) return (PluginResult.Redirect(url), null, "");
+                await store.RenameThreadAsync(thread.Id, title, ct);
                 break;
             case "move" when long.TryParse(ctx.Request.F("board"), out var to) && await store.BoardAsync(to, ct) is { } target:
                 await store.MoveThreadAsync(thread, target.Id, ct);
@@ -438,16 +450,18 @@ internal static partial class ForumPublic
 
     private static async Task<string> ModPanelAsync(IPluginContext ctx, ForumStore store, ForumThread thread, CancellationToken ct)
     {
-        string Btn(string action, string label, string? confirm = null) => confirm is not null
+        string Btn(string action, string label, string? confirm = null, bool? on = null) => confirm is not null
             ? Confirmed(ctx, label, confirm, action)
-            : $"<form method=\"post\">{ctx.Antiforgery}<input type=\"hidden\" name=\"action\" value=\"{action}\"><button class=\"forum-btn ghost sm\" type=\"submit\">{E(label)}</button></form>";
+            : $"<form method=\"post\">{ctx.Antiforgery}<input type=\"hidden\" name=\"action\" value=\"{action}\">"
+              + (on is { } o ? $"<input type=\"hidden\" name=\"on\" value=\"{(o ? "1" : "0")}\">" : "")
+              + $"<button class=\"forum-btn ghost sm\" type=\"submit\">{E(label)}</button></form>";
         var boards = await store.BoardsAsync(ct);
         var options = string.Concat(boards.Select(b => $"<option value=\"{b.Id}\"{(b.Id == thread.BoardId ? " selected" : "")}>{E(b.Title)}</option>"));
         return $"<section class=\"forum-mod\"><h2>{E(ctx.T("forum.mod.title"))}</h2>"
-               + Btn("sticky", ctx.T(thread.Sticky ? "forum.mod.unsticky" : "forum.mod.sticky"))
-               + Btn("close", ctx.T(thread.Closed ? "forum.mod.open" : "forum.mod.close"))
+               + Btn("sticky", ctx.T(thread.Sticky ? "forum.mod.unsticky" : "forum.mod.sticky"), on: !thread.Sticky)
+               + Btn("close", ctx.T(thread.Closed ? "forum.mod.open" : "forum.mod.close"), on: !thread.Closed)
                + $"<form method=\"post\">{ctx.Antiforgery}<input type=\"hidden\" name=\"action\" value=\"move\"><select name=\"board\" aria-label=\"{E(ctx.T("forum.mod.moveTo"))}\">{options}</select><button class=\"forum-btn ghost sm\" type=\"submit\">{E(ctx.T("forum.mod.move"))}</button></form>"
-               + $"<form method=\"post\">{ctx.Antiforgery}<input type=\"hidden\" name=\"action\" value=\"rename\"><input type=\"text\" name=\"title\" value=\"{E(thread.Title)}\" maxlength=\"{MaxTitle}\" aria-label=\"{E(ctx.T("forum.field.title"))}\" style=\"padding:7px 10px;border:1px solid var(--f-line);border-radius:8px;font:inherit;background:transparent;color:inherit\"><button class=\"forum-btn ghost sm\" type=\"submit\">{E(ctx.T("forum.mod.rename"))}</button></form>"
+               + $"<form method=\"post\">{ctx.Antiforgery}<input type=\"hidden\" name=\"action\" value=\"rename\"><input type=\"text\" name=\"title\" value=\"{E(thread.Title)}\" minlength=\"3\" maxlength=\"{MaxTitle}\" required aria-label=\"{E(ctx.T("forum.field.title"))}\"><button class=\"forum-btn ghost sm\" type=\"submit\">{E(ctx.T("forum.mod.rename"))}</button></form>"
                + Btn("delete_thread", ctx.T("forum.mod.delete"), ctx.T("forum.confirmDeleteThread"))
                + "</section>";
     }
@@ -493,7 +507,7 @@ internal static partial class ForumPublic
         var board = thread is null ? null : await store.BoardAsync(thread.BoardId, ct);
         if (thread is null || board is null || !ForumStore.CanRead(board, v)) return NotFound(ctx);
         if (!v.SignedIn) return PluginResult.Redirect(ForumUrls.SignIn(ForumUrls.EditPost(id)));
-        if (!CanEdit(ctx, v, thread, post)) return Page(ctx, ctx.T("forum.edit"), Notice(ctx.T("forum.err.noEdit"), "err"), status: 403, noIndex: true);
+        if (!CanEdit(ctx, v, board, thread, post)) return Page(ctx, ctx.T("forum.edit"), Notice(ctx.T("forum.err.noEdit"), "err"), status: 403, noIndex: true);
 
         var isFirst = post.Id == thread.FirstPostId;
         var body = ctx.Request.IsPost ? ctx.Request.F("body") : post.Body;
@@ -525,7 +539,7 @@ internal static partial class ForumPublic
         if (v.IsMod)
             html += "<div class=\"forum-actions\">" + Confirmed(ctx, ctx.T(isFirst ? "forum.mod.delete" : "forum.deletePost"),
                 ctx.T(isFirst ? "forum.confirmDeleteThread" : "forum.confirmDeletePost"), "delete") + "</div>";
-        return Page(ctx, ctx.T("forum.editPost"), html, noIndex: true, status: error is null ? 200 : 422);
+        return Page(ctx, ctx.T("forum.editPost") + " – " + ForumSettings.Title(ctx), html, noIndex: true, status: error is null ? 200 : 422);
     }
 
     public static async Task<PluginResult> ReportAsync(IPluginContext ctx, CancellationToken ct)
@@ -546,18 +560,23 @@ internal static partial class ForumPublic
             if (reason.Length < 3) error = ctx.T("forum.err.reason");
             else
             {
-                await store.ReportAsync(post, me, reason.Length > 1000 ? reason[..1000] : reason, ct);
-                await ForumMail.ReportAsync(ctx, thread, post, me, reason, ct);
+                // The same member reporting the same post again (a double click, a second try) adds nothing: one open report, one mail to the moderators.
+                if (reason.Length > 1000) reason = reason[..1000];
+                if (!await store.HasOpenReportAsync(post.Id, me.Id, ct))
+                {
+                    await store.ReportAsync(post, me, reason, ct);
+                    await ForumMail.ReportAsync(ctx, thread, post, me, reason, ct);
+                }
                 return PluginResult.Redirect(ForumUrls.Post(post.Id) + "?ok=reported");
             }
         }
         var html = Toolbar(ctx, v, ForumUrls.Thread(thread)) + Crumbs(ctx, (board.Title, ForumUrls.Board(board)), (thread.Title, ForumUrls.Thread(thread)), (ctx.T("forum.report"), null))
                    + $"<form method=\"post\" class=\"forum-editor\">{ctx.Antiforgery}<h2>{E(ctx.T("forum.reportTitle"))}</h2>"
                    + (error is null ? "" : Notice(error, "err"))
-                   + $"<blockquote class=\"forum-quote\"><cite>{E(post.AuthorName)}</cite><div>{E(ForumMarkup.Plain(post.Body, 400))}</div></blockquote>"
-                   + $"<label for=\"reason\">{E(ctx.T("forum.reportReason"))}</label><textarea id=\"reason\" name=\"reason\" maxlength=\"1000\" required style=\"min-height:100px\">{E(reason)}</textarea>"
+                   + $"<blockquote class=\"forum-quote\"><cite>{E(Shown(post.AuthorName, post.AuthorId))}</cite><div>{E(ForumMarkup.Plain(post.Body, 400))}</div></blockquote>"
+                   + $"<label for=\"reason\">{E(ctx.T("forum.reportReason"))}</label><textarea id=\"reason\" name=\"reason\" minlength=\"3\" maxlength=\"1000\" required class=\"short\">{E(reason)}</textarea>"
                    + $"<div class=\"row\"><button class=\"forum-btn\" type=\"submit\">{E(ctx.T("forum.reportSend"))}</button><a class=\"forum-btn ghost\" href=\"{E(ForumUrls.Post(post.Id))}\">{E(ctx.T("forum.cancel"))}</a></div></form>";
-        return Page(ctx, ctx.T("forum.report"), html, noIndex: true, status: error is null ? 200 : 422);
+        return Page(ctx, ctx.T("forum.report") + " – " + ForumSettings.Title(ctx), html, noIndex: true, status: error is null ? 200 : 422);
     }
 
     // ---- lists across the forum ------------------------------------------------------------------------------------
@@ -580,7 +599,7 @@ internal static partial class ForumPublic
                 sb.Append("<div class=\"forum-list\">");
                 foreach (var (t, p) in hits)
                 {
-                    var board = boards.First(b => b.Id == t.BoardId);
+                    if (boards.FirstOrDefault(b => b.Id == t.BoardId) is not { } board) continue;   // a post written while its thread was moved/deleted
                     var href = p is null ? ForumUrls.Thread(t) : ForumUrls.Post(p.Id);
                     var text = p is null ? "" : ForumMarkup.Plain(p.Body, 220);
                     sb.Append($"<div class=\"forum-hit\"><a class=\"name\" href=\"{E(href)}\"><b>{E(t.Title)}</b></a><div class=\"forum-small forum-muted\">{E(board.Title)} · {(p is null ? MemberLink(t.AuthorId, t.AuthorName) : MemberLink(p.AuthorId, p.AuthorName))} · {TimeTag(ctx, p?.CreatedAt ?? t.CreatedAt)}</div>{(text.Length > 0 ? $"<p>{E(text)}</p>" : "")}</div>");
@@ -607,11 +626,11 @@ internal static partial class ForumPublic
             sb.Append("<div class=\"forum-list\">");
             foreach (var t in threads)
             {
-                var board = boards.First(b => b.Id == t.BoardId);
+                if (boards.FirstOrDefault(b => b.Id == t.BoardId) is not { } board) continue;   // a post written while its thread was moved/deleted
                 var isNew = unread.Contains(t.Id);
                 sb.Append($"<div class=\"forum-row\"><span class=\"ico{(isNew ? " new" : "")}\">{(t.Closed ? IconLock : Icon)}</span>")
                   .Append($"<div>{(isNew ? $"<span class=\"forum-tag new\">{E(ctx.T("forum.new"))}</span>" : "")}<a class=\"name\" href=\"{E(ForumUrls.Post(t.LastPostId))}\">{E(t.Title)}</a><p class=\"desc\"><a href=\"{E(ForumUrls.Board(board))}\">{E(board.Title)}</a></p></div>")
-                  .Append($"<div class=\"num\"><b>{N(t.ReplyCount)}</b>{E(ctx.T("forum.replies"))}</div><div class=\"num\"><b>{N(t.ViewCount)}</b>{E(ctx.T("forum.views"))}</div>")
+                  .Append($"<div class=\"num\"><b>{N(ctx, t.ReplyCount)}</b>{E(ctx.T("forum.replies"))}</div><div class=\"num\"><b>{N(ctx, t.ViewCount)}</b>{E(ctx.T("forum.views"))}</div>")
                   .Append($"<div class=\"last\">{TimeTag(ctx, t.LastPostAt)}<br>{E(ctx.T("forum.by"))} {MemberLink(t.LastAuthorId, t.LastAuthor)}</div></div>");
             }
             sb.Append("</div>");
@@ -627,8 +646,11 @@ internal static partial class ForumPublic
         var v = await ViewerAsync(ctx, store, ct);
         if (!long.TryParse(ctx.Request.R("id"), out var id) || id <= 0 || await ctx.Members.FindAsync(id, ct) is not { IsActive: true } account) return NotFound(ctx);
         var profile = await store.ProfileAsync(id, ct);
-        var name = (account.DisplayName.Length > 0 ? account.DisplayName : account.Username).Trim();
         var self = v.Id == id;
+        // Only people who are part of the forum have a page here (a profile = they wrote, or were moderated). Every other account of the site — shop
+        // customers, club members — was listed by counting up the number, with its name and since when it exists.
+        if (profile is null && !self) return NotFound(ctx);
+        var name = Shown((account.DisplayName.Length > 0 ? account.DisplayName : account.Username).Trim(), id);
         var notice = "";
 
         if (ctx.Request.IsPost && self && ctx.Request.Action == "signature" && ctx.Settings.GetBool(ForumSettings.Signatures) && !v.Banned)
@@ -645,18 +667,18 @@ internal static partial class ForumPublic
         var posts = await store.LatestPostsAsync(boards.Select(b => b.Id).ToList(), 20, id, ct);
         var sb = new StringBuilder(Toolbar(ctx, v, ForumUrls.Member(id)) + Crumbs(ctx, (ctx.T("forum.members"), null), (name, null)) + notice);
         sb.Append($"<div class=\"forum-profile\"><span class=\"forum-avatar\" aria-hidden=\"true\">{E(Initials(name))}</span><div><h1>{E(name)}</h1>")
-          .Append($"<p class=\"forum-muted forum-small\">{E(ctx.T("forum.memberSince", account.CreatedUtc.ToString(ctx.Locale == "de" ? "dd.MM.yyyy" : "yyyy-MM-dd", CultureInfo.InvariantCulture)))} · {E(ctx.T("forum.authorPosts", N(profile?.PostCount ?? 0)))}")
+          .Append($"<p class=\"forum-muted forum-small\">{E(ctx.T("forum.memberSince", account.CreatedUtc.ToString(ctx.Locale == "de" ? "dd.MM.yyyy" : "yyyy-MM-dd", CultureInfo.InvariantCulture)))} · {E(Count(ctx, profile?.PostCount ?? 0, "forum.authorPosts"))}")
           .Append(profile?.LastPostAt is { } la ? $" · {E(ctx.T("forum.lastActive"))} {TimeTag(ctx, la)}" : "")
           .Append(account.Roles.Contains(ForumSettings.Moderators(ctx), StringComparer.OrdinalIgnoreCase) ? $" · <span class=\"forum-tag\">{E(ctx.T("forum.moderator"))}</span>" : "")
           .Append("</p></div></div>");
 
         if (self && ctx.Settings.GetBool(ForumSettings.Signatures) && !v.Banned)
             sb.Append($"<form method=\"post\" class=\"forum-editor\">{ctx.Antiforgery}<input type=\"hidden\" name=\"action\" value=\"signature\"><h2>{E(ctx.T("forum.signature"))}</h2>")
-              .Append($"<textarea name=\"signature\" maxlength=\"{MaxSignature}\" style=\"min-height:80px\" aria-label=\"{E(ctx.T("forum.signature"))}\">{E(profile?.Signature ?? "")}</textarea>")
+              .Append($"<textarea name=\"signature\" maxlength=\"{MaxSignature}\" class=\"short\" aria-label=\"{E(ctx.T("forum.signature"))}\">{E(profile?.Signature ?? "")}</textarea>")
               .Append($"<p class=\"forum-hint\">{E(ctx.T("forum.signatureHint", MaxSignature))}</p><div class=\"row\"><button class=\"forum-btn\" type=\"submit\">{E(ctx.T("forum.save"))}</button></div></form>");
 
         sb.Append($"<section class=\"forum-box\"><h2>{E(ctx.T("forum.recentPostsOf", name))}</h2>");
-        if (posts.Count == 0) sb.Append($"<p class=\"forum-muted\" style=\"padding:12px 16px;margin:0\">{E(ctx.T("forum.noPosts"))}</p>");
+        if (posts.Count == 0) sb.Append($"<p class=\"forum-muted\">{E(ctx.T("forum.noPosts"))}</p>");
         else
         {
             sb.Append("<ul>");
@@ -694,11 +716,11 @@ internal static partial class ForumPublic
             sb.Append("<div class=\"forum-list\">");
             foreach (var t in threads.OrderByDescending(t => t.LastPostAt))
                 sb.Append($"<div class=\"forum-row\"><span class=\"ico\">{Icon}</span><div><a class=\"name\" href=\"{E(ForumUrls.Post(t.LastPostId))}\">{E(t.Title)}</a><p class=\"desc\">{E(boards[t.BoardId].Title)} · {TimeTag(ctx, t.LastPostAt)}</p></div>")
-                  .Append($"<div class=\"num\"><b>{N(t.ReplyCount)}</b>{E(ctx.T("forum.replies"))}</div><div class=\"num\"></div>")
-                  .Append($"<div class=\"last\"><form method=\"post\">{ctx.Antiforgery}<input type=\"hidden\" name=\"thread\" value=\"{t.Id}\"><button class=\"forum-btn ghost sm\" type=\"submit\">{E(ctx.T("forum.unsubscribe"))}</button></form></div></div>");
+                  .Append($"<div class=\"num\"><b>{N(ctx, t.ReplyCount)}</b>{E(ctx.T("forum.replies"))}</div><div class=\"num\"></div>")
+                  .Append($"<div class=\"last\"><form method=\"post\">{ctx.Antiforgery}<input type=\"hidden\" name=\"thread\" value=\"{t.Id}\"><button class=\"forum-btn ghost sm\" type=\"submit\" aria-label=\"{E(ctx.T("forum.unsubscribeFrom", t.Title))}\">{E(ctx.T("forum.unsubscribe"))}</button></form></div></div>");
             sb.Append("</div>");
         }
-        return Page(ctx, ctx.T("forum.subs"), sb.ToString(), noIndex: true);
+        return Page(ctx, ctx.T("forum.subs") + " – " + ForumSettings.Title(ctx), sb.ToString(), noIndex: true);
     }
 
     /// <summary>
@@ -739,9 +761,9 @@ internal static partial class ForumPublic
             }
         }
         var html = Toolbar(ctx, v, ForumUrls.Register) + Crumbs(ctx, (ctx.T("forum.register"), null))
-                   + $"<form method=\"post\" class=\"forum-editor\" style=\"max-width:520px\">{ctx.Antiforgery}<h2>{E(ctx.T("forum.registerTitle"))}</h2>"
+                   + $"<form method=\"post\" class=\"forum-editor narrow\">{ctx.Antiforgery}<h2>{E(ctx.T("forum.registerTitle"))}</h2>"
                    + (error is null ? "" : Notice(error, "err"))
-                   + $"<label for=\"rn\">{E(ctx.T("forum.field.name"))}</label><input type=\"text\" id=\"rn\" name=\"name\" maxlength=\"40\" required autocomplete=\"nickname\" value=\"{E(name)}\">"
+                   + $"<label for=\"rn\">{E(ctx.T("forum.field.name"))}</label><input type=\"text\" id=\"rn\" name=\"name\" minlength=\"2\" maxlength=\"40\" required autocomplete=\"nickname\" value=\"{E(name)}\">"
                    + $"<p class=\"forum-hint\">{E(ctx.T("forum.field.nameHint"))}</p>"
                    + $"<label for=\"re\">{E(ctx.T("forum.field.email"))}</label><input type=\"email\" id=\"re\" name=\"email\" required autocomplete=\"email\" value=\"{E(email)}\">"
                    + $"<label for=\"rp\">{E(ctx.T("forum.field.password"))}</label><input type=\"password\" id=\"rp\" name=\"password\" required minlength=\"8\" autocomplete=\"new-password\">"
@@ -749,6 +771,6 @@ internal static partial class ForumPublic
                    + "<input type=\"text\" name=\"website\" value=\"\" tabindex=\"-1\" autocomplete=\"off\" aria-hidden=\"true\" style=\"position:absolute;left:-9999px\">"
                    + $"<div class=\"row\"><label class=\"forum-check\"><input type=\"checkbox\" name=\"terms\" value=\"1\" required> {E(ctx.T("forum.field.terms"))}</label></div>"
                    + $"<div class=\"row\"><button class=\"forum-btn\" type=\"submit\">{E(ctx.T("forum.registerSend"))}</button><a href=\"{E(ForumUrls.SignIn(back))}\">{E(ctx.T("forum.haveAccount"))}</a></div></form>";
-        return Page(ctx, ctx.T("forum.register"), html, noIndex: true, status: error is null ? 200 : 422);
+        return Page(ctx, ctx.T("forum.register") + " – " + ForumSettings.Title(ctx), html, noIndex: true, status: error is null ? 200 : 422);
     }
 }

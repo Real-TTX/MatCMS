@@ -7,10 +7,15 @@ using System.Text;
 namespace MatCMS.Plugin.Booking;
 
 /// <summary>A portal's calendar for one unit.</summary>
-public sealed record Feed(long Id, long UnitId, string Name, string Url, string ExportToken, DateTime? LastRun, DateTime? LastOk, string LastError, int Events, string Conflicts);
+public sealed record Feed(long Id, long UnitId, string Name, string Url, string ExportToken, DateTime? LastRun, DateTime? LastOk, string LastError, int Events, string Conflicts,
+    string Hash = "", DateTime? LastChange = null, DateTime? EmptySince = null);
 
-/// <summary>One busy period read from a calendar: nights from <see cref="From"/> up to the day before <see cref="To"/>.</summary>
-public sealed record IcsEvent(DateOnly From, DateOnly To, string Uid, string Summary);
+/// <summary>
+/// One busy period read from a calendar: nights from <see cref="From"/> up to the day before <see cref="To"/>. <see cref="Kind"/>: what the portal says it
+/// is — <see cref="BookingIcal.KindReservation"/>, <see cref="BookingIcal.KindClosed"/> or "" when the calendar does not tell; <see cref="Link"/>: the
+/// portal's own https link to the reservation, when it carries one.
+/// </summary>
+public sealed record IcsEvent(DateOnly From, DateOnly To, string Uid, string Summary, string Kind = "", string Link = "");
 
 /// <summary>
 /// The calendar exchange with Airbnb, Booking.com, Vrbo, Rentlio … (phase B4). Both ways are iCal: every portal can read and write it, no partner contract
@@ -28,23 +33,48 @@ public static class BookingIcal
 {
     public const string ExportPath = "/buchung/ical/";
     public const int MaxBytes = 2 * 1024 * 1024, MaxEvents = 3000;
+    public const string KindReservation = "reservation", KindClosed = "closed";
+    public const string IntervalKey = "ical.interval";
+    /// <summary>A calendar that had at least this many coming stays and suddenly answers with none is not believed at once (see <see cref="RunAsync"/>).</summary>
+    public const int EmptyGuard = 3;
+
+    /// <summary>The minutes between two reads of a portal's calendar (setting, 5–60, default 15). The job runs every 5 minutes and reads what is due.</summary>
+    public static int IntervalMinutes(IPluginContext ctx) => ctx.Settings.Get(IntervalKey) is { } v && int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out var m) && m is 5 or 15 or 30 or 60 ? m : 15;
+
+    /// <summary>The first setting of the group "Kanäle" (Rentlio's settings follow it).</summary>
+    public static void Declare(ISettingsBuilder s) => s.Add(new SettingSpec(IntervalKey, "booking.ch.set.interval", SettingKind.Choice)
+    {
+        Group = "booking.ch.group", Default = "15", Help = "booking.ch.set.intervalHelp",
+        Options = new[] { new FieldOption("5", "booking.ch.set.min5"), new FieldOption("15", "booking.ch.set.min15"), new FieldOption("30", "booking.ch.set.min30"), new FieldOption("60", "booking.ch.set.min60") }
+    });
 
     public static void Configure(IPluginBuilder b)
     {
         b.Route(ExportPath + "{token}", ExportAsync, new PublicRouteOptions { Methods = PluginMethod.Get });
-        b.Job("ical-feeds", JobSchedule.EveryInterval(TimeSpan.FromMinutes(15)), async (ctx, ct) =>
+        b.Job("ical-feeds", JobSchedule.EveryInterval(TimeSpan.FromMinutes(5)), async (ctx, ct) =>
         {
+            // a minute of slack: a job that starts a few seconds early must not skip a feed for a whole further interval
+            var due = DateTime.UtcNow.AddMinutes(1 - IntervalMinutes(ctx));
             foreach (var f in await FeedsAsync(ctx.Data, ct))
-                if (f.Url.Length > 0) await RunAsync(ctx, f, ct);
+                if (f.Url.Length > 0 && (f.LastRun is null || f.LastRun <= due)) await RunAsync(ctx, f, ct);
         });
     }
+
+    /// <summary>The test seam: a handler in place of the real, address-checking one.</summary>
+    public static Func<HttpMessageHandler>? HandlerFactory { get; set; }
 
     public static string NewToken() => Convert.ToHexString(RandomNumberGenerator.GetBytes(20)).ToLowerInvariant();
 
     // ---- reading and keeping feeds ----------------------------------------------------------------------------------
 
     private static Feed F(DataRow r) => new(r.Id, r.Int("unit_id"), r.Text("name"), r.Text("url"), r.Text("export_token"), r.Timestamp("last_run"), r.Timestamp("last_ok"),
-        r.Text("last_error"), (int)r.Int("events"), r.Text("conflicts"));
+        r.Text("last_error"), (int)r.Int("events"), r.Text("conflicts"), r.Text("hash"), r.Timestamp("last_change"), r.Timestamp("empty_since"));
+
+    /// <summary>How often a portal reads OUR calendar, in words for the channels page ("" when unknown) — the honest limit of iCal.</summary>
+    public static string PortalPace(Tr t, string portal) => portal switch
+    {
+        "Airbnb" => t("booking.ch.paceAirbnb"), "Booking.com" => t("booking.ch.paceBooking"), "Vrbo" => t("booking.ch.paceVrbo"), _ => ""
+    };
 
     public static async Task<List<Feed>> FeedsAsync(IPluginData data, CancellationToken ct = default) =>
         (await data.Table(BookingStore.TFeeds).QueryAsync(DataQuery.Everything.OrderBy("unit_id").OrderBy("name"), ct)).Select(F).ToList();
@@ -216,7 +246,35 @@ public static class BookingIcal
         if (to <= from) to = from.AddDays(1);
         if (to.DayNumber - from.DayNumber > 400) return null;                     // a "blocked forever" placeholder, not a stay
         string Unesc(string x) => x.Replace("\\n", " ").Replace("\\N", " ").Replace("\\,", ",").Replace("\\;", ";").Replace("\\\\", "\\");
-        return new IcsEvent(from, to, B.Clip(v.GetValueOrDefault("UID") ?? "", 200), B.Clip(Unesc(v.GetValueOrDefault("SUMMARY") ?? ""), 120));
+        var summary = Unesc(v.GetValueOrDefault("SUMMARY") ?? "");
+        var description = Unesc(v.GetValueOrDefault("DESCRIPTION") ?? "");
+        return new IcsEvent(from, to, B.Clip(v.GetValueOrDefault("UID") ?? "", 200), B.Clip(summary, 120), KindOf(summary, description),
+            LinkOf(v.GetValueOrDefault("URL") ?? "") is { Length: > 0 } url ? url : LinkOf(description));
+    }
+
+    /// <summary>
+    /// What a portal says a period is. Only what is certain: Airbnb writes "Reserved" (with "Reservation URL" in the description) for a guest's stay and
+    /// "Airbnb (Not available)" for a night the host closed. Booking.com writes "CLOSED - Not available" for BOTH — that stays "" (unknown) and is
+    /// treated as a stay, as before (a changeover cleaning too many is better than one missed).
+    /// </summary>
+    public static string KindOf(string summary, string description)
+    {
+        var s = summary.Trim();
+        if (s.Equals("Reserved", StringComparison.OrdinalIgnoreCase) || description.Contains("Reservation URL", StringComparison.OrdinalIgnoreCase)) return KindReservation;
+        if (s.Contains("(Not available)", StringComparison.OrdinalIgnoreCase) || s.Equals("Not available", StringComparison.OrdinalIgnoreCase) || s.Equals("Blocked", StringComparison.OrdinalIgnoreCase))
+            return KindClosed;
+        return "";
+    }
+
+    /// <summary>The first https address in a text — a portal's link to its reservation. Nothing else is kept (a link is shown to the host, never followed by the server).</summary>
+    public static string LinkOf(string text)
+    {
+        var i = text.IndexOf("https://", StringComparison.OrdinalIgnoreCase);
+        if (i < 0) return "";
+        var end = i;
+        while (end < text.Length && !char.IsWhiteSpace(text[end]) && text[end] is not ('"' or '<' or '>')) end++;
+        var url = text[i..end].TrimEnd('.', ',', ';', ')');
+        return url.Length <= 300 && Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps && u.UserInfo.Length == 0 ? url : "";
     }
 
     private static DateOnly? Date(string value) =>
@@ -231,19 +289,7 @@ public static class BookingIcal
     /// </summary>
     public static async Task<string> FetchAsync(string url, CancellationToken ct)
     {
-        using var handler = new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false, AutomaticDecompression = DecompressionMethods.All, PooledConnectionLifetime = TimeSpan.FromMinutes(1),
-            ConnectCallback = async (context, token) =>
-            {
-                var addresses = IPAddress.TryParse(context.DnsEndPoint.Host, out var literal) ? new[] { literal } : await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, token);
-                var allowed = addresses.Where(IsPublic).ToList();
-                if (allowed.Count == 0) throw new HttpRequestException(BookingStrings.Pack("booking.net.notPublic"));
-                var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-                try { await socket.ConnectAsync(allowed[0], context.DnsEndPoint.Port, token); return new NetworkStream(socket, ownsSocket: true); }
-                catch { socket.Dispose(); throw; }
-            }
-        };
+        using var handler = HandlerFactory?.Invoke() ?? BookingNet.Handler();
         using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("MatCMS-Buchungen/1.0");
         var uri = Check(url);
@@ -273,37 +319,11 @@ public static class BookingIcal
         throw new HttpRequestException(BookingStrings.Pack("booking.net.redirects"));
     }
 
-    /// <summary>The address as given: absolute, https, no user/password in it. Throws with a reason a host understands.</summary>
-    public static Uri Check(string url)
-    {
-        if (!Uri.TryCreate((url ?? "").Trim(), UriKind.Absolute, out var u)) throw new HttpRequestException(BookingStrings.Pack("booking.net.incomplete"));
-        if (u.Scheme != Uri.UriSchemeHttps) throw new HttpRequestException(BookingStrings.Pack("booking.net.httpsOnly"));
-        if (u.UserInfo.Length > 0) throw new HttpRequestException(BookingStrings.Pack("booking.net.userInfo"));
-        if (IPAddress.TryParse(u.Host.Trim('[', ']'), out var ip) && !IsPublic(ip)) throw new HttpRequestException(BookingStrings.Pack("booking.net.notPublic"));
-        if (u.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || u.Host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) || u.Host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
-            throw new HttpRequestException(BookingStrings.Pack("booking.net.notPublic"));
-        return u;
-    }
+    /// <summary>The address as given — see <see cref="BookingNet.Check"/>.</summary>
+    public static Uri Check(string url) => BookingNet.Check(url);
 
-    /// <summary>Only addresses of the public internet: no loopback, private, link-local, carrier-grade NAT, benchmark, multicast or reserved ranges.</summary>
-    public static bool IsPublic(IPAddress ip)
-    {
-        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
-        if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any) || ip.Equals(IPAddress.Broadcast)) return false;
-        if (ip.AddressFamily == AddressFamily.InterNetwork)
-        {
-            var b = ip.GetAddressBytes();
-            return !(b[0] is 0 or 10 or 127 || b[0] >= 224 || (b[0] == 100 && b[1] >= 64 && b[1] <= 127) || (b[0] == 169 && b[1] == 254)
-                || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168) || (b[0] == 192 && b[1] == 0 && b[2] == 0)
-                || (b[0] == 198 && (b[1] == 18 || b[1] == 19)));
-        }
-        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
-        {
-            var b = ip.GetAddressBytes();
-            return !(ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast || (b[0] & 0xFE) == 0xFC || ip.Equals(IPAddress.IPv6Loopback));
-        }
-        return false;
-    }
+    /// <summary>Only addresses of the public internet — see <see cref="BookingNet.IsPublic"/>.</summary>
+    public static bool IsPublic(IPAddress ip) => BookingNet.IsPublic(ip);
 
     // ---- IN: applying -------------------------------------------------------------------------------------------------
 
@@ -341,7 +361,7 @@ public static class BookingIcal
                 var blockId = await tx.Table(BookingStore.TBlocks).InsertAsync(new Dictionary<string, object?>
                 {
                     ["unit_id"] = unit.Id, ["from_day"] = B.Iso(e.From), ["to_day"] = B.Iso(e.To), ["reason"] = B.Clip(feed.Name + (e.Summary.Length > 0 ? ": " + e.Summary : ""), 200),
-                    ["source"] = "feed:" + feed.Id, ["uid"] = e.Uid, ["conflict"] = note, ["created"] = DateTime.UtcNow
+                    ["source"] = "feed:" + feed.Id, ["uid"] = e.Uid, ["conflict"] = note, ["kind"] = e.Kind, ["link"] = e.Link, ["created"] = DateTime.UtcNow
                 }, ct);
                 mine.Add(blockId);
                 var busy = all.Select(n => (n.UnitId, n.Day)).ToHashSet();
@@ -363,15 +383,34 @@ public static class BookingIcal
     /// <summary>
     /// Fetches and applies one feed and writes down how it went. A failed fetch keeps the blocks it brought last time (an outage at Airbnb must not open
     /// the calendar). A NEW conflict (one that was not there on the last run) is mailed to the host once.
+    /// <para>An EMPTY answer from a calendar that had <see cref="EmptyGuard"/> or more coming stays is not believed at once: portals have answered with an
+    /// empty calendar during an outage, and believing it opens every night for a direct booking. The blocks stay, the feed says so, and only a SECOND
+    /// empty read in a row (the next run, or "Jetzt lesen") frees them. A pasted calendar is the host's own decision and is taken as it is.</para>
     /// </summary>
     public static async Task RunAsync(IPluginContext ctx, Feed feed, CancellationToken ct, string? text = null)
     {
         var values = new Dictionary<string, object?> { ["last_run"] = DateTime.UtcNow };
         try
         {
+            var pasted = text is not null;
             var events = Parse(text ?? await FetchAsync(feed.Url, ct));
+            var today = B.Today;
+            if (!pasted && !events.Any(e => e.To > today))
+            {
+                var coming = (await ctx.Data.Table(BookingStore.TBlocks).QueryAsync(DataQuery.Everything.Eq("source", "feed:" + feed.Id).Where("to_day", DataOp.Gt, B.Iso(today)), ct)).Count;
+                if (coming >= EmptyGuard && feed.EmptySince is null)
+                {
+                    values["empty_since"] = DateTime.UtcNow; values["last_error"] = "";
+                    await ctx.Data.Table(BookingStore.TFeeds).UpdateAsync(feed.Id, values, ct);
+                    return;
+                }
+            }
             var conflicts = await ApplyAsync(ctx.Data, feed, events, ct);
             values["last_ok"] = DateTime.UtcNow; values["last_error"] = ""; values["events"] = events.Count; values["conflicts"] = string.Join("\n", conflicts);
+            values["empty_since"] = null;
+            var hash = Fingerprint(events);
+            values["hash"] = hash;
+            if (hash != feed.Hash) values["last_change"] = DateTime.UtcNow;
             // compared in German words: a conflict stored by an older version (as finished German text) is the same conflict, not a new one
             var known = feed.Conflicts.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(c => BookingStrings.Shown(BookingStrings.German, c)).ToHashSet();
             var fresh = conflicts.Select(c => BookingStrings.Shown(BookingStrings.German, c)).Where(c => !known.Contains(c)).Distinct().ToList();
@@ -391,6 +430,11 @@ public static class BookingIcal
         }
         await ctx.Data.Table(BookingStore.TFeeds).UpdateAsync(feed.Id, values, ct);
     }
+
+    /// <summary>What a calendar says, as a short hash — to tell "read, nothing changed" from "read, something changed". DTSTAMP is left out: Airbnb renews it on every read.</summary>
+    public static string Fingerprint(IEnumerable<IcsEvent> events) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", events
+            .Select(e => B.Iso(e.From) + "|" + B.Iso(e.To) + "|" + e.Uid + "|" + e.Kind).Order(StringComparer.Ordinal)))))[..16].ToLowerInvariant();
 
     /// <summary>A feed's stored conflicts (one per line) in the words of <paramref name="t"/>, joined for one line of text.</summary>
     public static string ConflictsText(Tr t, string conflicts) =>

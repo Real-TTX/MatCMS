@@ -1,6 +1,6 @@
 # Buchungs-Plugin — Entwurf
 
-Stand: 10.11.2026 — **B1–B6 gebaut** (`plugins/booking` 0.6: … B3 Belegungsplan, Zahlungen, PDF, Gästekartei; B4 iCal-Abgleich in beide Richtungen mit Konflikt-Meldung; B5 Online-Check-in (Felder je Land), Meldungen/CSV/PDF, Löschfrist, Gästemails vor/nach dem Aufenthalt, Reinigungsliste mit Teamkalender; B6 Kundenverbund (§8: Kartei-API, Abgleich mit Warteschlange, Zeitstempel je Feld); Tests `BookingTests`, `BookingFlowTests`, `BookingB3Tests`, `BookingIcalTests`, `BookingB5Tests`, `BookingFederationTests`). Demo: `matcms-demo-villa` (Villa Mirta). Abweichung vom Entwurf: das iCal-Fenster reicht drei Jahre voraus (Airbnb exportiert so weit).
+Stand: 30.11.2026 — **B8 gebaut** (0.16: iCal zuverlässiger, Rentlio-Anbindung, §7a; Tests `BookingIcalReliabilityTests`, `BookingRentlioTests`). Davor 10.11.2026 — **B1–B6 gebaut** (`plugins/booking` 0.6: … B3 Belegungsplan, Zahlungen, PDF, Gästekartei; B4 iCal-Abgleich in beide Richtungen mit Konflikt-Meldung; B5 Online-Check-in (Felder je Land), Meldungen/CSV/PDF, Löschfrist, Gästemails vor/nach dem Aufenthalt, Reinigungsliste mit Teamkalender; B6 Kundenverbund (§8: Kartei-API, Abgleich mit Warteschlange, Zeitstempel je Feld); Tests `BookingTests`, `BookingFlowTests`, `BookingB3Tests`, `BookingIcalTests`, `BookingB5Tests`, `BookingFederationTests`). Demo: `matcms-demo-villa` (Villa Mirta). Abweichung vom Entwurf: das iCal-Fenster reicht drei Jahre voraus (Airbnb exportiert so weit).
 Apartments“): Belegungskalender, Buchungsanfragen, Saisonpreise, Gäste, Abgleich mit Booking.com/Airbnb/Rentlio, Check-in und Übergabe.
 Erste Seiten: **Villa Nika** und **Villa Sogi** (gemeinsame Gäste). Ergänzt `docs/plugin-system-v2.md`; wie beim Shop gilt: was das
 Plugin braucht und die API nicht kann, kommt **in die API**, nicht am Plugin vorbei.
@@ -117,7 +117,39 @@ Buchungsnummern sind lückenlos (`NextNumberAsync`), z. B. `2027-0042`.
   **Doppelbuchung** rot gemeldet — per Mail an den Gastgeber.
 - **Grenzen, offen gesagt**: iCal trägt weder Preis noch Gast, und die Portale rufen in ihrem eigenen Takt ab (Airbnb ~ stündlich, Booking.com
   bis zu mehreren Stunden). Zwischen zwei Abrufen ist eine Doppelbuchung möglich — die Vormerkung von Anfragen (§5.1) verkürzt das Fenster, schließt es
-  nicht. Wer mehr will, nimmt einen Channel-Manager (Rentlio) als einzige Quelle; dessen API ist eine spätere Phase.
+  nicht. Wer mehr will, nimmt einen Channel-Manager (Rentlio) als einzige Quelle — gebaut in B8 (§7a).
+
+### 7a. Portale über Rentlio (B8 — gebaut 30.11.2026, 0.16)
+
+Recherche 30.11.2026: **Booking.com** nimmt keine neuen Connectivity-Anbieter an und keine Direktanbindung einzelner Unterkünfte (connect.booking.com —
+Verweis auf Channel-Manager); **Airbnb** nimmt keine neuen API-Partner an. Ohne Partnerstatus bleibt zu beiden nur iCal (Airbnb liest Fremd-Kalender
+alle 3 Stunden, Booking.com etwa alle 1–4 Stunden). **Rentlio** (kroatischer Channel-Manager/PMS) hat eine offene REST-API (`https://api.rentl.io/v1/`,
+Header `ApiKey`, 15 Anfragen/s und 10 000/h, Doku docs.rentl.io) mit Webhooks — der Hebel: Rentlio hält die Portal-Verbindungen, die Seite spricht mit Rentlio.
+Entscheidung Matthias 30.11.: **P1 (iCal zuverlässiger) + P2 (Rentlio) bauen**, Preise und Direktbuchungen als Rentlio-Reservierung später.
+
+**P1 — iCal zuverlässiger**: Abrufintervall je Seite (5/15/30/60 Min.), „Alle jetzt lesen“; Airbnbs „Reserved“ und „Airbnb (Not available)“ werden
+unterschieden (nur ein Aufenthalt ist eine Reinigung; der Reservierungs-Link aus der Beschreibung steht im Belegungsplan); ein Kalender, der plötzlich
+leer antwortet, obwohl er eben noch ≥ 3 kommende Belegungen hatte, wird erst beim zweiten leeren Lesen geglaubt; je Kanal „zuletzt geändert“ und der Takt
+des Portals.
+
+**P2 — Rentlio**
+
+| Richtung | Wie | Regel |
+| --- | --- | --- |
+| Rentlio → Seite | Webhook `POST /buchung/rentlio/{token}` (sofort) + Job alle 10 Min. (`modifiedAt` seit dem letzten gelungenen Lauf, 1 Tag Überlappung) | Eine Reservierung wird eine **echte, bestätigte Buchung** (Gast, Personen, Portalpreis als Schnappschuss); Änderung zieht die Nächte um, Storno gibt frei. Nur die Id aus dem Webhook zählt, gelesen wird mit eigenem Schlüssel. |
+| Seite → Rentlio | `POST /unit-types/{id}/availrates` mit `closed` je Tag — sofort nach jeder Änderung im Admin/einer Anfrage, Abgleich alle 2 Min. | **Stopp-Verkauf, nie Bestand**; nur Unterschiede zum zuletzt Gesendeten; geöffnet wird nur, was diese Seite geschlossen hat. „Ganzes Haus“ und Puffertage wie überall. |
+
+- **Zuordnung**: Einheit ↔ Rentlio-Unit-Type, 1 : 1 (eine Reservierung nennt die Rentlio-Einheit, deren Unit-Type die Zuordnung bestimmt). Das „ganze Haus“
+  ist in Rentlio ein eigener Unit-Type — Rentlio kennt das „enthält“ nicht, deshalb schließt die Seite ihn selbst, sobald ein Apartment belegt ist (und umgekehrt).
+- **Doppelbuchung**: verkauft ein Portal eine Nacht, die hier schon belegt ist, wird die Reservierung trotzdem übernommen (sie existiert ja), nur ohne die
+  belegten Nächte, mit Vermerk, rot gemeldet und per Mail — wie beim iCal.
+- **Eine Rentlio-Buchung wird in Rentlio geändert**: Admin und Operationen lehnen Storno/Angebot ab; keine Zahlungserinnerung, keine Gästemails.
+- **Sicherheit**: Rentlios Webhook trägt nur ein Token im Inhalt (keine Signatur, http erlaubt) — deshalb ein zweites Geheimnis im Pfad, und der Inhalt
+  wird nie geglaubt. Alle Abrufe über `BookingNet` (https, öffentliche Adresse im Verbindungsaufbau geprüft). Der Schlüssel ist eine Geheim-Einstellung
+  (DataProtection); auf einer anderen Instanz (Testkopie) lässt er sich nicht entschlüsseln, eine Kopie schreibt also nicht in das echte Rentlio.
+- **Offen**: echter Durchlauf mit einem Rentlio-Konto (keine Sandbox, nur Demo-Objekte); ob `availrates.closed` auch abgeleitete Raten schließt; ob die
+  API im Tarif enthalten ist. Später (P3): Preise/Mindestaufenthalt/Anreisetage an Rentlio, Direktbuchungen als Rentlio-Reservierung (`POST /reservations`
+  — bucht einen Unit-Type, preist selbst, Kartendaten unklar), Gästemails an Portal-Gäste.
 
 ## 8. Gäste und Verbund
 
@@ -306,7 +338,8 @@ kein Konto nötig), Checkliste je Einheit, „erledigt“ mit Zeit. Druck als PD
 | **B5** | Online-Check-in, Mails vor/nach dem Aufenthalt, Reinigung | On-/Offboarding |
 | **B6** | Kundenverbund | Nika + Sogi teilen Gäste |
 | **B7** | Verbund mit Zentrale (§ 8a): ein Dashboard für Anfragen, Antworten, Buchungen, Belegung und Gäste aller Häuser — Teile B7a–c | ein Dashboard für Nika + Sogi |
-| später | Online-Zahlung (Stripe/PayPal), Rentlio-API, Gutscheine, Bewertungen auf der Seite | |
+| **B8** | iCal zuverlässiger + Rentlio-Anbindung (§ 7a) | Portal-Buchungen als echte Buchungen, Portale in Sekunden zu |
+| später | Online-Zahlung (Stripe/PayPal), Preise an Rentlio, Gutscheine, Bewertungen auf der Seite | |
 
 Jede Phase mit Tests (`tests/MatCMS.Plugins.Tests/Booking*Tests.cs`, ganze App in memory wie Verein/Forum; Doppelbuchung unter Last wie die Shop-Race-Tests)
 und einer Prüfung an einer lokalen Kopie von Villa Nika (eigener Container, eigenes Volume, danach gelöscht).

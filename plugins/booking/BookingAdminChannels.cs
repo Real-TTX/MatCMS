@@ -57,6 +57,13 @@ public static class BookingAdminChannels
                     var after = (await BookingIcal.FeedAsync(ctx.Data, id, ct))!;
                     return after.LastError.Length > 0 ? PluginResult.Redirect(self, feed.Name + ": " + BookingStrings.Shown(ctx.T, after.LastError), true) : PluginResult.Redirect(self, ctx.T("booking.admin.feedRead", feed.Name, after.Events));
                 }
+                case "runall":
+                {
+                    var all = (await BookingIcal.FeedsAsync(ctx.Data, ct)).Where(x => x.Url.Length > 0).ToList();
+                    foreach (var x in all) await BookingIcal.RunAsync(ctx, x, ct);
+                    var failed = (await BookingIcal.FeedsAsync(ctx.Data, ct)).Count(x => x.Url.Length > 0 && x.LastError.Length > 0);
+                    return PluginResult.Redirect(self, ctx.T(failed > 0 ? "booking.ch.readAllFailed" : "booking.ch.readAll", all.Count, failed), failed > 0);
+                }
                 case "remove":
                     await BookingIcal.RemoveFeedAsync(ctx.Data, id, ct);
                     return PluginResult.Redirect(self, ctx.T("booking.admin.feedRemoved"));
@@ -68,6 +75,7 @@ public static class BookingAdminChannels
         }
 
         var feeds = await BookingIcal.FeedsAsync(ctx.Data, ct);
+        var mapped = (await BookingRentlio.MapAsync(ctx.Data, ct)).Select(m => m.UnitId).ToHashSet();
         var cards = new List<UiNode?>();
         foreach (var u in units)
         {
@@ -75,13 +83,19 @@ public static class BookingAdminChannels
             var own = Url(ctx, await BookingIcal.UnitTokenAsync(ctx.Data, u.Id, ct));
             cards.Add(Ui.Card(u.Name, Ui.Stack(
                 Ui.KeyValue((ctx.T("booking.admin.unitCalendar"), own)),
+                // a unit sold through Rentlio gets the portals' stays from there — a portal's calendar on top would report every stay twice
+                mapped.Contains(u.Id) && mine.Count > 0 ? Ui.Alert(ctx.T("booking.ch.rentlioIsSource"), UiTone.Info) : null,
                 mine.Count == 0 ? Ui.Empty(ctx.T("booking.admin.noPortal")) : Ui.Table(
                     new[] { Ui.Column(ctx.T("booking.admin.portal")), Ui.Column(ctx.T("booking.admin.colState")), Ui.Column(ctx.T("booking.admin.colOccupations"), right: true), Ui.Column(ctx.T("booking.admin.colPortalUrl")), Ui.Column("", actions: true) },
                     mine.Select(x => Ui.Row(
                         Ui.Stack(Ui.Text(x.Name), x.Url.Length > 0 ? Ui.Muted(x.Url.Length > 60 ? x.Url[..60] + "…" : x.Url) : Ui.Muted(ctx.T("booking.admin.pasted")),
+                            BookingIcal.PortalPace(ctx.T, x.Name) is { Length: > 0 } pace ? Ui.Muted(pace) : null,
                             x.Conflicts.Length > 0 ? Ui.Alert(BookingIcal.ConflictsText(ctx.T, x.Conflicts), UiTone.Error) : null),
-                        x.LastError.Length > 0 ? Ui.Badge(ctx.T("booking.admin.error", BookingStrings.Shown(ctx.T, x.LastError)), UiTone.Error)
-                            : x.LastOk is null ? Ui.Badge(ctx.T("booking.admin.notReadYet"), UiTone.Warning) : Ui.Badge(ctx.T("booking.admin.readAt", BookingMail.Local(x.LastOk)), UiTone.Success),
+                        Ui.Stack(
+                            x.LastError.Length > 0 ? Ui.Badge(ctx.T("booking.admin.error", BookingStrings.Shown(ctx.T, x.LastError)), UiTone.Error)
+                                : x.EmptySince is not null ? Ui.Badge(ctx.T("booking.ch.emptyKept"), UiTone.Warning)
+                                : x.LastOk is null ? Ui.Badge(ctx.T("booking.admin.notReadYet"), UiTone.Warning) : Ui.Badge(ctx.T("booking.admin.readAt", BookingMail.Local(x.LastOk)), UiTone.Success),
+                            x.LastChange is not null ? Ui.Muted(ctx.T("booking.ch.changedAt", BookingMail.Local(x.LastChange))) : null),
                         B.Num(x.Events),
                         Ui.Muted(Url(ctx, x.ExportToken)),
                         Ui.Inline(Ui.Action(ctx.T("booking.admin.readNow"), "run", B.Num(x.Id), icon: "ti-refresh"),
@@ -104,7 +118,9 @@ public static class BookingAdminChannels
             Ui.FormActions(Ui.Submit(ctx.T("booking.admin.connectRead"), icon: "ti-plug-connected"))));
 
         return PluginResult.Page(Ui.Stack(
-            Ui.PageHead(null, ctx.T("booking.admin.navChannels")),
+            Ui.PageHead(null, ctx.T("booking.admin.navChannels"), feeds.Any(x => x.Url.Length > 0)
+                ? Ui.Action(ctx.T("booking.ch.readAllButton"), "runall", "0", icon: "ti-refresh") with { WithLabel = true } : null,
+                Ui.Button(ctx.T("booking.rl.nav"), R + "rentlio", UiButtonKind.Ghost, "ti-plug-connected", small: true)),
             Ui.Alert(ctx.T("booking.admin.channelsNote"), UiTone.Info),
             Ui.Columns(cards, new UiNode?[] { add })), ctx.T("booking.admin.navChannels"));
     }

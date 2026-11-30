@@ -15,9 +15,9 @@ namespace MatCMS.Plugin.Tests;
 /// </summary>
 public sealed class BookingOpsTests(BookingApp app) : IClassFixture<BookingApp>
 {
-    private static readonly string[] Reads = { "house.list", "house.read", "unit.list", "unit.read", "season.list", "fee.list", "price.check", "stay.list", "stay.read" };
-    private static readonly string[] Writes = { "house.create", "house.update", "unit.create", "unit.update", "season.create", "season.update", "season.delete", "fee.create", "fee.update", "fee.delete", "stay.move" };
-    private static readonly string[] Internals = { "house.remove", "house.restore", "unit.remove", "unit.restore", "season.remove", "season.restore", "fee.remove", "fee.restore" };
+    private static readonly string[] Reads = { "house.list", "house.read", "unit.list", "unit.read", "season.list", "fee.list", "price.check", "stay.list", "stay.read", "channel.list", "channel.types" };
+    private static readonly string[] Writes = { "house.create", "house.update", "unit.create", "unit.update", "season.create", "season.update", "season.delete", "fee.create", "fee.update", "fee.delete", "stay.move", "channel.sync", "channel.map" };
+    private static readonly string[] Internals = { "house.remove", "house.restore", "unit.remove", "unit.restore", "season.remove", "season.restore", "fee.remove", "fee.restore", "channel.restore" };
 
     private async Task<JsonObject> RunAsync(string op, JsonObject args, bool allowInternal = false)
     {

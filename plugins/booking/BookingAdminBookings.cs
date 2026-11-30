@@ -141,6 +141,9 @@ public static class BookingAdminBookings
         {
             try
             {
+                // a stay from Rentlio is changed and cancelled THERE — moved here, the next import would bring it back
+                if (BookingRentlio.IsExternal(b) && f.Action is "offer" or "confirm" or "decline" or "cancel")
+                    throw new BookingException("booking.rl.err.changeThere");
                 switch (f.Action)
                 {
                     case "offer":
@@ -201,6 +204,7 @@ public static class BookingAdminBookings
         var cur = BookingPlugin.Currency(ctx);
         var open = b.Status is BookingStatus.Request or BookingStatus.Offer;
         var hasPayments = b.Status == BookingStatus.Confirmed || (await BookingPayments.ListAsync(ctx.Data, b.Id, ct)).Count > 0;
+        var extRow = BookingRentlio.IsExternal(b) ? await ctx.Data.Table(BookingStore.TBookings).GetAsync(b.Id, ct) : null;
 
         // the next steps are buttons in the page's head (as an order in the shop): on a phone they are at the top, not under the whole booking.
         // Each opens a dialog with the form it always had — same fields, same actions.
@@ -221,7 +225,7 @@ public static class BookingAdminBookings
             dialogs.Add(Ui.Dialog("decline-dialog", ctx.T("booking.bookings.decline"), Ui.Form(Ui.TextArea("reason", ctx.T("booking.bookings.reason"), "", 2), Ui.Checkbox("notify", ctx.T("booking.bookings.sendDecline"), true),
                 Ui.FormActions(Ui.Submit(ctx.T("booking.bookings.decline"), UiButtonKind.Danger, "action", "decline", confirm: ctx.T("booking.bookings.confirmDecline"))))));
         }
-        else if (b.Status == BookingStatus.Confirmed)
+        else if (b.Status == BookingStatus.Confirmed && !BookingRentlio.IsExternal(b))
         {
             steps.Add(Ui.Submit(ctx.T("booking.bookings.cancel"), UiButtonKind.Danger, icon: "ti-x", small: true) with { Opens = "cancel-dialog" });
             dialogs.Add(Ui.Dialog("cancel-dialog", ctx.T("booking.bookings.cancel"), Ui.Form(Ui.TextArea("reason", ctx.T("booking.bookings.reason"), "", 2), Ui.Checkbox("notify", ctx.T("booking.bookings.sendCancel"), true),
@@ -233,7 +237,14 @@ public static class BookingAdminBookings
         var head = Ui.PageHead((unit?.Name ?? "–") + " · " + B.Date(ctx.T, b.Arrival) + " – " + B.Date(ctx.T, b.Departure), ctx.T("booking.bookings.title", b.Number), headActions.ToArray());
 
         var facts = Ui.Card(ctx.T("booking.bookings.stay"), Ui.Stack(
-            Ui.Inline(Ui.Badge(BookingStatus.Label(ctx.T, b.Status), BookingStatus.Tone(b.Status)), b.Source == "admin" ? Ui.Badge(ctx.T("booking.bookings.byAdmin")) : Ui.Badge(ctx.T("booking.bookings.website"))),
+            Ui.Inline(Ui.Badge(BookingStatus.Label(ctx.T, b.Status), BookingStatus.Tone(b.Status)), b.Source switch
+            {
+                "admin" => Ui.Badge(ctx.T("booking.bookings.byAdmin")),
+                BookingRentlio.Source => Ui.Badge(ctx.T("booking.rl.badge", extRow?.Text("ext_channel") ?? ""), UiTone.Info),
+                _ => Ui.Badge(ctx.T("booking.bookings.website"))
+            }),
+            extRow?.Text("conflict") is { Length: > 0 } extClash ? Ui.Alert(BookingStrings.Shown(ctx.T, extClash), UiTone.Error) : null,
+            BookingRentlio.IsExternal(b) && b.Holds ? Ui.Alert(ctx.T("booking.rl.changeThere"), UiTone.Info) : null,
             Ui.KeyValue(new[] { (ctx.T("booking.bookings.colUnit"), (unit?.Name ?? "–") + (house is null ? "" : ", " + house.Name)),
                 (ctx.T("booking.bookings.arrival"), B.Weekday(ctx.T, b.Arrival) + " " + B.Date(ctx.T, b.Arrival)), (ctx.T("booking.bookings.departure"), B.Weekday(ctx.T, b.Departure) + " " + B.Date(ctx.T, b.Departure)),
                 (ctx.T("booking.bookings.nights"), B.Num(b.Nights)), (ctx.T("booking.bookings.guests"), BookingMail.Persons(b.Adults, b.Children)),

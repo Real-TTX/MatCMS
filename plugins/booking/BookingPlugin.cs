@@ -41,11 +41,14 @@ public sealed class BookingPlugin : IPlugin
         BookingGuestMails.Declare(b.Settings);
         BookingCleaning.Declare(b.Settings);
         BookingFederation.Declare(b.Settings);
+        BookingIcal.Declare(b.Settings);
+        BookingRentlio.Declare(b.Settings);
         foreach (var spec in BookingMail.Specs.Concat(BookingGuestMails.Specs)) b.MailTemplate(spec);
         BookingAdmin.Configure(b);
         BookingPublic.Configure(b);
         BookingBlocks.Configure(b);
         BookingIcal.Configure(b);
+        BookingRentlio.Configure(b);
         BookingCleaning.Configure(b);
         BookingFederation.Configure(b);
         BookingOps.Register(b);
@@ -78,6 +81,21 @@ public sealed class BookingPlugin : IPlugin
                 // an error that lasts: the portal's calendar has not been read for over two hours
                 else if (f.LastError.Length > 0 && f.Url.Length > 0 && (f.LastOk is null || f.LastOk < DateTime.UtcNow.AddHours(-2)))
                     notes.Add(new AttentionNote(ctx.T("booking.attn.feedNotRead", f.Name), BookingStrings.Shown(ctx.T, f.LastError), BookingAdmin.Root + "channels") { Tone = UiTone.Warning, Icon = "ti-calendar-off" });
+            }
+            // Rentlio: a stay a portal sold over a night taken here, an import that keeps failing, days that could not be closed there
+            var today = B.Iso(B.Today);
+            foreach (var row in await ctx.Data.Table(BookingStore.TBookings).QueryAsync(DataQuery.Everything.Eq("source", BookingRentlio.Source).Eq("status", BookingStatus.Confirmed)
+                         .Where("departure", DataOp.Ge, today), ct))
+                if (row.Text("conflict") is { Length: > 0 } clash)
+                    notes.Add(new AttentionNote(ctx.T("booking.attn.doubleBooking", "Rentlio · " + row.Text("ext_channel")), BookingStrings.Shown(ctx.T, clash), BookingAdmin.Root + "bookings/" + row.Id)
+                    { Tone = UiTone.Error, Icon = "ti-calendar-x" });
+            if (BookingRentlio.Connected(ctx))
+            {
+                var (lastRun, error) = await BookingRentlio.StateAsync(ctx.Data, ct);
+                if (error.Length > 0)
+                    notes.Add(new AttentionNote(ctx.T("booking.attn.rentlioFailed"), BookingStrings.Shown(ctx.T, error), BookingAdmin.Root + "rentlio") { Tone = UiTone.Warning, Icon = "ti-plug-x" });
+                foreach (var m in (await BookingRentlio.MapAsync(ctx.Data, ct)).Where(m => m.PushError.Length > 0))
+                    notes.Add(new AttentionNote(ctx.T("booking.attn.rentlioPush", m.TypeName), BookingStrings.Shown(ctx.T, m.PushError), BookingAdmin.Root + "rentlio") { Tone = UiTone.Error, Icon = "ti-plug-x" });
             }
             return notes;
         });

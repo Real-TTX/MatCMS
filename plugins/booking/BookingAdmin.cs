@@ -27,7 +27,7 @@ public static class BookingAdmin
             .Link("booking.admin.navBookings", "bookings", "ti-calendar-event", badge: true, also: new[] { "bookings/" })
             .Link("booking.admin.navPlan", "plan", "ti-layout-kanban")
             .Link("booking.admin.navGuests", "guests", "ti-address-book", also: new[] { "guests/" })
-            .Link("booking.admin.navChannels", "channels", "ti-arrows-exchange")
+            .Link("booking.admin.navChannels", "channels", "ti-arrows-exchange", also: new[] { "rentlio" })
             .Link("booking.admin.navCheckins", "checkins", "ti-id", also: new[] { "checkins/" })
             .Link("booking.admin.navCleaning", "cleaning", "ti-wash-machine", also: new[] { "cleaning/" })
             .Link("booking.admin.navFederation", "federation", "ti-affiliate", also: new[] { "federation/" })
@@ -41,6 +41,7 @@ public static class BookingAdmin
         BookingAdminBookings.Register(section);
         BookingAdminMore.Register(section);
         BookingAdminChannels.Register(section);
+        BookingAdminRentlio.Register(section);
         BookingAdminCheckins.Register(section);
         BookingCleaning.Register(section);
         BookingAdminFederation.Register(section);

@@ -81,8 +81,10 @@ public static class BookingAdminMore
                         var reason = blocks.TryGetValue(n.BlockId, out var bl) ? bl.Reason : "";
                         var clash = BookingStrings.Shown(ctx.T, bl?.Conflict);
                         sb.Append("<td colspan=\"").Append(span).Append("\" class=\"bar block").Append(bl?.Source.StartsWith("feed:", StringComparison.Ordinal) == true ? " feed" : "").Append(clash.Length > 0 ? " conflict" : "")
-                          .Append("\" title=\"").Append(B.H((clash.Length > 0 ? clash : ctx.T("booking.admin.blockedTitle") + (reason.Length > 0 ? ": " + reason : "")))).Append("\"><span>")
-                          .Append(B.H(reason.Length > 0 ? reason : ctx.T("booking.admin.blockedLower"))).Append("</span></td>");
+                          .Append("\" title=\"").Append(B.H((clash.Length > 0 ? clash : ctx.T("booking.admin.blockedTitle") + (reason.Length > 0 ? ": " + reason : "")))).Append("\">")
+                          // a portal's own link to the reservation (Airbnb's calendar carries one): opens the reservation there — checked as https when read
+                          .Append(bl?.Link is { Length: > 0 } link ? "<a href=\"" + B.H(link) + "\" target=\"_blank\" rel=\"noopener noreferrer\">" : "<span>")
+                          .Append(B.H(reason.Length > 0 ? reason : ctx.T("booking.admin.blockedLower"))).Append(bl?.Link is { Length: > 0 } ? "</a></td>" : "</span></td>");
                     }
                     d = d.AddDays(span);
                 }

@@ -24,7 +24,11 @@ public class MomentsOpsTests : IClassFixture<MomentsApp>
         ("album.delete", true, false, false), ("album.remove", true, false, true), ("album.restore", true, false, true), ("album.recreate", true, false, true),
         ("guest.list", false, true, false), ("guest.read", false, true, false), ("guest.create", true, true, false), ("guest.update", true, true, false),
         ("guest.remove", true, true, true), ("guest.restore", true, true, true),
-        ("photo.list", false, true, false), ("photo.read", false, true, false), ("photo.update", true, true, false), ("photo.restore", true, true, true)
+        ("photo.list", false, true, false), ("photo.read", false, true, false), ("photo.update", true, true, false), ("photo.restore", true, true, true),
+        // 1.11: marks, comments, people and keywords
+        ("photo.tag", true, true, false), ("photo.untag", true, true, false), ("mark.remove", true, true, true), ("mark.restore", true, true, true),
+        ("comment.list", false, true, false), ("comment.update", true, true, false), ("comment.restore", true, true, true),
+        ("tag.list", false, true, false), ("tag.update", true, true, false), ("tag.restore", true, true, true)
     };
 
     private sealed class Ops : IDisposable
@@ -87,7 +91,7 @@ public class MomentsOpsTests : IClassFixture<MomentsApp>
         Assert.Empty(ops.Registry.Operations.Where(o => o.Owner == "moments").Select(o => o.Name).Except(Expected.Select(e => e.Name)));
         // the assistant sees the albums, never the households or the guests' photos
         Assert.Contains(ops.C.AssistantOperations, o => o.Owner == "moments" && o.Name == "album.create");
-        Assert.DoesNotContain(ops.C.AssistantOperations, o => o.Owner == "moments" && (o.Name.StartsWith("guest.") || o.Name.StartsWith("photo.")));
+        Assert.DoesNotContain(ops.C.AssistantOperations, o => o.Owner == "moments" && !o.Name.StartsWith("album."));
     }
 
     [Fact]
@@ -141,8 +145,77 @@ public class MomentsOpsTests : IClassFixture<MomentsApp>
 
         Assert.Equal("applied", Status(await ops.UndoAsync(second)));
         Assert.Equal("failed", Status(await ops.RunAsync("album.read", new JsonObject { ["id"] = b })));
-        Assert.Equal("applied", Status(await ops.RunAsync("album.remove", new JsonObject { ["id"] = a2 }, allowInternal: true)));
+        // the undo of "create" leaves an album alone that holds photos put into it since (the photographer's would silently lose their album)
+        Assert.Equal("skipped", Status(await ops.RunAsync("album.remove", new JsonObject { ["id"] = a2 }, allowInternal: true)));
+        Assert.Equal("applied", Status(await ops.RunAsync("album.delete", new JsonObject { ["id"] = a2 })));
         _ = loose;
+
+        // a guests' album whose own photos are only the guests' (they came by its rule): its undo still takes it back — also with an undo written by 1.10
+        var guests = await ops.RunAsync("album.create", new JsonObject { ["name"] = "Gäste später (Ops)", ["guests"] = true });
+        var g = NewId(guests);
+        InsertPhoto(guestId: 424243, albumId: g, status: "pending");
+        var old = (JsonObject)guests["undo"]!.DeepClone();
+        ((JsonObject)old["args"]!).Remove("adopted");
+        Assert.Equal("applied", Status(await ops.UndoAsync(new JsonObject { ["undo"] = old })));
+        Assert.Equal("failed", Status(await ops.RunAsync("album.read", new JsonObject { ["id"] = g })));
+    }
+
+    [Fact]
+    public async Task The_undo_of_a_release_takes_its_time_back_too()
+    {
+        using var ops = await OpsAsync();
+        var photo = InsertPhoto(guestId: 0, albumId: 0, status: "pending");
+        var released = await ops.RunAsync("photo.update", new JsonObject { ["id"] = photo, ["status"] = "approved" });
+        Assert.Equal(1, _app.Db(db => db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM p_moments_photos WHERE id = {0} AND approved_at IS NOT NULL", photo).ToList().Single()));
+        Assert.Equal("applied", Status(await ops.UndoAsync(released)));
+        // released again later, it must come up under "Neueste" with THAT time — not with the time of the release that was taken back
+        Assert.Equal(1, _app.Db(db => db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM p_moments_photos WHERE id = {0} AND approved_at IS NULL AND status = 'pending'", photo).ToList().Single()));
+    }
+
+    [Fact]
+    public async Task Marks_comments_and_keywords_are_operations_too_and_every_write_is_undone()
+    {
+        using var ops = await OpsAsync();
+        var guest = NewId(await ops.RunAsync("guest.create", new JsonObject { ["name"] = "Mia & Noah (Ops)", ["people"] = "Mia, Noah" }));
+        var photo = InsertPhoto(guestId: 0, albumId: 0, status: "approved");
+
+        // a name of a household's people becomes a person, anything else a keyword; the undo takes the mark off again
+        var mia = await ops.RunAsync("photo.tag", new JsonObject { ["id"] = photo, ["name"] = "mia" });
+        Assert.Equal("applied", Status(mia));
+        Assert.Equal("skipped-exists", Status(await ops.RunAsync("photo.tag", new JsonObject { ["id"] = photo, ["name"] = "Mia" })));
+        var topic = await ops.RunAsync("photo.tag", new JsonObject { ["id"] = photo, ["name"] = "Sektempfang, draußen" });
+        Assert.Equal("applied", Status(topic));
+        var tags = (JsonArray)(await ops.RunAsync("tag.list", new JsonObject()))["data"]!;
+        Assert.Contains(tags, t => t!["name"]!.GetValue<string>() == "Mia" && t["kind"]!.GetValue<string>() == "person" && t["photos"]!.GetValue<int>() == 1);
+        Assert.Contains(tags, t => t!["name"]!.GetValue<string>() == "Sektempfang draußen" && t["kind"]!.GetValue<string>() == "topic");   // never a comma
+        Assert.Equal("applied", Status(await ops.UndoAsync(mia)));
+        Assert.Equal(0, ((JsonArray)(await ops.RunAsync("photo.read", new JsonObject { ["id"] = photo }))["data"]!["tags"]!).Count(t => t!["name"]!.GetValue<string>() == "Mia"));
+        var off = await ops.RunAsync("photo.untag", new JsonObject { ["id"] = photo, ["name"] = "Sektempfang draußen" });
+        Assert.Equal("applied", Status(off));
+        Assert.Equal("applied", Status(await ops.UndoAsync(off)));
+        Assert.Single(((JsonArray)(await ops.RunAsync("photo.read", new JsonObject { ["id"] = photo }))["data"]!["tags"]!));
+
+        // renaming a keyword, and its undo; a name another one has is refused (merging is the admin's)
+        var sekt = tags.First(t => t!["name"]!.GetValue<string>() == "Sektempfang draußen")!["id"]!.GetValue<long>();
+        var miaTag = tags.First(t => t!["name"]!.GetValue<string>() == "Mia")!["id"]!.GetValue<long>();
+        Assert.Equal("failed", Status(await ops.RunAsync("tag.update", new JsonObject { ["id"] = sekt, ["name"] = "mia" })));
+        var renamed = await ops.RunAsync("tag.update", new JsonObject { ["id"] = sekt, ["name"] = "Sektempfang" });
+        Assert.Equal("applied", Status(renamed));
+        Assert.Equal("applied", Status(await ops.UndoAsync(renamed)));
+        Assert.Contains((JsonArray)(await ops.RunAsync("tag.list", new JsonObject { ["kind"] = "topic" }))["data"]!, t => t!["name"]!.GetValue<string>() == "Sektempfang draußen");
+        _ = miaTag;
+
+        // a comment hidden and shown again
+        _app.Db(db => db.Database.ExecuteSqlRaw("INSERT INTO p_moments_comments (photo_id, guest_id, text, status) VALUES ({0}, {1}, 'Schön war''s!', 'visible')", photo, guest));
+        var list = (JsonArray)(await ops.RunAsync("comment.list", new JsonObject { ["photo_id"] = photo }))["data"]!;
+        var comment = Assert.Single(list)!;
+        Assert.Equal("Mia & Noah (Ops)", comment["from"]!.GetValue<string>());
+        Assert.Equal("failed", Status(await ops.RunAsync("comment.update", new JsonObject { ["id"] = comment["id"]!.GetValue<long>(), ["status"] = "pending" })));
+        var hidden = await ops.RunAsync("comment.update", new JsonObject { ["id"] = comment["id"]!.GetValue<long>(), ["status"] = "hidden" });
+        Assert.Equal("applied", Status(hidden));
+        Assert.Single((JsonArray)(await ops.RunAsync("comment.list", new JsonObject { ["status"] = "hidden", ["photo_id"] = photo }))["data"]!);
+        Assert.Equal("applied", Status(await ops.UndoAsync(hidden)));
+        Assert.Single((JsonArray)(await ops.RunAsync("comment.list", new JsonObject { ["status"] = "visible", ["photo_id"] = photo }))["data"]!);
     }
 
     [Fact]

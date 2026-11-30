@@ -67,9 +67,9 @@ public static class MomentsPublic
         var back = SafeBack(ctx.Request.F("zurueck"));
         var withPassword = ctx.Request.F("benutzer").Length > 0 || ctx.Request.F("passwort").Length > 0;
         var typedLogin = M.Line(ctx.Request.F("benutzer"), 40);
-        if (Throttle.Blocked(ctx.Request.ClientIp))
-            return LoginPage(ctx, ctx.T("moments.login.tooMany"), back, passwordOpen: withPassword, login: typedLogin);
         var store = new MomentsStore(ctx.Data);
+        if (Throttle.Blocked(ctx.Request, await MomentsSettings.StrongCodesAsync(ctx, store, ct)))
+            return LoginPage(ctx, ctx.T("moments.login.tooMany"), back, passwordOpen: withPassword, login: typedLogin);
         if (withPassword && MomentsSettings.PasswordLogin(ctx))
         {
             var password = ctx.Request.F("passwort");
@@ -79,38 +79,47 @@ public static class MomentsPublic
             else Passwords.Waste(password); // a name nobody has costs the same time as a wrong password
             if (!ok || g is null || !g.Active)
             {
-                Throttle.Miss(ctx.Request.ClientIp);
+                Throttle.Miss(ctx.Request);
                 return LoginPage(ctx, ctx.T("moments.login.wrongPassword"), back, passwordOpen: true, login: typedLogin);
             }
             return await SignInAsync(ctx, store, g, back, ct);
         }
         if (!MomentsSettings.CodeLogin(ctx)) return LoginPage(ctx, ctx.T("moments.login.usePassword"), back);
-        var code = Codes.Normalize(ctx.Request.F("code"));
+        var typed = ctx.Request.F("code");
+        var code = Codes.Normalize(typed);
         var guest = await store.GuestByCodeAsync(code, ct);
         if (guest is null || !guest.Active)
         {
-            Throttle.Miss(ctx.Request.ClientIp);
-            return LoginPage(ctx, ctx.T("moments.login.unknownCode"), back);
+            Throttle.Miss(ctx.Request);
+            var link = ctx.Request.F("link") == "1";
+            // the code stays in the field: on a phone nobody wants to type twelve characters again for one typo
+            return LoginPage(ctx, ctx.T(link ? "moments.login.badLink" : "moments.login.unknownCode"), back, code: link ? "" : M.Line(typed, 40));
         }
         return await SignInAsync(ctx, store, guest, back, ct);
     }
 
-    /// <summary>The personal link of the card (and its QR code): signs the household in and opens the gallery.</summary>
+    /// <summary>
+    /// The personal link of the card (and its QR code). It does NOT sign in by itself: a GET is also what a messenger does when it draws the preview of a
+    /// link the hosts send (the cards page builds WhatsApp messages) — that made an account and counted a visit for a household that had not been there,
+    /// and any page could switch a visitor into another household with a mere image (a GET). The answer is a small form that sends the code on (by itself, with a
+    /// script; a button without one); signing in is the POST, as from the code field.
+    /// </summary>
     private static async Task<PluginResult> LinkAsync(IPluginContext ctx, CancellationToken ct)
     {
-        if (Throttle.Blocked(ctx.Request.ClientIp)) return LoginPage(ctx, ctx.T("moments.login.tooManyShort"), "");
         // the hosts switched to user name + password: an old card's link is no way in any more
         if (!MomentsSettings.CodeLogin(ctx)) return LoginPage(ctx, ctx.T("moments.login.usePassword"), "");
-        var store = new MomentsStore(ctx.Data);
-        var guest = await store.GuestByCodeAsync(Codes.Normalize(ctx.Request.R("code")), ct);
-        if (guest is null || !guest.Active)
-        {
-            Throttle.Miss(ctx.Request.ClientIp);
-            return LoginPage(ctx, ctx.T("moments.login.badLink"), "");
-        }
-        if (ctx.Member is not null && ctx.Member.Id == guest.MemberId && string.Equals(ctx.Member.Email, guest.Account, StringComparison.OrdinalIgnoreCase))
+        var code = Codes.Normalize(ctx.Request.R("code"));
+        if (code.Length == 0) return LoginPage(ctx, ctx.T("moments.login.badLink"), "");
+        // already in as this very household (the card scanned again): straight to the photos
+        if (ctx.Member is not null && await new MomentsStore(ctx.Data).GuestByCodeAsync(code, ct) is Guest g && g.Active
+            && ctx.Member.Id == g.MemberId && string.Equals(ctx.Member.Email, g.Account, StringComparison.OrdinalIgnoreCase))
             return PluginResult.Redirect(Base);
-        return await SignInAsync(ctx, store, guest, "", ct);
+        var form = "<div class=\"mo-login\"><p class=\"mo-kicker\">" + M.H(MomentsSettings.Event(ctx)) + "</p><h1 class=\"mo-login-title\">" + M.H(MomentsSettings.GalleryTitle(ctx)) + "</h1>" +
+                   "<form method=\"post\" action=\"" + Base + "/anmelden\" class=\"mo-code\" data-mo-link><input type=\"hidden\" name=\"code\" value=\"" + M.H(code) + "\">" +
+                   "<input type=\"hidden\" name=\"link\" value=\"1\"><p class=\"mo-login-intro\" role=\"status\">" + ctx.T("moments.link.wait") + "</p>" +
+                   "<button class=\"mo-btn\" type=\"submit\"><i class=\"ti ti-door-enter\" aria-hidden=\"true\"></i> " + ctx.T("moments.link.go") + "</button></form></div>" +
+                   "<script>(function(){var f=document.querySelector('[data-mo-link]');if(f)f.submit()})()</script>";
+        return Frame(ctx, form, MomentsSettings.GalleryTitle(ctx)).WithHeader("Cache-Control", "no-store").WithHeader("Referrer-Policy", "no-referrer");
     }
 
     private static async Task<PluginResult> SignInAsync(IPluginContext ctx, MomentsStore store, Guest g, string back, CancellationToken ct)
@@ -126,7 +135,17 @@ public static class MomentsPublic
         {
             // The household's own account. The address only has to be unique and valid in form: ".invalid" is reserved and can never receive mail,
             // and InviteAsync sends none — the code (or the user name and password) is the only way in.
-            var email = g.Account.Length > 0 ? g.Account : "gast-" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(6)).ToLowerInvariant() + "@moments.invalid";
+            var email = g.Account;
+            if (email.Length == 0)
+            {
+                // two phones of a couple scanning the same card at the same moment: the address is claimed in the row first (only while it is still
+                // empty), so both end in ONE account — before, each made its own, the last one won and the other phone stood outside again
+                var fresh = "gast-" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(6)).ToLowerInvariant() + "@moments.invalid";
+                await store.Guests.UpdateWhereAsync(DataQuery.Everything.Eq("id", g.Id).Either(new DataFilter("account", DataOp.Eq, ""), new DataFilter("account", DataOp.IsNull)),
+                    new Dictionary<string, object?> { ["account"] = fresh }, ct);
+                email = (await store.GuestAsync(g.Id, ct))?.Account is { Length: > 0 } claimed ? claimed : fresh;
+                g = g with { Account = email };
+            }
             var invited = await ctx.Members.InviteAsync(email, g.Name, Base, ct);
             account = invited.Account ?? await ctx.Members.FindByEmailAsync(email, ct);
             if (account is null)
@@ -142,8 +161,20 @@ public static class MomentsPublic
         try { await ctx.Members.SignInAsync(account, persistent: true, ct); }
         catch (InvalidOperationException ex)
         {
-            ctx.Log("Anmeldung von Gast " + g.Id + " abgelehnt: " + ex.Message);
-            return LoginPage(ctx, ctx.T("moments.login.refused"), back);
+            // A second factor on a household's account: somebody set it up at the site's member page with the shared account — and locked every
+            // other phone of the household out. The code is this account's only key; the factor goes, the sign-in is tried once more.
+            if (!account.TwoFactorEnabled || !await ResetTwoFactorAsync(ctx, account.Id, ct))
+            {
+                ctx.Log("Anmeldung von Gast " + g.Id + " abgelehnt: " + ex.Message);
+                return LoginPage(ctx, ctx.T("moments.login.refused"), back);
+            }
+            ctx.Log("Zweiter Faktor am Konto von Gast " + g.Id + " entfernt – der Zugang des Haushalts ist der Code.");
+            try { await ctx.Members.SignInAsync(account, persistent: true, ct); }
+            catch (InvalidOperationException again)
+            {
+                ctx.Log("Anmeldung von Gast " + g.Id + " abgelehnt: " + again.Message);
+                return LoginPage(ctx, ctx.T("moments.login.refused"), back);
+            }
         }
         await store.Guests.UpdateAsync(g.Id, new Dictionary<string, object?> { ["last_seen"] = DateTime.UtcNow }, ct);
         await store.Guests.IncrementAsync(g.Id, "visits", 1, ct: ct);
@@ -152,7 +183,8 @@ public static class MomentsPublic
 
     private static async Task<PluginResult> SignOutAsync(IPluginContext ctx, CancellationToken ct)
     {
-        if (ctx.Member is not null) await ctx.Members.SignOutAsync(ct);
+        // only a household's account: the address is a plain GET (the menu's link), and an image on any page must not sign a shop customer out
+        if (ctx.Member is not null && await new MomentsStore(ctx.Data).GuestOfMemberAsync(ctx.Member.Id, ctx.Member.Email, ct) is not null) await ctx.Members.SignOutAsync(ct);
         return PluginResult.Redirect("/", ctx.T("moments.login.signedOut"));
     }
 
@@ -176,7 +208,7 @@ public static class MomentsPublic
     /// as the hosts set it. <paramref name="passwordOpen"/> unfolds the second way after a failed attempt with it.
     /// </summary>
     public static string LoginCard(IPluginContext ctx, string? error, string back, string? heading = null, string? intro = null, bool memberWithoutAccess = false, string tag = "h1",
-        bool passwordOpen = false, string login = "")
+        bool passwordOpen = false, string login = "", string code = "")
     {
         var mode = MomentsSettings.Mode(ctx);
         // on a page of its own the card's heading is the page's h1; inside a block on an ordinary page the page has one already (h2)
@@ -191,7 +223,10 @@ public static class MomentsPublic
             var (length, _) = MomentsSettings.CodeFormat(ctx);
             sb.Append("<form method=\"post\" action=\"").Append(Base).Append("/anmelden\" class=\"mo-code\">").Append(hidden)
               .Append("<label for=\"mo-code\">").Append(ctx.T("moments.login.codeLabel")).Append("</label><input id=\"mo-code\" name=\"code\" required maxlength=\"40\" autocomplete=\"one-time-code\" autocapitalize=\"characters\" ")
-              .Append("autocorrect=\"off\" spellcheck=\"false\" placeholder=\"").Append(Codes.Shown(new string('X', length))).Append("\" class=\"mo-code-input\">")
+              .Append("autocorrect=\"off\" spellcheck=\"false\" placeholder=\"").Append(Codes.Shown(new string('X', length))).Append('"')
+              // after a typo the code stays in the field. (No number pad for digit codes: the setting is only the shape of NEW codes — a card printed
+              // before, or a code the hosts typed, may have letters, and an iPhone's number pad has no way to them.)
+              .Append(" value=\"").Append(M.H(code)).Append("\" class=\"mo-code-input\">")
               .Append("<button class=\"mo-btn\" type=\"submit\"><i class=\"ti ti-door-enter\" aria-hidden=\"true\"></i> ").Append(ctx.T("moments.login.submit")).Append("</button></form>")
               // the card's QR code is read by the phone's own camera, not by this page — say so, or people look for a scan button here
               .Append("<p class=\"mo-qr-hint\"><i class=\"ti ti-qrcode\" aria-hidden=\"true\"></i><span><strong>").Append(ctx.T("moments.login.qrTitle")).Append("</strong> ")
@@ -207,8 +242,18 @@ public static class MomentsPublic
         return sb.Append("</div>").ToString();
     }
 
-    private static PluginResult LoginPage(IPluginContext ctx, string? error, string back, bool memberWithoutAccess = false, bool passwordOpen = false, string login = "") =>
-        Frame(ctx, LoginCard(ctx, error, back, memberWithoutAccess: memberWithoutAccess, passwordOpen: passwordOpen, login: login), MomentsSettings.GalleryTitle(ctx));
+    private static PluginResult LoginPage(IPluginContext ctx, string? error, string back, bool memberWithoutAccess = false, bool passwordOpen = false, string login = "", string code = "") =>
+        Frame(ctx, LoginCard(ctx, error, back, memberWithoutAccess: memberWithoutAccess, passwordOpen: passwordOpen, login: login, code: code), MomentsSettings.GalleryTitle(ctx));
+
+    /// <summary>Switches the second factor of a household's account off (false on a host older than the call, or when it did not work).</summary>
+    private static async Task<bool> ResetTwoFactorAsync(IPluginContext ctx, long id, CancellationToken ct)
+    {
+        try { return await ResetTwoFactorCoreAsync(ctx, id, ct); }
+        catch (MissingMethodException) { return false; }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static Task<bool> ResetTwoFactorCoreAsync(IPluginContext ctx, long id, CancellationToken ct) => ctx.Members.ResetTwoFactorAsync(id, ct);
 
     /// <summary>Not signed in: to the code form, and back here afterwards.</summary>
     private static PluginResult ToLogin(IPluginContext ctx)
@@ -279,31 +324,63 @@ public static class MomentsPublic
         }
     }
 
-    /// <summary>Everything the gallery and the photo page share: the released photos in the filter's order, and what hangs on them.</summary>
+    /// <summary>
+    /// Everything the gallery and the photo page share: the released photos in the filter's order, and what hangs on them. <see cref="MarksByPhoto"/>,
+    /// <see cref="Hearts"/> and <see cref="Comments"/> cover RELEASED photos only (a keyword that sits only on a waiting or hidden photo is nobody's
+    /// business yet); <see cref="Scope"/> is the photos before the keyword filter — what the keyword chips count over.
+    /// The collections come from a shared snapshot: read them, never change them.
+    /// </summary>
     internal sealed record Listing(List<Photo> Photos, IReadOnlyList<Tag> Tags, ILookup<long, PhotoTag> MarksByPhoto, Dictionary<long, List<long>> Hearts,
-        Dictionary<long, int> Comments, Dictionary<long, Guest> Guests, int Total = 0);
+        Dictionary<long, int> Comments, Dictionary<long, Guest> Guests, int Total = 0, List<Photo>? Scope = null);
+
+    /// <summary>
+    /// The released photos and what hangs on them, read once and shared by every request until something changes. At the party the whole gallery was read
+    /// again for every swipe to the next photo and every part loaded while scrolling (all photos, marks, hearts, comments and households — some ten
+    /// thousand rows a request with a few hundred photos). Reused while <see cref="MomentsStore.Version"/> (every write of the plugin) and the row counts
+    /// (a write from outside: a restore) have not moved, and at most <see cref="SnapshotAge"/> old.
+    /// </summary>
+    internal sealed record Snapshot(long Version, string Counts, DateTime At, List<Photo> Approved, IReadOnlyList<Tag> Tags, ILookup<long, PhotoTag> Marks,
+        Dictionary<long, List<long>> Hearts, Dictionary<long, int> Comments, Dictionary<long, Guest> Guests);
+
+    private static readonly TimeSpan SnapshotAge = TimeSpan.FromSeconds(60);
+    private static Snapshot? _snapshot;
+
+    internal static async Task<Snapshot> SnapshotAsync(MomentsStore store, CancellationToken ct)
+    {
+        // read the version BEFORE the data: a write while it is read leaves a snapshot that no longer matches, and the next request reads again
+        var version = MomentsStore.Version;
+        var counts = await store.CountsAsync(ct);
+        if (_snapshot is { } s && s.Version == version && s.Counts == counts && DateTime.UtcNow - s.At < SnapshotAge) return s;
+        var photos = (await store.PhotosAsync(MomentsStore.Approved, ct)).ToList();
+        var released = photos.Select(p => p.Id).ToHashSet();
+        var marks = (await store.PhotoTagsAsync(ct)).Where(m => released.Contains(m.PhotoId)).ToLookup(m => m.PhotoId);
+        var hearts = (await store.HeartsAsync(ct)).Where(kv => released.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+        var comments = (await store.Comments.QueryAsync(DataQuery.Everything.Eq("status", MomentsStore.Visible), ct))
+            .GroupBy(r => r.Int("photo_id")).ToDictionary(g => g.Key, g => g.Count());
+        var snapshot = new Snapshot(version, counts, DateTime.UtcNow, photos, await store.TagsAsync(ct), marks, hearts, comments,
+            (await store.GuestsAsync(ct)).ToDictionary(g => g.Id));
+        _snapshot = snapshot;
+        return snapshot;
+    }
 
     internal static async Task<Listing> ListingAsync(IPluginContext ctx, MomentsStore store, Viewer v, Filter f, CancellationToken ct)
     {
-        var photos = (await store.PhotosAsync(MomentsStore.Approved, ct)).ToList();
-        var tags = await store.TagsAsync(ct);
-        var marks = (await store.PhotoTagsAsync(ct)).ToLookup(m => m.PhotoId);
-        var hearts = await store.HeartsAsync(ct);
-        var comments = (await store.CommentsAsync(ct)).Where(c => c.Visible).GroupBy(c => c.PhotoId).ToDictionary(g => g.Key, g => g.Count());
-        var guests = (await store.GuestsAsync(ct)).ToDictionary(g => g.Id);
-        IEnumerable<Photo> list = photos;
+        var s = await SnapshotAsync(store, ct);
+        IEnumerable<Photo> list = s.Approved;
         if (f.Album > 0) list = list.Where(p => p.AlbumId == f.Album);
-        if (f.Tag > 0) list = list.Where(p => marks[p.Id].Any(m => m.TagId == f.Tag));
         if (f.From == "gastgeber") list = list.Where(p => p.GuestId == 0);
         else if (long.TryParse(f.From, out var from)) list = list.Where(p => p.GuestId == from);
-        if (f.Hearts) list = list.Where(p => hearts.TryGetValue(p.Id, out var h) && h.Contains(v.Id));
+        if (f.Hearts) list = list.Where(p => s.Hearts.TryGetValue(p.Id, out var h) && h.Contains(v.Id));
+        var scope = list.ToList();
+        list = scope;
+        if (f.Tag > 0) list = list.Where(p => s.Marks[p.Id].Any(m => m.TagId == f.Tag));
         list = f.Sort switch
         {
             "neu" => list.OrderByDescending(p => p.ApprovedAt ?? p.Created).ThenByDescending(p => p.Id),
-            "beliebt" => list.OrderByDescending(p => hearts.TryGetValue(p.Id, out var h) ? h.Count : 0).ThenBy(p => p.Taken, StringComparer.Ordinal).ThenBy(p => p.Id),
+            "beliebt" => list.OrderByDescending(p => s.Hearts.TryGetValue(p.Id, out var h) ? h.Count : 0).ThenBy(p => p.Taken, StringComparer.Ordinal).ThenBy(p => p.Id),
             _ => list.OrderBy(p => p.Taken, StringComparer.Ordinal).ThenBy(p => p.Id)
         };
-        return new Listing(list.ToList(), tags, marks, hearts, comments, guests, photos.Count);
+        return new Listing(list.ToList(), s.Tags, s.Marks, s.Hearts, s.Comments, s.Guests, s.Approved.Count, scope);
     }
 
     internal static string Tile(IPluginContext ctx, Photo p, string query, Listing? listing, string? badge = null, bool large = false)
@@ -357,6 +434,10 @@ public static class MomentsPublic
             sb.Append("</div><div class=\"mo-welcome-actions\">");
             if (uploads) sb.Append("<a class=\"mo-btn\" href=\"").Append(Base).Append("/hochladen\"><i class=\"ti ti-camera-plus\" aria-hidden=\"true\"></i> ").Append(ctx.T("moments.uploadPhotos")).Append("</a>");
             sb.Append("<a class=\"mo-btn ghost\" href=\"").Append(Base).Append("/meine\"><i class=\"ti ti-user-heart\" aria-hidden=\"true\"></i> ").Append(ctx.T("moments.myPhotos")).Append("</a></div></section>");
+            // a guest's own photos that wait for release are in no gallery view — say where they are, or they look lost
+            if (v.Guest is not null && await store.Photos.CountAsync(DataQuery.Everything.Eq("guest_id", v.Guest.Id).Eq("status", MomentsStore.Pending), ct) is var mineWaiting and > 0)
+                sb.Append("<p class=\"mo-alert\"><i class=\"ti ti-hourglass\" aria-hidden=\"true\"></i> <a href=\"").Append(Base).Append("/meine\">")
+                  .Append(M.Count(ctx, mineWaiting, "moments.gallery.minePending.")).Append("</a></p>");
             if (v.Admin && await store.PendingCountAsync(ct) is var pending and > 0)
                 sb.Append("<p class=\"mo-alert\"><i class=\"ti ti-hourglass\" aria-hidden=\"true\"></i> ").Append(ctx.T(pending == 1 ? "moments.gallery.pending1" : "moments.gallery.pendingN", M.N(pending)))
                   .Append(" <a href=\"/admin/p/moments/review\">").Append(ctx.T("moments.gallery.reviewNow")).Append("</a></p>");
@@ -493,7 +574,8 @@ public static class MomentsPublic
     private static string Chips(IPluginContext ctx, Filter f, Listing listing, Viewer v)
     {
         var sb = new StringBuilder();
-        var counts = listing.MarksByPhoto.SelectMany(g => g).GroupBy(m => m.TagId).ToDictionary(g => g.Key, g => g.Count());
+        // counted over what this view shows before its keyword filter (an album, an uploader, the own hearts) — released photos only
+        var counts = (listing.Scope ?? listing.Photos).SelectMany(p => listing.MarksByPhoto[p.Id]).GroupBy(m => m.TagId).ToDictionary(g => g.Key, g => g.Count());
         if (f.Narrowed)
         {
             sb.Append("<div class=\"mo-active\">");
@@ -544,7 +626,7 @@ public static class MomentsPublic
             // the heart from the page's script: answered in place, so the page does not jump to the top on a phone
             if (ctx.Request.F("ajax") == "1" && ctx.Request.Action == "heart")
             {
-                var all = (await store.HeartsAsync(ct)).TryGetValue(p.Id, out var hs) ? hs : new List<long>();
+                var all = (await store.Hearts.QueryAsync(DataQuery.Everything.Eq("photo_id", p.Id), ct)).Select(r => r.Int("guest_id")).ToList();
                 return PluginResult.Json(new JsonObject { ["ok"] = err is null, ["error"] = err, ["on"] = all.Contains(v.Id), ["count"] = all.Count });
             }
             if (err is null)
@@ -665,8 +747,14 @@ public static class MomentsPublic
         var author = AuthorName(ctx, p.GuestId, listing.Guests);
         var form = "<input type=\"hidden\" name=\"q\" value=\"" + M.H(query) + "\">" + ctx.Antiforgery;
 
-        var sb = new StringBuilder("<div class=\"mo-photo-page\"><p class=\"mo-back\"><a href=\"").Append(Base).Append(M.H(f.Query()))
-            .Append("\"><i class=\"ti ti-chevron-left\" aria-hidden=\"true\"></i> ").Append(ctx.T("moments.allPhotos")).Append("</a>");
+        // back to where the photo was opened: the album by its name, all photos, the start page — or, for a guest's own photo nobody else sees yet
+        // (it is in no gallery view), the own photos
+        string backHref, backLabel;
+        if (!p.Approved && !v.Admin) (backHref, backLabel) = (Base + "/meine", ctx.T("moments.toMine"));
+        else if (f.Album > 0 && await store.AlbumAsync(f.Album, ct) is Album shown) (backHref, backLabel) = (Base + f.Query(), shown.Name);
+        else (backHref, backLabel) = (Base + f.Query(), ctx.T(f.All || f.Narrowed ? "moments.allPhotos" : "moments.toGallery"));
+        var sb = new StringBuilder("<div class=\"mo-photo-page\"><p class=\"mo-back\"><a href=\"").Append(M.H(backHref))
+            .Append("\"><i class=\"ti ti-chevron-left\" aria-hidden=\"true\"></i> ").Append(M.H(backLabel)).Append("</a>");
         if (index >= 0) sb.Append("<span class=\"mo-pos\">").Append(index + 1).Append(" / ").Append(listing.Photos.Count).Append("</span>");
         sb.Append("</p>").Append(Notice(ctx));
         if (error is not null) sb.Append(Err(error));
@@ -730,7 +818,8 @@ public static class MomentsPublic
               .Append(ctx.T("moments.save")).Append("</button></form></details>");
 
         // marks: who and what is on it
-        var marks = listing.MarksByPhoto[p.Id].ToList();
+        // the listing holds the marks of released photos; a waiting or hidden one (its uploader or the hosts look at it) reads its own
+        var marks = p.Approved ? listing.MarksByPhoto[p.Id].ToList() : (await store.TagsOfPhotoAsync(p.Id, ct)).ToList();
         var tagById = listing.Tags.ToDictionary(t => t.Id);
         var canTag = v.Admin || ctx.Settings.GetBool(MomentsSettings.GuestTags);
         sb.Append("<section class=\"mo-tags\" id=\"mo-tags\"><h2>").Append(ctx.T("moments.tags.heading")).Append("</h2><div class=\"mo-chiprow\">");
@@ -748,7 +837,9 @@ public static class MomentsPublic
         sb.Append("</div>");
         if (canTag)
         {
-            var names = (await store.GuestsAsync(ct)).Where(g => g.Active).SelectMany(g => g.PeopleList).Concat(listing.Tags.Select(t => t.Name))
+            // the households' people and the keywords already on released photos (not one somebody typed on a photo nobody else sees yet)
+            var used = listing.MarksByPhoto.SelectMany(g => g).Select(m => m.TagId).ToHashSet();
+            var names = listing.Guests.Values.Where(g => g.Active).SelectMany(g => g.PeopleList).Concat(listing.Tags.Where(t => used.Contains(t.Id)).Select(t => t.Name))
                 .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
             sb.Append("<form method=\"post\" class=\"mo-row\">").Append(form).Append("<input type=\"hidden\" name=\"action\" value=\"tag\"><input name=\"tag\" list=\"mo-names\" maxlength=\"40\" autocomplete=\"off\" placeholder=\"")
               .Append(ctx.T(ctx.Settings.GetBool(MomentsSettings.NewTags) || v.Admin ? "moments.tags.placeholderNew" : "moments.tags.placeholderList")).Append("\" aria-label=\"").Append(ctx.T("moments.tags.field"))
@@ -928,10 +1019,18 @@ public static class MomentsPublic
     /// <summary>A photo file from the plugin's private store: never sniffed, never cached by a shared cache, a download when a name is given.</summary>
     internal static async Task<PluginResult> ServeAsync(IPluginContext ctx, string file, string? downloadName, CancellationToken ct)
     {
+        var video = file.StartsWith("v/", StringComparison.Ordinal);
+        // A picture never changes under its name (every upload gets a fresh one), so the name is its validator: a reloaded gallery is answered
+        // "not modified" instead of sending 48 tiles again. Not for a film — the host's range answers do not know this tag, and a player that sends
+        // it back with If-Range would get the whole file instead of the part it asked for.
+        var etag = video || downloadName is not null ? null : "\"" + file.Replace('/', '-') + "\"";
+        if (etag is not null && ctx.Request.Header("If-None-Match").Contains(etag, StringComparison.Ordinal))
+            return PluginResult.Status(304).WithHeader("ETag", etag).WithHeader("Cache-Control", "private, max-age=604800");
         var stream = await ctx.Files.OpenAsync(file, ct);
         if (stream is null) return PluginResult.NotFound();
-        var type = file.StartsWith("v/", StringComparison.Ordinal) ? MomentsVideo.ContentType(file) : MomentsImage.ContentType(Path.GetExtension(file).ToLowerInvariant());
-        return PluginResult.FromStream(stream, type, downloadName)
+        var type = video ? MomentsVideo.ContentType(file) : MomentsImage.ContentType(Path.GetExtension(file).ToLowerInvariant());
+        var result = PluginResult.FromStream(stream, type, downloadName)
             .WithHeader("X-Content-Type-Options", "nosniff").WithHeader("Cache-Control", "private, max-age=604800");
+        return etag is null ? result : result.WithHeader("ETag", etag);
     }
 }

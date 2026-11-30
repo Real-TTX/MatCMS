@@ -175,6 +175,9 @@ h2{margin:0 0 2mm;font-size:15pt;font-weight:600;line-height:1.15}
 .tools button,.tools a{font:inherit;font-size:13px;font-weight:600;padding:6px 14px;border-radius:999px;border:1px solid #c9b8a5;background:#fff;color:#6b4f37;cursor:pointer;text-decoration:none}
 .tools button:hover,.tools a:hover{background:#f6efe7}
 @media (max-width:420px){.cards{grid-template-columns:95mm}}
+/* a phone narrower than a card (95 mm = 359 px): on the SCREEN the card takes the width and keeps its shape; the printout and the picture/PDF
+   (drawn on a canvas of their own) are not touched */
+@media screen and (max-width:400px){.cards{grid-template-columns:minmax(0,1fr);padding:12px}.card{width:100%;height:auto;aspect-ratio:95/68}}
 @media print{body{background:#fff}.bar,.tools{display:none}.cards{padding:0;gap:0}}
 """;
 }

@@ -119,10 +119,10 @@ public static class MomentsAdmin
                 Ui.Stat(ctx.T("moments.photos"), M.N(photos.Count(p => p.Approved)), M.Count(ctx, photos.Count(p => p.Featured), "moments.count.highlight."), href: Root + "photos"),
                 Ui.Stat(ctx.T("moments.admin.waiting"), M.N(pending.Count), ctx.T(pending.Count > 0 ? "moments.admin.lookNow" : "moments.admin.allDone"), pending.Count > 0 ? UiTone.Warning : UiTone.Success, Root + "review"),
                 Ui.Stat(ctx.T("moments.admin.signedIn"), ctx.T("moments.admin.xOfY", M.N(signedIn), M.N(guests.Count)), M.Count(ctx, guests.Sum(g => g.PeopleList.Count), "moments.count.person."), href: Root + "guests"),
-                Ui.Stat(ctx.T("moments.comments"), M.N(comments.Count(c => c.Visible)), ctx.T("moments.admin.hearts", M.N(hearts)), href: Root + "comments")),
+                Ui.Stat(ctx.T("moments.comments"), M.N(comments.Count(c => c.Visible)), M.Count(ctx, hearts, "moments.count.heart."), href: Root + "comments")),
             pending.Count == 0 ? null : Ui.Card(ctx.T("moments.admin.waiting"),
                 Ui.Grid(150, pending.Take(8).Select(p => (UiNode?)Ui.Stack(Ui.Img(Thumb(p.Id), p.FileName, 0), Ui.Muted(MomentsPublic.AuthorName(ctx, p.GuestId, byGuest)))).ToArray()),
-                Ui.Inline(Ui.Button(ctx.T("moments.admin.reviewAll", M.N(pending.Count)), Root + "review", UiButtonKind.Primary, "ti-checks"))),
+                Ui.Inline(Ui.Button(M.Count(ctx, pending.Count, "moments.admin.reviewAll."), Root + "review", UiButtonKind.Primary, "ti-checks"))),
             comments.Count == 0 ? null : Ui.Card(ctx.T("moments.admin.latestComments"),
                 Ui.Table(new[] { Ui.Column(ctx.T("moments.col.from")), Ui.Column(ctx.T("moments.comment")), NotOnPhone(Ui.Column(ctx.T("moments.col.when"))) },
                     comments.Take(5).Select(c => Ui.Row(MomentsPublic.AuthorName(ctx, c.GuestId, byGuest), Ui.Link(Short(c.Text, 80), B + "/foto/" + c.PhotoId, newTab: true), M.Ago(ctx, c.Created)))),
@@ -186,7 +186,7 @@ public static class MomentsAdmin
                     MomentsPublic.AuthorName(ctx, p.GuestId, guests),
                     AlbumOf(p) is { Length: > 0 } an ? an : "–",
                     M.Taken(ctx, p.Taken),
-                    (hearts.TryGetValue(p.Id, out var h) ? h.Count : 0) + " ♥ · " + ctx.T("moments.photos.comments", M.N(comments.TryGetValue(p.Id, out var c) ? c : 0)),
+                    M.Count(ctx, hearts.TryGetValue(p.Id, out var h) ? h.Count : 0, "moments.count.heart.") + " · " + M.Count(ctx, comments.TryGetValue(p.Id, out var c) ? c : 0, "moments.count.comment."),
                     StatusBadge(ctx, p),
                     Ui.Inline(
                         p.Approved ? Act(ctx.T("moments.hide"), Do("hide", p.Id), icon: "ti-eye-off") : Act(ctx.T("moments.approve"), Do("approve", p.Id), UiButtonKind.Primary, icon: "ti-check"),
@@ -315,7 +315,7 @@ public static class MomentsAdmin
         var guests = (await store.GuestsAsync(ct)).ToDictionary(g => g.Id);
         var tabs = new (string Key, string Label, Func<Comment, bool> Fits)[]
         {
-            ("", ctx.T("moments.tab.all"), _ => true), ("wartet", ctx.T("moments.admin.waiting"), x => x.Status == MomentsStore.Pending), ("ausgeblendet", ctx.T("moments.tab.hidden"), x => x.Status == MomentsStore.Hidden)
+            ("", ctx.T("moments.tab.all"), _ => true), ("wartet", ctx.T("moments.tab.waiting"), x => x.Status == MomentsStore.Pending), ("ausgeblendet", ctx.T("moments.tab.hidden"), x => x.Status == MomentsStore.Hidden)
         };
         var tab = tabs.FirstOrDefault(t => t.Key == status) is { Label: not null } found ? found : tabs[0];
         return PluginResult.Page(Ui.Stack(
@@ -453,7 +453,7 @@ public static class MomentsAdmin
                     loose.Count == 0 ? null : Ui.Card(ctx.T("moments.album.loose") + " (" + loose.Count + ")",
                         Ui.Muted(ctx.T("moments.album.looseNote")),
                         Ui.Inline(
-                            Act(ctx.T("moments.album.adoptAll", M.N(loose.Count)), new Dictionary<string, string> { ["action"] = "adopt", ["who"] = "" }, icon: "ti-arrow-bar-to-down"),
+                            Act(M.Count(ctx, loose.Count, "moments.album.adoptAll."), new Dictionary<string, string> { ["action"] = "adopt", ["who"] = "" }, icon: "ti-arrow-bar-to-down"),
                             loose.Any(p => p.GuestId > 0) && loose.Any(p => p.GuestId == 0)
                                 ? Act(ctx.T("moments.album.adoptGuests"), new Dictionary<string, string> { ["action"] = "adopt", ["who"] = "gaeste" }, icon: "ti-users") : null,
                             loose.Any(p => p.GuestId > 0) && loose.Any(p => p.GuestId == 0)
@@ -487,9 +487,9 @@ public static class MomentsAdmin
                 if (name.Length == 0 || known.Contains(name)) continue;
                 var login = parts.Length > 3 ? Passwords.CleanLogin(parts[3]) : "";
                 var password = parts.Length > 4 ? parts[4] : "";
-                if (login is null) { skipped.Add(name + " (" + ctx.T("moments.login.user") + ")"); continue; }
+                if (login is null) { skipped.Add(name + " (" + ctx.T("moments.bulk.userInvalid") + ")"); continue; }
                 if (login.Length > 0 && logins.Contains(login)) { skipped.Add(name + " (" + ctx.T("moments.bulk.userTaken") + ")"); continue; }
-                if (login.Length > 0 && password.Length is < Passwords.MinLength or > Passwords.MaxLength) { skipped.Add(name + " (" + ctx.T("moments.bulk.passwordShort") + ")"); continue; }
+                if (login.Length > 0 && password.Length is < Passwords.MinLength or > Passwords.MaxLength) { skipped.Add(name + " (" + ctx.T("moments.bulk.passwordLength") + ")"); continue; }
                 var people = parts.Length > 1 && parts[1].Length > 0 ? parts[1] : name;
                 var id = await store.SaveGuestAsync(0, name, M.Clip(string.Join(", ", MomentsStore.SplitPeople(people)), 400), parts.Length > 2 ? M.Line(parts[2], 60) : "", "", true, format, ct);
                 if (login.Length > 0)
@@ -588,23 +588,25 @@ public static class MomentsAdmin
                     var extra = new Dictionary<string, object?> { ["login"] = login };
                     if (login.Length == 0) extra["password"] = "";
                     else if (password.Length > 0) extra["password"] = Passwords.Hash(password);
-                    // a changed code or a changed password ends every sign-in made so far — as "Neuer Code" does (a new account at the next sign-in)
-                    var signOut = !isNew && g!.MemberId > 0 && (codeChanged || (password.Length > 0 && g.PasswordHash.Length > 0) || (login.Length == 0 && g.HasPassword && mode == MomentsSettings.ModePassword));
+                    // a changed code or a changed password ends every sign-in made so far — as "Neuer Code" does (a new account at the next sign-in);
+                    // so does blocking the household: its account would still open the site's members-only pages and menu entries
+                    // (also a household blocked before 1.11, whose account was never dropped)
+                    var blocked = !isNew && !(ctx.Request.F("active") is "true" or "on" or "1");
+                    var signOut = !isNew && g!.MemberId > 0 && (codeChanged || blocked || (password.Length > 0 && g.PasswordHash.Length > 0) || (login.Length == 0 && g.HasPassword && mode == MomentsSettings.ModePassword));
                     if (codeChanged) extra["code"] = code;
-                    if (signOut) { extra["member_id"] = 0; extra["account"] = ""; }
                     await store.Guests.UpdateAsync(id, extra, ct);
-                    if (signOut) await ctx.Members.DeleteAsync(g!.MemberId, ct);
+                    if (signOut) await store.DropAccountAsync(ctx.Members, g!, ct);
                     return PluginResult.Redirect(Root + "guests/" + id, ctx.T(isNew ? "moments.guest.created" : signOut ? "moments.guest.savedSignedOut" : "moments.saved"));
                 }
                 case "newcode" when g is not null:
                     // a new code AND a new account: every phone signed in with the old one is out; the household signs in again with the new code
-                    await store.Guests.UpdateAsync(g.Id, new Dictionary<string, object?> { ["code"] = await store.NewCodeAsync(MomentsSettings.CodeFormat(ctx), ct), ["member_id"] = 0, ["account"] = "" }, ct);
-                    if (g.MemberId > 0) await ctx.Members.DeleteAsync(g.MemberId, ct);
+                    await store.Guests.UpdateAsync(g.Id, new Dictionary<string, object?> { ["code"] = await store.NewCodeAsync(MomentsSettings.CodeFormat(ctx), ct) }, ct);
+                    await store.DropAccountAsync(ctx.Members, g, ct);
                     return PluginResult.Redirect(Root + "guests/" + g.Id, ctx.T("moments.guest.newCodeDone"));
                 case "delete" or "deleteall" when g is not null:
                     await store.EraseGuestAsync(ctx.Files, g.Id, ctx.Request.Action == "deleteall", ct);
+                    await store.DropAccountAsync(ctx.Members, g, ct);
                     await store.Guests.DeleteAsync(g.Id, ct);
-                    if (g.MemberId > 0) await ctx.Members.DeleteAsync(g.MemberId, ct);
                     return PluginResult.Redirect(Root + "guests", ctx.T("moments.guest.removed", g.Name));
             }
         }
@@ -658,7 +660,7 @@ public static class MomentsAdmin
                         Ui.Muted(ctx.T("moments.guest.removeNote")),
                         Ui.Inline(
                             Act(ctx.T("moments.remove"), new Dictionary<string, string> { ["action"] = "delete" }, UiButtonKind.Danger, ctx.T("moments.guest.removeConfirm", g.Name), "ti-user-minus"),
-                            photos.Count > 0 ? Act(ctx.T("moments.guest.removeAll"), new Dictionary<string, string> { ["action"] = "deleteall" }, UiButtonKind.Danger, ctx.T("moments.guest.removeAllConfirm", g.Name, M.N(photos.Count)), "ti-trash") : null))
+                            photos.Count > 0 ? Act(ctx.T("moments.guest.removeAll"), new Dictionary<string, string> { ["action"] = "deleteall" }, UiButtonKind.Danger, ctx.T(photos.Count == 1 ? "moments.guest.removeAllConfirm.1" : "moments.guest.removeAllConfirm.n", g.Name, M.N(photos.Count)), "ti-trash") : null))
                 })
         ), g.Name);
     }

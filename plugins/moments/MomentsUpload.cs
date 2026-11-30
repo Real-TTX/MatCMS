@@ -57,7 +57,7 @@ public static class MomentsUpload
     private static string ScriptWords(IPluginContext ctx)
     {
         var o = new JsonObject();
-        foreach (var k in new[] { "left1", "leftN", "done1", "doneN", "pending", "thanks", "bad1", "badN", "format", "tooBig", "error", "failed", "offline", "vtooBig", "vformat" })
+        foreach (var k in new[] { "left1", "leftN", "done1", "doneN", "pending", "thanks", "bad1", "badN", "format", "tooBig", "error", "failed", "offline", "unsure", "vtooBig", "vformat" })
             o[k] = ctx.T("moments.upjs." + k);
         return o.ToJsonString();
     }
@@ -100,6 +100,52 @@ public static class MomentsUpload
         return new Result(null, pending, saved);
     }
 
+    /// <summary>The meta row of the once-over below: the id of the last photo done, "done" at the end.</summary>
+    private const string RescrubMark = "strip.v2";
+
+    /// <summary>
+    /// 1.11, once per site, a hundred photos per run of the job: the originals stored before it get what new uploads get now — the location taken out
+    /// of the pictures INSIDE a JPEG (MPF) and out of PNG and WebP. Same file name, same row; only bytes that changed are written back.
+    /// </summary>
+    public static async Task RescrubAsync(IPluginContext ctx)
+    {
+        var store = new MomentsStore(ctx.Data);
+        var mark = await store.Meta.FindAsync(DataQuery.Everything.Eq("name", RescrubMark), default);
+        var from = mark?.Text("value") ?? "0";
+        if (from == "done") return;
+        long.TryParse(from, NumberStyles.None, CultureInfo.InvariantCulture, out var after);
+        var batch = await store.Photos.QueryAsync(DataQuery.Everything.Where("id", DataOp.Gt, after).OrderBy("id").Page(0, 100), default);
+        var cleaned = 0;
+        foreach (var row in batch)
+        {
+            var file = row.Text("file");
+            var ext = Path.GetExtension(file).ToLowerInvariant();
+            if (row.Text("kind") == MomentsVideo.Kind || !file.StartsWith("p/", StringComparison.Ordinal) || ext is not (".jpg" or ".png" or ".webp")) continue;
+            try
+            {
+                byte[] bytes;
+                await using (var s = await ctx.Files.OpenAsync(file, default))
+                {
+                    if (s is null || s.CanSeek && s.Length > 64L * 1024 * 1024) continue;
+                    using var ms = new MemoryStream();
+                    await s.CopyToAsync(ms);
+                    bytes = ms.ToArray();
+                }
+                var clean = ext == ".jpg" ? (MomentsImage.StripLocation(bytes) ? bytes : null)
+                    : MomentsImage.WithoutMetadata(bytes, ext) is { } stripped && stripped.Length != bytes.Length ? stripped : null;
+                // deleted meanwhile (by its guest or the hosts): never write the file back — it would lie on the disk without a row, in every backup
+                if (clean is null || await store.Photos.GetAsync(row.Id, default) is null) continue;
+                using (var ms = new MemoryStream(clean)) await ctx.Files.SaveAsync(file, ms, default);
+                cleaned++;
+            }
+            catch (Exception ex) { ctx.Log("Standort aus Foto " + row.Id + " nicht entfernt: " + ex.Message); }
+        }
+        var value = batch.Count < 100 ? "done" : batch[^1].Id.ToString(CultureInfo.InvariantCulture);
+        if (mark is null) await store.Meta.InsertAsync(new Dictionary<string, object?> { ["name"] = RescrubMark, ["value"] = value }, default);
+        else await store.Meta.UpdateAsync(mark.Id, new Dictionary<string, object?> { ["value"] = value }, default);
+        if (cleaned > 0) ctx.Log("Standortdaten aus " + cleaned + " vorhandenen Original(en) entfernt.");
+    }
+
     private static async Task<byte[]> ReadAsync(UploadedFile f, CancellationToken ct)
     {
         using var s = f.OpenRead();
@@ -137,7 +183,14 @@ public static class MomentsUpload
             taken = M.Local(mod).ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
         if (taken.Length == 0) taken = M.NowLocal;
 
+        // the location goes before anybody else can download the original — a JPEG's EXIF/XMP blanked in place, a PNG's or WebP's metadata chunks dropped
         if (orig is not null && origExt == ".jpg") MomentsImage.StripLocation(orig);
+        else if (orig is not null)
+        {
+            orig = MomentsImage.WithoutMetadata(orig, origExt);
+            // cannot be read chunk by chunk: not kept — the browser's view stands in (it has no metadata), without one it is refused
+            if (orig is null && viewBytes is null) return ctx.T("moments.upload.badType", label);
+        }
 
         var key = "p/" + Guid.NewGuid().ToString("N");
         string Save(byte[] bytes, string suffix) => key + suffix + MomentsImage.Sniff(bytes);

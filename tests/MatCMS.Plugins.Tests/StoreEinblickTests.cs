@@ -206,7 +206,7 @@ public class StoreEinblickTests : IClassFixture<AppFactory>
         Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(fromScript, "href=\"/store-einblick/bild/leserstimmen/\\d+\" data-lightbox").Count);
         Assert.Contains("<dt>Art</dt><dd>Native · Plugin-API 2</dd>", WebUtility.HtmlDecode(fromScript));
         Assert.Contains("Native Plugins erlauben", WebUtility.HtmlDecode(fromScript));
-        Assert.Contains("<a href=\"https://matthix.de/\" rel=\"noopener\" target=\"_blank\">MATTHIX</a>", fromScript);
+        Assert.Contains("<a href=\"https://matthix.de/\" rel=\"noopener noreferrer\" target=\"_blank\">MATTHIX</a>", fromScript);
         Assert.Contains("<strong>B&#246;se</strong>", fromScript);
         Assert.DoesNotContain("javascript:", fromScript);
         Assert.DoesNotContain(stub.Url, fromScript);                                     // the visitor's browser never talks to the cloud
@@ -264,11 +264,23 @@ public class StoreEinblickTests : IClassFixture<AppFactory>
     [Fact]
     public async Task The_official_MatCMS_Store_is_read_at_its_own_addresses()
     {
-        using var stub = new CatalogStub { Body = Catalog };
+        // The MatCMS Store nests a template's look under "look" (and names the header colour "headerBackground"); a cloud sends it flat.
+        var official = JsonNode.Parse(Catalog)!.AsObject();
+        official["templates"] = new JsonArray(new JsonObject
+        {
+            ["key"] = "gruene-wiese", ["name"] = "Grüne Wiese", ["summary"] = "Frisch.", ["accentColor"] = "#22aa77",
+            ["look"] = new JsonObject { ["accent"] = "#22aa77", ["headerBackground"] = "#0b3d2e", ["headingFont"] = "Inter", ["buttonRadius"] = "8" }
+        });
+        using var stub = new CatalogStub { Body = official.ToJsonString() };
         await PageWithBlockAsync("store-official");
         await InstallAsync(Script, stub.Url, source: "matcms");
         var html = WebUtility.HtmlDecode(Section(await _app.Browser().GetStringAsync("/store-official")));
         Assert.Contains("Leserstimmen", html);
+        Assert.Contains("--ta:#22aa77;", html);                                   // not the grey of a template without colours
+        Assert.Contains("--thb:#0b3d2e;", html);
+        Assert.Contains("--tr:4px;--tf:'Inter',sans-serif", html);
+        Assert.Contains("ohne „Native Plugins erlauben“", html);                  // the store's native plugins are signed
+        Assert.DoesNotContain("läuft nur, wo „Native Plugins erlauben“", html);
         Assert.Equal(HttpStatusCode.OK, (await _app.Browser().GetAsync("/store-einblick/bild/leserstimmen/8")).StatusCode);
         Assert.True(stub.OfficialRequests >= 2);    // catalogue and picture both at /store/api/…, never at a cloud's /api/public/store
     }

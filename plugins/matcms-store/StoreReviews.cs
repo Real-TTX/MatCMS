@@ -41,21 +41,33 @@ internal static class StoreReviews
     }
 
     /// <summary>Average (one decimal) and count of an entry's visible reviews; (0, 0) when there are none or reviews are off.</summary>
-    public static async Task<(double Average, int Count)> RatingAsync(IPluginContext ctx, long itemId, CancellationToken ct)
+    public static async Task<(double Average, int Count)> RatingAsync(IPluginContext ctx, long itemId, CancellationToken ct) =>
+        Enabled(ctx) ? Rating(await OfItemAsync(ctx, itemId, all: false, ct)) : (0, 0);
+
+    /// <summary>Average (one decimal) and count of a list of visible reviews.</summary>
+    public static (double Average, int Count) Rating(IReadOnlyCollection<Review> visible) =>
+        visible.Count == 0 ? (0, 0) : (Math.Round(visible.Average(r => r.Stars), 1), visible.Count);
+
+    /// <summary>The rating of every entry that has visible reviews — one query for the whole catalogue; empty when reviews are off.</summary>
+    public static async Task<Dictionary<long, (double Average, int Count)>> RatingsAsync(IPluginContext ctx, CancellationToken ct)
     {
-        if (!Enabled(ctx)) return (0, 0);
-        var list = await OfItemAsync(ctx, itemId, all: false, ct);
-        return list.Count == 0 ? (0, 0) : (Math.Round(list.Average(r => r.Stars), 1), list.Count);
+        if (!Enabled(ctx)) return new();
+        return (await Table(ctx).QueryAsync(DataQuery.Everything.Eq("status", Visible), ct)).Select(R).GroupBy(r => r.ItemId)
+            .ToDictionary(g => g.Key, g => Rating(g.ToList()));
     }
 
     public static string Stars(double value) =>
         new string('★', (int)Math.Round(value, MidpointRounding.AwayFromZero)) + new string('☆', 5 - (int)Math.Round(value, MidpointRounding.AwayFromZero));
 
-    private static string Avg(double v) => v.ToString("0.0", CultureInfo.InvariantCulture).Replace('.', ',');
+    private static string Avg(IPluginContext ctx, double v)
+    {
+        var s = v.ToString("0.0", CultureInfo.InvariantCulture);
+        return StoreText.IsEnglish(ctx.Locale) ? s : s.Replace('.', ',');
+    }
 
     /// <summary>"★★★★☆ 4,2 (12)" — for a card and the catalogue page; empty without reviews.</summary>
     public static string Summary(IPluginContext ctx, (double Average, int Count) r) => r.Count == 0 ? ""
-        : $"<span class=\"mst-stars\" title=\"{E(ctx.T("store.rev.average", Avg(r.Average), r.Count))}\">{Stars(r.Average)} <span>{Avg(r.Average)} ({r.Count})</span></span>";
+        : $"<span class=\"mst-stars\" title=\"{E(ctx.T("store.rev.average", Avg(ctx, r.Average), r.Count))}\">{Stars(r.Average)} <span>{Avg(ctx, r.Average)} ({r.Count})</span></span>";
 
     /// <summary>What the last review action did — shown at the TOP of the entry page (a plugin's redirect cannot carry a #fragment, so the page opens at
     /// its top and the answer has to be seen there).</summary>
@@ -72,19 +84,22 @@ internal static class StoreReviews
     // ---- the entry's public page --------------------------------------------------------------------------------------
 
     /// <summary>The reviews section of an entry's page: the average, the visitor's own form (or the way to sign in), the reviews with answers and a report button.</summary>
-    public static async Task<string> SectionAsync(IPluginContext ctx, Item item, Publisher? pub, CancellationToken ct)
+    /// <param name="list">The entry's visible reviews, when the caller has read them already (the page reads them once for its rating, too).</param>
+    public static async Task<string> SectionAsync(IPluginContext ctx, Item item, Publisher? pub, CancellationToken ct, IReadOnlyList<Review>? list = null)
     {
         if (!Enabled(ctx)) return "";
-        var list = await OfItemAsync(ctx, item.Id, all: false, ct);
+        list ??= await OfItemAsync(ctx, item.Id, all: false, ct);
         var sb = new StringBuilder("<section class=\"mst-reviews\" id=\"bewertungen\"><h2>").Append(E(ctx.T("store.rev.title"))).Append("</h2>");
-        if (list.Count > 0) sb.Append("<p>").Append(Summary(ctx, (Math.Round(list.Average(r => r.Stars), 1), list.Count))).Append("</p>");
+        if (list.Count > 0) sb.Append("<p>").Append(Summary(ctx, Rating(list))).Append("</p>");
 
-        var here = StoreUrls.Item(item.Key);
+        // Back to this page in the visitor's language after signing in (Localize only rewrites the page's own links).
+        var here = Prefix(ctx) + StoreUrls.Item(item.Key);
         if (ctx.Member is not { } m)
             sb.Append("<p><a class=\"btn btn-outline\" href=\"").Append(E(MemberPaths.SignIn + "?returnUrl=" + Uri.EscapeDataString(here))).Append("\">")
               .Append(E(ctx.T("store.rev.signIn"))).Append("</a></p>");
         else if (pub is not null && pub.MemberId == m.Id)
-            sb.Append("<p class=\"mst-hint\">").Append(E(ctx.T("store.rev.ownEntry"))).Append("</p>");
+            sb.Append("<p class=\"mst-hint\">").Append(E(ctx.T("store.rev.ownEntry"))).Append(" <a href=\"").Append(E(StoreUrls.AccountItem(item.Key))).Append("\">")
+              .Append(E(ctx.T("store.rev.toAccount"))).Append("</a></p>");
         else
         {
             var mine = (await Table(ctx).FindAsync(DataQuery.Everything.Eq("item_id", item.Id).Eq("member_id", m.Id), ct)) is { } row ? R(row) : null;
@@ -94,14 +109,14 @@ internal static class StoreReviews
                 sb.Append("<input type=\"radio\" name=\"stars\" id=\"st-star-").Append(s).Append("\" value=\"").Append(s).Append('"')
                   .Append((mine?.Stars ?? 0) == s ? " checked" : "").Append(s == 5 ? " required" : "").Append("><label for=\"st-star-").Append(s)
                   .Append("\" title=\"").Append(E(ctx.T("store.rev.starsN", s))).Append("\">★</label>");
-            sb.Append("</fieldset><label for=\"st-rev-name\">").Append(E(ctx.T("store.rev.name"))).Append("</label><input id=\"st-rev-name\" name=\"name\" maxlength=\"")
-              .Append(MaxName).Append("\" required value=\"").Append(E(mine?.Name ?? StoreText.Cut(m.DisplayName.Length > 0 ? m.DisplayName : m.Username, MaxName))).Append("\">")
+            sb.Append("</fieldset><label for=\"st-rev-name\">").Append(E(ctx.T("store.rev.name"))).Append("</label><input type=\"text\" id=\"st-rev-name\" name=\"name\" maxlength=\"")
+              .Append(MaxName).Append("\" required value=\"").Append(E(mine?.Name ?? StoreText.Cut(m.DisplayName, MaxName))).Append("\">")
               .Append("<p class=\"mst-hint\">").Append(E(ctx.T("store.rev.nameHint"))).Append("</p>")
               .Append("<label for=\"st-rev-text\">").Append(E(ctx.T("store.rev.text"))).Append("</label><textarea id=\"st-rev-text\" name=\"text\" rows=\"4\" maxlength=\"")
               .Append(MaxText).Append("\">").Append(E(mine?.Text ?? "")).Append("</textarea><div class=\"mst-actions\"><button class=\"btn\" type=\"submit\" name=\"action\" value=\"save\">")
               .Append(E(ctx.T("store.rev.send"))).Append("</button>");
             if (mine is not null)
-                sb.Append("<button class=\"btn btn-outline\" type=\"submit\" name=\"action\" value=\"delete\" formnovalidate>").Append(E(ctx.T("store.rev.delete"))).Append("</button>");
+                sb.Append(StoreHtml.ConfirmDelete(ctx, ctx.T("store.rev.delete"), "<button class=\"btn\" type=\"submit\" name=\"action\" value=\"delete\" formnovalidate>"));
             sb.Append("</div></form>");
         }
 
@@ -110,7 +125,7 @@ internal static class StoreReviews
         {
             sb.Append("<article class=\"mst-review\"><div class=\"mst-review-head\"><span class=\"mst-stars\" title=\"").Append(E(ctx.T("store.rev.starsN", r.Stars))).Append("\">")
               .Append(Stars(r.Stars)).Append("</span> <strong>").Append(E(r.Name.Length > 0 ? r.Name : ctx.T("store.rev.anonymous"))).Append("</strong> <span class=\"mst-by\">")
-              .Append(E(Day(r.Updated ?? r.Created))).Append("</span></div>");
+              .Append(E(Day(ctx, r.Updated ?? r.Created))).Append("</span></div>");
             foreach (var para in r.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) sb.Append("<p>").Append(E(para)).Append("</p>");
             if (r.Answer.Length > 0)
             {
@@ -193,7 +208,7 @@ internal static class StoreReviews
         foreach (var r in list)
         {
             sb.Append("<div class=\"mst-review\"><div class=\"mst-review-head\"><span class=\"mst-stars\">").Append(Stars(r.Stars)).Append("</span> <strong>")
-              .Append(E(r.Name)).Append("</strong> <span class=\"mst-by\">").Append(E(Day(r.Updated ?? r.Created))).Append("</span></div><p>").Append(E(r.Text)).Append("</p>")
+              .Append(E(r.Name)).Append("</strong> <span class=\"mst-by\">").Append(E(Day(ctx, r.Updated ?? r.Created))).Append("</span></div><p>").Append(E(r.Text)).Append("</p>")
               .Append("<form method=\"post\" class=\"mst-form\">").Append(ctx.Antiforgery).Append("<input type=\"hidden\" name=\"action\" value=\"answer\"><input type=\"hidden\" name=\"id\" value=\"")
               .Append(r.Id.ToString(CultureInfo.InvariantCulture)).Append("\"><label for=\"st-ans-").Append(r.Id).Append("\">").Append(E(ctx.T("store.rev.answer"))).Append("</label><textarea id=\"st-ans-")
               .Append(r.Id).Append("\" name=\"answer\" rows=\"3\" maxlength=\"").Append(MaxText).Append("\">").Append(E(r.Answer)).Append("</textarea><div class=\"mst-actions\"><button class=\"btn btn-outline\" type=\"submit\">")
@@ -229,7 +244,9 @@ internal static class StoreReviews
                 case "hide": await Table(ctx).UpdateAsync(target.Id, new Dictionary<string, object?> { ["status"] = Hidden }, ct); break;
                 case "show": await Table(ctx).UpdateAsync(target.Id, new Dictionary<string, object?> { ["status"] = Visible, ["reported"] = 0L }, ct); break;
                 case "dismiss": await Table(ctx).UpdateAsync(target.Id, new Dictionary<string, object?> { ["reported"] = 0L }, ct); break;
-                case "delete": await Table(ctx).DeleteAsync(target.Id, ct); break;
+                case "delete":
+                    await Table(ctx).DeleteAsync(target.Id, ct);
+                    return PluginResult.Redirect(url, ctx.T("store.ok.deleted"));
             }
             return PluginResult.Redirect(url, ctx.T("store.ok.saved"));
         }
@@ -246,29 +263,41 @@ internal static class StoreReviews
                 item is null ? (UiNode)Ui.Muted("?") : Ui.Link(item.Name, StoreUrls.Item(item.Key) + "#bewertungen", newTab: true),
                 Ui.Inline(r.Status == Hidden ? Ui.Badge(ctx.T("store.rev.hidden"), UiTone.Default) : Ui.Badge(ctx.T("store.rev.visible"), UiTone.Success),
                     r.Reported > 0 && r.Status == Visible ? Ui.Badge(ctx.T("store.rev.reportedN", r.Reported), UiTone.Error) : null),
-                (r.Updated ?? r.Created)?.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture) ?? "–",
+                StoreHtml.When(ctx, r.Updated ?? r.Created),
                 Ui.Inline(
                     r.Status == Hidden ? Ui.Action(ctx.T("store.rev.show"), "show", id) with { WithLabel = true }
                                        : Ui.Action(ctx.T("store.rev.hide"), "hide", id) with { WithLabel = true },
                     r.Reported > 0 && r.Status == Visible ? Ui.Action(ctx.T("store.rev.dismiss"), "dismiss", id) with { WithLabel = true } : null,
-                    Ui.Action(ctx.T("store.rev.delete"), "delete", id, UiButtonKind.Danger, ctx.T("store.rev.confirmDelete")))));
+                    Ui.Action(ctx.T("store.rev.delete"), "delete", id, UiButtonKind.Danger, ctx.T("store.rev.confirmDelete")))) with
+                { Tags = r.Status == Hidden ? Hidden : r.Reported > 0 ? Visible + " reported" : Visible });
         }
         return PluginResult.Page(Ui.Table(new[] { Ui.Column(ctx.T("store.rev.col.review")), Ui.Column(ctx.T("store.col.item")), Ui.Column(ctx.T("store.col.status")),
                 Ui.Column(ctx.T("store.col.submitted")), Ui.Column("", actions: true) },
-            rows, ctx.T("store.admin.search"), emptyText: ctx.T("store.rev.none")), ctx.T("store.rev.title"));
+            rows, ctx.T("store.admin.search"), emptyText: ctx.T("store.rev.none")) with
+        {
+            Filter = Ui.ListFilter(ctx.T("store.admin.filter"), ("reported", ctx.T("store.rev.filterReported")), (Visible, ctx.T("store.rev.visible")), (Hidden, ctx.T("store.rev.hidden")))
+        }, ctx.T("store.rev.title"));
     }
 
     // ---- accounts -----------------------------------------------------------------------------------------------------
 
     private static long MemberOf(JsonNode? payload) => payload?["id"] is JsonValue v && v.TryGetValue<long>(out var id) ? id : 0;
 
-    /// <summary>An account is deleted: its reviews go with it.</summary>
+    /// <summary>
+    /// An account is deleted: its reviews go with it. Its publisher profile loses what the person wrote about themselves (website, about) and is
+    /// blocked — its page and entries leave the store, as they would if the operator blocked it. The row stays (an entry needs its publisher;
+    /// the operator can tie it to another account under Herausgeber and unblock it).
+    /// </summary>
     public static async Task EraseAsync(IPluginContext ctx, JsonNode? payload)
     {
-        if (MemberOf(payload) is > 0 and var id) await Table(ctx).DeleteWhereAsync(DataQuery.Everything.Eq("member_id", id));
+        if (MemberOf(payload) is not (> 0 and var id)) return;
+        await Table(ctx).DeleteWhereAsync(DataQuery.Everything.Eq("member_id", id));
+        var db = new StoreDb(ctx.Data);
+        if (await db.PublisherOfMemberAsync(id, CancellationToken.None) is { } pub)
+            await db.Publishers.UpdateAsync(pub.Id, new Dictionary<string, object?> { ["blocked"] = true, ["website"] = "", ["about"] = "" });
     }
 
-    /// <summary>An account's data export: its reviews, as written.</summary>
+    /// <summary>An account's data export: its reviews as written, and — for a publisher — the profile and the entries.</summary>
     public static async Task<JsonNode?> ExportAsync(IPluginContext ctx, JsonNode? payload, CancellationToken ct)
     {
         if (MemberOf(payload) is not (> 0 and var id)) return null;
@@ -280,6 +309,19 @@ internal static class StoreReviews
                 ["entry"] = (await db.ItemAsync(r.ItemId, ct))?.Key ?? "", ["name"] = r.Name, ["stars"] = r.Stars, ["text"] = r.Text,
                 ["created"] = r.Created?.ToString("O", CultureInfo.InvariantCulture) ?? ""
             });
-        return arr.Count == 0 ? null : new JsonObject { ["plugin"] = "matcms-store", ["data"] = new JsonObject { ["reviews"] = arr } };
+        var data = new JsonObject();
+        if (arr.Count > 0) data["reviews"] = arr;
+        if (await db.PublisherOfMemberAsync(id, ct) is { } pub)
+        {
+            var entries = new JsonArray();
+            foreach (var item in await db.ItemsOfPublisherAsync(pub.Id, ct))
+                entries.Add(new JsonObject { ["key"] = item.Key, ["name"] = item.Name, ["status"] = item.Status, ["latestVersion"] = item.LatestVersion });
+            data["publisher"] = new JsonObject
+            {
+                ["name"] = pub.Name, ["slug"] = pub.Slug, ["website"] = pub.Website, ["about"] = pub.About,
+                ["created"] = pub.Created?.ToString("O", CultureInfo.InvariantCulture) ?? "", ["entries"] = entries
+            };
+        }
+        return data.Count == 0 ? null : new JsonObject { ["plugin"] = "matcms-store", ["data"] = data };
     }
 }

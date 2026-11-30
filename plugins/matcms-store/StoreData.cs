@@ -149,9 +149,18 @@ internal sealed class StoreDb
 
     public async Task<PackageVersion?> VersionAsync(long id, CancellationToken ct) => await Versions.GetAsync(id, ct) is { } r ? V(r) : null;
 
+    /// <summary>One version of an item by its number (the unique index), or null.</summary>
+    public async Task<PackageVersion?> VersionOfAsync(long itemId, string version, CancellationToken ct) =>
+        await Versions.FindAsync(DataQuery.Everything.Eq("item_id", itemId).Eq("version", version), ct) is { } r ? V(r) : null;
+
+    /// <summary>The public versions (published and withdrawn) of every item, newest first — one query for a whole catalogue.</summary>
+    public async Task<ILookup<long, PackageVersion>> PublicVersionsAsync(CancellationToken ct) =>
+        (await Versions.QueryAsync(DataQuery.Everything.Where("status", DataOp.In, new[] { VersionStatus.Published, VersionStatus.Withdrawn }), ct)).Select(V)
+            .OrderByDescending(v => StoreText.VersionKey(v.Version), StringComparer.Ordinal).ToLookup(v => v.ItemId);
+
     public async Task<IReadOnlyList<PackageVersion>> VersionsOfAsync(long itemId, CancellationToken ct) =>
         (await Versions.QueryAsync(DataQuery.Everything.Eq("item_id", itemId).OrderBy("created", descending: true), ct)).Select(V)
-            .OrderByDescending(v => StoreText.VersionKey(v.Version)).ToList();
+            .OrderByDescending(v => StoreText.VersionKey(v.Version), StringComparer.Ordinal).ToList();
 
     public async Task<IReadOnlyList<PackageVersion>> VersionsInStatusAsync(string status, CancellationToken ct) =>
         (await Versions.QueryAsync(DataQuery.Everything.Eq("status", status).OrderBy("created"), ct)).Select(V).ToList();
@@ -161,6 +170,14 @@ internal sealed class StoreDb
     /// <summary>The newest published version of an item, or null.</summary>
     public async Task<PackageVersion?> LatestPublishedAsync(long itemId, CancellationToken ct) =>
         (await VersionsOfAsync(itemId, ct)).FirstOrDefault(v => v.Status == VersionStatus.Published);
+
+    /// <summary>Takes a published version out of the store with the reason sites and visitors see beside it (admin and the <c>version.withdraw</c>
+    /// operation alike). The entry follows: its latest version is the newest one still published, or it is no longer public.</summary>
+    public static async Task WithdrawVersionAsync(StoreDb db, PackageVersion v, string reason, CancellationToken ct)
+    {
+        await db.Versions.UpdateAsync(v.Id, new Dictionary<string, object?> { ["status"] = VersionStatus.Withdrawn, ["reason"] = reason }, ct);
+        await db.RefreshItemAsync(v.ItemId, ct);
+    }
 
     /// <summary>After a version changed state: the item's latest version, kind and public state follow its published versions.</summary>
     public async Task RefreshItemAsync(long itemId, CancellationToken ct)
@@ -174,14 +191,18 @@ internal sealed class StoreDb
         }, ct);
     }
 
+    /// <summary>The key of the download marks: random, in memory only. A plain hash of day, version and address could be reversed by trying every
+    /// IPv4 address; keyed, a mark says nothing to anybody who has the table. A restart takes a new key — at worst one more count that day.</summary>
+    private static readonly byte[] MarkKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+
     /// <summary>
-    /// Counts one delivery of a package — once per address, version and day. True when it counted. The mark is a hash of the three with the
-    /// day in it, so it cannot be followed from one day to the next.
+    /// Counts one delivery of a package — once per address, version and day. True when it counted. The mark is a keyed hash of the three with the
+    /// day in it, so it cannot be followed from one day to the next nor turned back into the address.
     /// </summary>
     public async Task<bool> CountDownloadAsync(PackageVersion version, string clientIp, CancellationToken ct)
     {
         var day = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var mark = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+        var mark = Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData(MarkKey,
             System.Text.Encoding.UTF8.GetBytes(day + "|" + version.Id.ToString(CultureInfo.InvariantCulture) + "|" + clientIp)));
         if (await DownloadMarks.FindByAsync("mark", mark, ct) is not null) return false;
         try { await DownloadMarks.InsertAsync(new Dictionary<string, object?> { ["mark"] = mark, ["day"] = day }, ct); }
@@ -202,4 +223,8 @@ internal sealed class StoreDb
         (await Pictures.QueryAsync(DataQuery.Everything.Eq("item_id", itemId).OrderBy("sort").OrderBy("id"), ct)).Select(Pic).ToList();
 
     public async Task<Picture?> PictureAsync(long id, CancellationToken ct) => await Pictures.GetAsync(id, ct) is { } r ? Pic(r) : null;
+
+    /// <summary>The pictures of every item, in their order — one query instead of one per item (the catalogue lists them all).</summary>
+    public async Task<ILookup<long, Picture>> AllPicturesAsync(CancellationToken ct) =>
+        (await Pictures.QueryAsync(DataQuery.Everything.OrderBy("sort").OrderBy("id"), ct)).Select(Pic).ToLookup(p => p.ItemId);
 }

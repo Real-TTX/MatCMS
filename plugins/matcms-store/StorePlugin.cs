@@ -79,31 +79,39 @@ public sealed class StorePlugin : IPlugin
     {
         var db = new StoreDb(ctx.Data);
         var list = new List<SitemapEntry> { new(StoreUrls.Home) };
-        foreach (var (item, pub, _) in await StorePages.PublicItemsAsync(db, "", "", "", ct)) list.Add(new SitemapEntry(StoreUrls.Item(item.Key), item.Updated));
-        foreach (var p in (await db.PublishersAsync(ct)).Where(p => !p.Blocked)) list.Add(new SitemapEntry(StoreUrls.Publisher(p.Slug)));
+        var items = await StorePages.PublicItemsAsync(db, "", "", "", ct);
+        foreach (var (item, _, _) in items) list.Add(new SitemapEntry(StoreUrls.Item(item.Key), item.Updated));
+        // Only publishers with something in the store: an empty profile page is not for search engines (it says noindex, too).
+        foreach (var slug in items.Where(x => x.Pub is not null).Select(x => x.Pub!.Slug).Distinct()) list.Add(new SitemapEntry(StoreUrls.Publisher(slug)));
         return list;
     }
 
     private static async Task<IEnumerable<LinkTarget>> LinksAsync(IPluginContext ctx, CancellationToken ct)
     {
-        var list = new List<LinkTarget> { new(StoreSettings.StoreTitle(ctx), StoreUrls.Home), new(ctx.T("store.account"), StoreUrls.Account) };
+        var list = new List<LinkTarget>
+        {
+            new(StoreSettings.StoreTitle(ctx), StoreUrls.Home), new(ctx.T("store.register"), StoreUrls.Register), new(ctx.T("store.account"), StoreUrls.Account)
+        };
         list.AddRange((await StorePages.PublicItemsAsync(new StoreDb(ctx.Data), "", "", "", ct)).Select(x => new LinkTarget(ctx.T("store.links.item", x.Item.Name), StoreUrls.Item(x.Item.Key))));
         return list;
     }
 
-    /// <summary>The site's search and the visitors' chat bot: published entries by name, key, text and keywords.</summary>
+    /// <summary>The site's search and the visitors' chat bot: published entries by name, key, text and keywords — in the searcher's language
+    /// (texts and address), when the payload names one.</summary>
     private static async Task<JsonNode?> SiteSearchAsync(IPluginContext ctx, JsonNode? payload, CancellationToken ct)
     {
         var q = payload?["q"]?.GetValue<string>()?.Trim() ?? "";
         var max = payload?["max"] is JsonValue m && m.TryGetValue<int>(out var n) ? Math.Clamp(n, 1, 20) : 5;
+        var locale = payload?["locale"] is JsonValue l && l.TryGetValue<string>(out var loc) ? loc : "";
         if (q.Length < 2) return null;
-        var hits = (await StorePages.PublicItemsAsync(new StoreDb(ctx.Data), StoreText.Cut(q, 80), "", "", ct)).Take(max).ToList();
+        var hits = (await StorePages.PublicItemsAsync(new StoreDb(ctx.Data), StoreText.Cut(q, 80), "", "", ct, locale)).Take(max).ToList();
         if (hits.Count == 0) return null;
+        var prefix = locale.Length > 0 ? ctx.Site.LocalePrefix(locale) : "";
         var items = new JsonArray();
         foreach (var (item, _, _) in hits)
             items.Add(new JsonObject
             {
-                ["title"] = item.Name, ["url"] = StoreUrls.Item(item.Key), ["kind"] = ctx.T("store.search.kind"),
+                ["title"] = item.Name, ["url"] = prefix + StoreUrls.Item(item.Key), ["kind"] = ctx.T("store.search.kind"),
                 ["text"] = StoreText.Cut(item.Summary.Length > 0 ? item.Summary : item.Description, 300), ["score"] = 1.0
             });
         return new JsonObject { ["items"] = items };

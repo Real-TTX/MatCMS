@@ -65,6 +65,18 @@ public sealed class StoreServerApp : IDisposable
         finally { _gate.Release(); }
     }
 
+    private HttpClient? _admin;
+
+    /// <summary>One signed-in operator for every test of the class: each sign-in counts against the site's login limit for the address.
+    /// </summary>
+    public async Task<HttpClient> AdminAsync()
+    {
+        if (_admin is not null) return _admin;
+        var admin = App.Browser();
+        await AppFactory.LoginAsync(admin);
+        return _admin = admin;
+    }
+
     public void Dispose() { Key.Dispose(); App.Dispose(); }
 }
 
@@ -160,8 +172,7 @@ public class MatcmsStoreTests : IClassFixture<StoreServerApp>
         Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync("/store/acme-hello")).StatusCode);
         Assert.DoesNotContain(JsonNode.Parse(await guest.GetStringAsync("/store/api/catalog"))!["plugins"]!.AsArray(), p => (string?)p!["key"] == "acme-hello");
 
-        var admin = _s.App.Browser();
-        await AppFactory.LoginAsync(admin);
+        var admin = await _s.AdminAsync();
         var queue = await admin.GetStringAsync("/admin/p/matcms-store/review");
         var vid = VersionIdIn(queue, "Hallo 1.0");
         var review = await admin.GetStringAsync("/admin/p/matcms-store/review/" + vid);
@@ -235,8 +246,7 @@ public class MatcmsStoreTests : IClassFixture<StoreServerApp>
         // the key is a template's now: a plugin under it is refused
         Assert.Matches("andere|another", await ErrorOfAsync(await UploadAsync(pub, Package(key, "2.0"))));
 
-        var admin = _s.App.Browser();
-        await AppFactory.LoginAsync(admin);
+        var admin = await _s.AdminAsync();
         var vid = VersionIdIn(await admin.GetStringAsync("/admin/p/matcms-store/review"), "Grüne Wiese 2 1.0");
         var sha = StoreSignature.Sha256Hex(template);
         Assert.Contains("sign template " + key + " 1.0 " + sha, await admin.GetStringAsync("/admin/p/matcms-store/review/" + vid));
@@ -268,8 +278,7 @@ public class MatcmsStoreTests : IClassFixture<StoreServerApp>
         var pub = await PublisherAsync(_s, "Review Labs", "labs@store.example");
         var package = Package("labs-rated", "1.0", "Bewertbar");
         Assert.Equal(HttpStatusCode.Redirect, (await UploadAsync(pub, package)).StatusCode);
-        var admin = _s.App.Browser();
-        await AppFactory.LoginAsync(admin);
+        var admin = await _s.AdminAsync();
         var vid = VersionIdIn(await admin.GetStringAsync("/admin/p/matcms-store/review"), "Bewertbar 1.0");
         var sig = StoreSignature.Sign(StoreSignature.Text("script", "labs-rated", "1.0", StoreSignature.Sha256Hex(package)), _s.Key);
         Assert.Equal(HttpStatusCode.Redirect, (await DecideAsync(admin, vid, "approve", _s.KeyId + ":" + sig)).StatusCode);
@@ -323,8 +332,7 @@ public class MatcmsStoreTests : IClassFixture<StoreServerApp>
         });
         Assert.Equal("/store/konto/eintrag/lingua-hello?ok=saved", save.Headers.Location?.OriginalString);
         Assert.Contains("value=\"Greeter\"", await pub.GetStringAsync("/store/konto/eintrag/lingua-hello"));
-        var admin = _s.App.Browser();
-        await AppFactory.LoginAsync(admin);
+        var admin = await _s.AdminAsync();
         var vid = VersionIdIn(await admin.GetStringAsync("/admin/p/matcms-store/review"), "Grüßer 1.0");
         var sig = StoreSignature.Sign(StoreSignature.Text("script", "lingua-hello", "1.0", StoreSignature.Sha256Hex(package)), _s.Key);
         Assert.Equal(HttpStatusCode.Redirect, (await DecideAsync(admin, vid, "approve", _s.KeyId + ":" + sig)).StatusCode);
@@ -404,5 +412,180 @@ public class MatcmsStoreTests : IClassFixture<StoreServerApp>
             db.SiteSettings.RemoveRange(db.SiteSettings.Where(s => s.Key == SettingKeys.MaintenanceEnabled));
             await db.SaveChangesAsync();
         }
+    }
+
+    // ---- the polish of 0.9 -------------------------------------------------------------------------------------------
+
+    private Task<HttpClient> AdminAsync() => _s.AdminAsync();
+
+    /// <summary>Uploads a package with the publisher's client and has the operator approve it with a valid signature.</summary>
+    private async Task PublishAsync(HttpClient pub, HttpClient admin, string key, string version, string name)
+    {
+        var package = Package(key, version, name);
+        var up = await UploadAsync(pub, package);
+        Assert.True(up.StatusCode == HttpStatusCode.Redirect, await ErrorOfAsync(up));
+        var vid = VersionIdIn(await admin.GetStringAsync("/admin/p/matcms-store/review"), name + " " + version);
+        var sig = StoreSignature.Sign(StoreSignature.Text("script", key, version, StoreSignature.Sha256Hex(package)), _s.Key);
+        Assert.Equal(HttpStatusCode.Redirect, (await DecideAsync(admin, vid, "approve", _s.KeyId + ":" + sig)).StatusCode);
+    }
+
+    private static async Task<HttpResponseMessage> AdminPostAsync(HttpClient admin, string url, Dictionary<string, string> fields)
+    {
+        fields["__RequestVerificationToken"] = await TokenOf(admin, url);
+        return await admin.PostAsync(url, new FormUrlEncodedContent(fields));
+    }
+
+    [Fact]
+    public async Task A_withdrawn_version_carries_the_reason_the_operator_gave_and_the_entry_falls_back_to_the_version_before()
+    {
+        await _s.InstallAsync();
+        var pub = await PublisherAsync(_s, "Rueckzug", "rueckzug@store.example");
+        var admin = await AdminAsync();
+        await PublishAsync(pub, admin, "pull-back", "1.0", "Zurueck");
+        await PublishAsync(pub, admin, "pull-back", "1.1", "Zurueck");
+        var guest = _s.App.Browser();
+        Assert.Equal("1.1", (string?)JsonNode.Parse(await guest.GetStringAsync("/store/api/plugins/pull-back"))!["version"]);
+
+        var itemPage = "/admin/p/matcms-store/items/" + Regex.Match(await admin.GetStringAsync("/admin/p/matcms-store/items"), "href=\"/admin/p/matcms-store/items/(\\d+)\"[^>]*>Zurueck").Groups[1].Value;
+        var page = await admin.GetStringAsync(itemPage);
+        var v11 = Regex.Match(page, "id=\"withdraw-(\\d+)\"").Groups[1].Value;                       // the dialog that asks for the reason
+        Assert.NotEmpty(v11);
+        // without a reason nothing happens
+        await AdminPostAsync(admin, itemPage, new() { ["action"] = "withdraw-version", ["id"] = v11, ["reason"] = "" });
+        Assert.Equal("1.1", (string?)JsonNode.Parse(await guest.GetStringAsync("/store/api/plugins/pull-back"))!["version"]);
+        Assert.Equal(HttpStatusCode.Redirect, (await AdminPostAsync(admin, itemPage, new() { ["action"] = "withdraw-version", ["id"] = v11, ["reason"] = "Speichert nicht." })).StatusCode);
+
+        var entry = JsonNode.Parse(await guest.GetStringAsync("/store/api/plugins/pull-back"))!;
+        Assert.Equal("1.0", (string?)entry["version"]);                                               // the catalogue offers the version before
+        var withdrawn = entry["versions"]!.AsArray().OfType<JsonObject>().Single(v => (string?)v["version"] == "1.1");
+        Assert.Equal(("withdrawn", "Speichert nicht.", "", ""), ((string?)withdrawn["status"], (string?)withdrawn["reason"], (string?)withdrawn["download"], (string?)withdrawn["signature"]));
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync("/store/api/plugins/pull-back/1.1/bundle")).StatusCode);
+        Assert.Contains("Speichert nicht.", WebUtility.HtmlDecode(await guest.GetStringAsync("/store/pull-back")));
+    }
+
+    private async Task<long> PublisherIdAsync(string name)
+    {
+        using var scope = _s.App.Services.CreateScope();
+        var c = scope.ServiceProvider.GetRequiredService<PluginContributions>();
+        var answer = (JsonObject)(await c.RunOperationAsync(scope.ServiceProvider, "matcms-store.publisher.list", new JsonObject { ["search"] = name }, default, false))!;
+        return answer["data"]!.AsArray().OfType<JsonObject>().Single()["id"]!.GetValue<long>();
+    }
+
+    [Fact]
+    public async Task A_blocked_publisher_is_gone_from_every_public_path_and_comes_back_when_unblocked()
+    {
+        await _s.InstallAsync();
+        var pub = await PublisherAsync(_s, "Gesperrt Labs", "blocked@store.example");
+        var admin = await AdminAsync();
+        var package = Package("blocked-one", "1.0", "Sperrbar");
+        Assert.Equal(HttpStatusCode.Redirect, (await UploadAsync(pub, package, picture: true)).StatusCode);
+        var vid = VersionIdIn(await admin.GetStringAsync("/admin/p/matcms-store/review"), "Sperrbar 1.0");
+        var sig = StoreSignature.Sign(StoreSignature.Text("script", "blocked-one", "1.0", StoreSignature.Sha256Hex(package)), _s.Key);
+        Assert.Equal(HttpStatusCode.Redirect, (await DecideAsync(admin, vid, "approve", _s.KeyId + ":" + sig)).StatusCode);
+        var guest = _s.App.Browser();
+        var image = (string)JsonNode.Parse(await guest.GetStringAsync("/store/api/plugins/blocked-one"))!["images"]![0]!["url"]!;
+        var bundle = "/store/api/plugins/blocked-one/1.0/bundle";
+        Assert.Equal(HttpStatusCode.OK, (await guest.GetAsync(bundle)).StatusCode);
+        Assert.Contains("/store/herausgeber/gesperrt-labs<", await guest.GetStringAsync("/sitemap.xml"));
+
+        var id = (await PublisherIdAsync("Gesperrt Labs")).ToString();
+        await AdminPostAsync(admin, "/admin/p/matcms-store/publishers", new() { ["action"] = "block", ["id"] = id });
+        Assert.DoesNotContain("blocked-one", await guest.GetStringAsync("/store"));
+        Assert.DoesNotContain(JsonNode.Parse(await guest.GetStringAsync("/store/api/catalog"))!["plugins"]!.AsArray(), p => (string?)p!["key"] == "blocked-one");
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync("/store/blocked-one")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync("/store/api/plugins/blocked-one")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync(bundle)).StatusCode);              // the package too (it used to be delivered)
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync(image)).StatusCode);               // and its pictures
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync("/store/herausgeber/gesperrt-labs")).StatusCode);
+        Assert.DoesNotContain("/store/herausgeber/gesperrt-labs<", await guest.GetStringAsync("/sitemap.xml"));
+
+        await AdminPostAsync(admin, "/admin/p/matcms-store/publishers", new() { ["action"] = "unblock", ["id"] = id });
+        Assert.Equal(HttpStatusCode.OK, (await guest.GetAsync(bundle)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await guest.GetAsync("/store/blocked-one")).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_catalogue_answers_a_reader_that_has_it_already_with_a_bodiless_304()
+    {
+        await _s.InstallAsync();
+        var guest = _s.App.Browser();
+        var first = await guest.GetAsync("/store/api/catalog");
+        var etag = first.Headers.ETag?.Tag;
+        Assert.False(string.IsNullOrEmpty(etag));
+        var again = new HttpRequestMessage(HttpMethod.Get, "/store/api/catalog");
+        again.Headers.TryAddWithoutValidation("If-None-Match", etag);
+        var res = await guest.SendAsync(again);
+        Assert.Equal(HttpStatusCode.NotModified, res.StatusCode);
+        Assert.Empty(await res.Content.ReadAsByteArrayAsync());
+        var other = new HttpRequestMessage(HttpMethod.Get, "/store/api/catalog");
+        other.Headers.TryAddWithoutValidation("If-None-Match", "\"0000\"");
+        Assert.Equal(HttpStatusCode.OK, (await guest.SendAsync(other)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_pre_release_comes_before_its_release_and_never_after_it()
+    {
+        await _s.InstallAsync();
+        var pub = await PublisherAsync(_s, "Vorab", "vorab@store.example");
+        Assert.Equal(HttpStatusCode.Redirect, (await UploadAsync(pub, Package("pre-release", "1.0.0-beta", "Vorabversion"))).StatusCode);
+        var release = await UploadAsync(pub, Package("pre-release", "1.0.0", "Vorabversion"));                          // was refused as "lower" before 0.9
+        Assert.True(release.StatusCode == HttpStatusCode.Redirect, await ErrorOfAsync(release));
+        Assert.Contains("muss höher sein", await ErrorOfAsync(await UploadAsync(pub, Package("pre-release", "1.0.0-rc1", "Vorabversion"))));   // was accepted as "higher"
+        var patch = await UploadAsync(pub, Package("pre-release", "1.0.1", "Vorabversion"));
+        Assert.True(patch.StatusCode == HttpStatusCode.Redirect, await ErrorOfAsync(patch));
+    }
+
+    [Fact]
+    public async Task A_deleted_account_takes_its_reviews_and_its_publisher_profile_out_of_the_store_and_the_export_lists_both()
+    {
+        await _s.InstallAsync();
+        var pub = await PublisherAsync(_s, "Vergessen GmbH", "forget@store.example");
+        var admin = await AdminAsync();
+        await PublishAsync(pub, admin, "forget-me", "1.0", "Vergesslich");
+        await PostFormAsync(pub, "/store/konto", "/store/konto", new() { ["action"] = "profile", ["website_url"] = "https://forget.example", ["about"] = "Über uns." });
+        var fan = await PublisherAsync(_s, "Vergessen Fan", "forgetfan@store.example");
+        await PostFormAsync(fan, "/store/forget-me", "/store/forget-me/bewerten", new() { ["stars"] = "5", ["name"] = "Fan", ["text"] = "Gut.", ["action"] = "save" });
+
+        using var scope = _s.App.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var members = scope.ServiceProvider.GetRequiredService<MemberService>();
+        var export = (await members.ExportAsync(await db.SiteMembers.SingleAsync(m => m.Email == "forget@store.example"))).ToJsonString();
+        Assert.Contains("forget-me", export);
+        Assert.Contains("https://forget.example", export);
+        Assert.Contains("Gut.", (await members.ExportAsync(await db.SiteMembers.SingleAsync(m => m.Email == "forgetfan@store.example"))).ToJsonString());
+
+        Assert.True(await members.DeleteAsync((await db.SiteMembers.SingleAsync(m => m.Email == "forgetfan@store.example")).Id));
+        var guest = _s.App.Browser();
+        Assert.Equal(0, (int)JsonNode.Parse(await guest.GetStringAsync("/store/api/plugins/forget-me"))!["rating"]!["count"]!);
+
+        Assert.True(await members.DeleteAsync((await db.SiteMembers.SingleAsync(m => m.Email == "forget@store.example")).Id));
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync("/store/herausgeber/vergessen-gmbh")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync("/store/forget-me")).StatusCode);
+        var listed = (JsonArray)((JsonObject)(await scope.ServiceProvider.GetRequiredService<PluginContributions>()
+            .RunOperationAsync(scope.ServiceProvider, "matcms-store.publisher.list", new JsonObject { ["search"] = "Vergessen GmbH" }, default, false))!)["data"]!;
+        var row = Assert.Single(listed.OfType<JsonObject>());
+        Assert.Equal((true, ""), (row["blocked"]!.GetValue<bool>(), row["website"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task English_pages_write_days_the_English_way_and_a_guest_is_sent_to_register()
+    {
+        await _s.InstallAsync();
+        var pub = await PublisherAsync(_s, "Datum", "datum@store.example");
+        await PublishAsync(pub, await AdminAsync(), "dated-one", "1.0", "Datiert");
+        var guest = _s.App.Browser();
+        var today = DateTime.UtcNow;
+        var de = WebUtility.HtmlDecode(await guest.GetStringAsync("/store/dated-one"));
+        var en = WebUtility.HtmlDecode(await guest.GetStringAsync("/en/store/dated-one"));
+        Assert.Contains(today.ToString("dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture), de);
+        Assert.Contains(today.ToString("d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture), en);
+        Assert.DoesNotContain(today.ToString("dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture), en);
+
+        // "Submit" leads a guest to the store's own registration (the site's sign-in offers none while self-registration is off)
+        Assert.Contains("href=\"/store/registrieren\"", await guest.GetStringAsync("/store"));
+        Assert.Contains("href=\"/store/konto\"", await pub.GetStringAsync("/store"));
+        // the review form of a signed-in account never pre-fills its e-mail address as the public name
+        var fan = await PublisherAsync(_s, "Datum Fan", "datumfan@store.example");
+        Assert.DoesNotContain("value=\"datumfan@store.example\"", await fan.GetStringAsync("/store/dated-one"));
     }
 }

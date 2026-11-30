@@ -11,10 +11,21 @@ namespace MatCMS.Plugin.MatcmsStore;
 internal static class StoreHtml
 {
     public static string E(string? s) => WebUtility.HtmlEncode(s ?? "");
-    public static string N(long n) => n.ToString("#,0", CultureInfo.GetCultureInfo("de-DE"));
+    /// <summary>A count as the visitor's language writes it (1.234 / 1,234) — by hand: the image runs with invariant globalization, where "de-DE"
+    /// silently formats English.</summary>
+    public static string N(IPluginContext ctx, long n)
+    {
+        var s = n.ToString("#,0", CultureInfo.InvariantCulture);
+        return StoreText.IsEnglish(ctx.Locale) ? s : s.Replace(',', '.');
+    }
 
-    /// <summary>German dates by hand: the image runs with invariant globalization.</summary>
-    public static string Day(DateTime? utc) => utc is { } d ? d.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) : "";
+    /// <summary>A day as the visitor's language writes it: 20.10.2026 in German, 20 Oct 2026 in English (the invariant culture's month names).</summary>
+    public static string Day(IPluginContext ctx, DateTime? utc) =>
+        utc is { } d ? d.ToString(StoreText.IsEnglish(ctx.Locale) ? "d MMM yyyy" : "dd.MM.yyyy", CultureInfo.InvariantCulture) : "";
+
+    /// <summary>A day with its time, for the back office.</summary>
+    public static string When(IPluginContext ctx, DateTime? utc) =>
+        utc is { } d ? d.ToString(StoreText.IsEnglish(ctx.Locale) ? "d MMM yyyy HH:mm" : "dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture) : "–";
 
     public static PluginResult Page(IPluginContext ctx, string title, string body, string? description = null, int status = 200, bool noIndex = false)
     {
@@ -48,6 +59,16 @@ internal static class StoreHtml
 
     public static string Notice(string text, string tone = "ok") => $"<p class=\"mst-notice mst-{tone}\">{E(text)}</p>";
 
+    /// <summary>
+    /// A delete that asks once, without a script (the public site has no dialogs): the first click opens a <c>details</c> that holds the real
+    /// submit button, "Wirklich löschen". <paramref name="openTag"/> is that button's opening tag, with its name, value and form attributes.
+    /// </summary>
+    public static string ConfirmDelete(IPluginContext ctx, string label, string openTag) =>
+        $"<details class=\"mst-confirm\"><summary class=\"btn btn-outline\">{E(label)}</summary>{openTag}{E(ctx.T("store.reallyDelete"))}</button></details>";
+
+    /// <summary>A table that scrolls sideways on a narrow screen instead of squeezing its columns.</summary>
+    public static string Scroll(string table) => "<div class=\"mst-scroll\">" + table + "</div>";
+
     public static string Initials(string name)
     {
         var words = name.Split([' ', '-', '(', ')', '_', '.'], StringSplitOptions.RemoveEmptyEntries).Where(w => char.IsLetterOrDigit(w[0])).ToList();
@@ -61,7 +82,8 @@ internal static class StoreHtml
     public static string Card(IPluginContext ctx, Item item, Publisher? pub, Picture? cover)
     {
         var sb = new StringBuilder();
-        sb.Append("<article class=\"mst-card\"><a class=\"mst-media\" href=\"").Append(E(StoreUrls.Item(item.Key))).Append("\">");
+        // The picture links to the same page as the name: kept out of the tab order and away from screen readers, which take the name's link.
+        sb.Append("<article class=\"mst-card\"><a class=\"mst-media\" href=\"").Append(E(StoreUrls.Item(item.Key))).Append("\" tabindex=\"-1\" aria-hidden=\"true\">");
         if (cover is not null)
             sb.Append("<span class=\"mst-cover\"><img src=\"").Append(E(StoreUrls.Image(item.Key, cover.Id))).Append("\" alt=\"").Append(E(cover.Caption.Length > 0 ? cover.Caption : item.Name))
               .Append("\" loading=\"lazy\"></span>");
@@ -74,7 +96,7 @@ internal static class StoreHtml
         var text = item.Summary.Length > 0 ? item.Summary : item.Description;
         if (text.Length > 0) sb.Append("<p class=\"mst-desc\">").Append(E(text)).Append("</p>");
         sb.Append("<div class=\"mst-foot\"><span class=\"mst-chip\">").Append(E(ctx.T("store.version", item.LatestVersion))).Append("</span><span>")
-          .Append(E(ctx.T("store.downloads", N(item.Downloads)))).Append("</span></div></div></article>");
+          .Append(E(ctx.T("store.downloads", N(ctx, item.Downloads)))).Append("</span></div></div></article>");
         return sb.ToString();
     }
 
@@ -152,7 +174,7 @@ internal static class StoreHtml
 .mst .mst-starpick{border:0;padding:0;margin:0 0 8px;display:inline-flex;flex-direction:row-reverse;gap:2px}
 .mst .mst-starpick legend{float:left;width:100%;font-weight:600;margin-bottom:4px}
 .mst .mst-starpick input{position:absolute;opacity:0;width:1px;height:1px}
-.mst .mst-starpick label{font-size:28px;line-height:1;cursor:pointer;color:var(--line,#d1d5db)}
+.mst .mst-starpick label,.mst .mst-form .mst-starpick label{display:inline;margin:0;font-weight:400;font-size:28px;line-height:1;cursor:pointer;color:var(--line,#d1d5db)}
 .mst .mst-starpick input:checked~label,.mst .mst-starpick label:hover,.mst .mst-starpick label:hover~label{color:var(--accent,#d97706)}
 .mst .mst-starpick input:focus-visible+label{outline:2px solid var(--accent,#d97706);outline-offset:2px}
 .mst .mst-versions{margin:30px 0 0}
@@ -175,7 +197,14 @@ internal static class StoreHtml
 .mst .mst-pics figure{margin:0;border:1px solid var(--line,#e5e7eb);border-radius:12px;overflow:hidden}
 .mst .mst-pics img{width:100%;aspect-ratio:16/10;object-fit:cover;object-position:top;display:block}
 .mst .mst-pics figcaption{padding:8px 10px;font-size:13px}
-.mst .mst-pics form{display:inline}
+.mst .mst-pics form{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 6px}
+.mst .mst-pics .btn,.mst .mst-pics summary.btn{font-size:13px;padding:6px 10px;line-height:1.2}
+.mst .mst-pics input[type=text]{width:100%;font:inherit;font-size:14px;padding:7px 10px;border:1px solid var(--line,#e5e7eb);border-radius:8px;background:var(--bg,#fff);color:var(--ink,#111827)}
+.mst .mst-confirm{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mst .mst-confirm summary{list-style:none;cursor:pointer}
+.mst .mst-confirm summary::-webkit-details-marker{display:none}
+.mst .mst-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 0 8px}
+.mst .mst-scroll .mst-table{min-width:520px}
 @media (max-width:900px){.mst .mst-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:700px){.mst .mst-cols{grid-template-columns:minmax(0,1fr)}.mst .mst-strip{grid-auto-columns:82%}.mst .mst-dhead h1{font-size:26px}}
 @media (max-width:600px){.mst .mst-grid{grid-template-columns:minmax(0,1fr)}.mst .mst-search{flex-basis:100%}}

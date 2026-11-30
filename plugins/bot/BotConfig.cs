@@ -6,7 +6,10 @@ namespace MatCMS.Plugin.Bot;
 /// <summary>The bot's settings: declared once (the host draws the form, in groups) and read per request.</summary>
 internal sealed record BotConfig
 {
-    public string Name { get; init; } = "Assistent";
+    /// <summary>The name a bot has until the operator gives it one (the stored default — never rewritten).</summary>
+    public const string DefaultName = "Assistent";
+
+    public string Name { get; init; } = DefaultName;
     public string Greeting { get; init; } = "";
     public string Avatar { get; init; } = "";
     public bool UseAccent { get; init; } = true;
@@ -37,7 +40,7 @@ internal sealed record BotConfig
 
     public static void Declare(ISettingsBuilder s)
     {
-        s.Add(new SettingSpec("name", "bot.set.name") { Default = "Assistent", Help = "bot.set.nameHelp", Group = "bot.set.gLook", Required = true });
+        s.Add(new SettingSpec("name", "bot.set.name") { Default = DefaultName, Help = "bot.set.nameHelp", Group = "bot.set.gLook", Required = true });
         s.Add(new SettingSpec("greeting", "bot.set.greeting", SettingKind.TextArea) { Help = "bot.set.greetingHelp" });
         s.Add(new SettingSpec("avatar", "bot.set.avatar", SettingKind.Image) { Help = "bot.set.avatarHelp" });
         s.Add(new SettingSpec("useAccent", "bot.set.useAccent", SettingKind.Bool) { Default = "true", Help = "bot.set.useAccentHelp" });
@@ -85,7 +88,7 @@ internal sealed record BotConfig
         var color = s.Get("color").Trim();
         return new BotConfig
         {
-            Name = s.Get("name").Trim() is { Length: > 0 } n ? n[..Math.Min(n.Length, 60)] : "Assistent",
+            Name = s.Get("name").Trim() is { Length: > 0 } n ? n[..Math.Min(n.Length, 60)] : DefaultName,
             Greeting = s.Get("greeting").Trim(),
             Avatar = SafeImage(s.Get("avatar")),
             UseAccent = On(s.Get("useAccent"), true),

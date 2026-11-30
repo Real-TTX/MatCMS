@@ -30,6 +30,9 @@ public sealed class BotFixture : IAsyncLifetime, IDisposable
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             db.SiteSettings.Add(new SiteSetting { Key = SettingKeys.AiTransport, Value = "cloud" });
+            // English too, so the widget can be asked in a second language (the questions below are all German)
+            if (db.SiteSettings.FirstOrDefault(s => s.Key == SettingKeys.Languages) is { } languages) languages.Value = "de,en";
+            else db.SiteSettings.Add(new SiteSetting { Key = SettingKeys.Languages, Value = "de,en" });
             var open = new Page { Title = "Öffnungszeiten", Slug = "oeffnungszeiten", Locale = "de", IsPublished = true };
             var secret = new Page { Title = "Mitgliederbereich", Slug = "mitglieder", Locale = "de", IsPublished = true, Access = PageAccess.Members };
             var hidden = new Page { Title = "Entwurf", Slug = "entwurf", Locale = "de", IsPublished = false };
@@ -268,6 +271,47 @@ public class BotTests : IClassFixture<BotFixture>
         Assert.Contains("Öffnungszeiten am Samstag?", chats);
         var overview = WebUtility.HtmlDecode(await admin.GetStringAsync("/admin/p/bot/overview"));
         Assert.True(overview.Contains("Fragen heute") || overview.Contains("Questions today"), "no usage figures on the overview");
+    }
+
+    [Fact]
+    public async Task The_widget_hears_its_words_in_the_page_language_and_learns_when_somebody_else_is_signed_in()
+    {
+        var c = Visitor();
+        var en = (JsonObject)JsonNode.Parse(await c.GetStringAsync("/ai-bot/config?lang=en"))!;
+        Assert.Equal("Assistant", en["name"]!.GetValue<string>());               // the untouched default name, in the visitor's language
+        Assert.Equal("Hello! How can I help you?", en["t"]!["greeting"]!.GetValue<string>());
+        Assert.False(string.IsNullOrEmpty(en["t"]!["unavailable"]?.GetValue<string>()));
+        Assert.Equal("g", en["who"]!.GetValue<string>());
+
+        var (mail, password) = await MemberAsync("Wer Bin Ich");
+        await SignInAsync(c, mail, password);
+        var signedIn = (JsonObject)JsonNode.Parse(await c.GetStringAsync("/ai-bot/config?lang=de"))!;
+        Assert.Equal("Assistent", signedIn["name"]!.GetValue<string>());
+        Assert.StartsWith("m", signedIn["who"]!.GetValue<string>());          // a sign-out or another account later makes the widget start afresh
+        Assert.Contains("Ihres eigenen Kontos", signedIn["t"]!["note"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task A_failed_call_to_the_provider_is_not_charged_with_guessed_tokens()
+    {
+        using var scope = _f.App.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        // an answer queued by an earlier test whose question never reached the model (a limit) would be taken instead of the failure
+        lock (_f.Ai.Requests)
+            ((Queue<string>)typeof(FakeAi).GetField("_answers", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(_f.Ai)!).Clear();
+        var before = await MonthTokensAsync(db);
+        var (answer, _) = await AskAsync(Visitor(), "Öffnungszeiten am Feiertag?", "ERROR:provider down");
+        Assert.False(answer["ok"]!.GetValue<bool>());
+        Assert.Equal(before, await MonthTokensAsync(db));
+    }
+
+    private static async Task<long> MonthTokensAsync(AppDbContext db)
+    {
+        var conn = db.Database.GetDbConnection();
+        if (conn.State != System.Data.ConnectionState.Open) await conn.OpenAsync();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"SELECT COALESCE(SUM(tokens), 0) FROM p_bot_usage WHERE key = 'site' AND day = '{DateTime.UtcNow:yyyy-MM}'";
+        return Convert.ToInt64(await cmd.ExecuteScalarAsync());
     }
 
     [Fact]

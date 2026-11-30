@@ -134,18 +134,33 @@ internal static class BlogAdmin
         Title = f.F("title").Trim(), Slug = slug,
         TitleImage = string.IsNullOrWhiteSpace(f.F("titleimage")) ? null : f.F("titleimage").Trim(),
         Excerpt = f.F("excerpt").Trim(), ContentHtml = f.F("content"), Tags = BlogText.NormalizeTags(f.F("tags")),
-        AttachmentsJson = string.IsNullOrWhiteSpace(f.F("attachments")) ? "[]" : f.F("attachments"),
+        AttachmentsJson = BlogText.CleanAttachments(f.F("attachments")),
         GalleryJson = BlogText.CleanGallery(f.F("gallery")), GalleryLayout = BlogStore.NormaliseGalleryLayout(f.F("gallerylayout")),
         // Only an http(s) link is a source; anything else (javascript:, a typo) is dropped, not stored.
         SourceUrl = BlogText.NormalizeUrl(f.F("sourceurl")),
         IsPublished = f.Form.ContainsKey("published"), Locale = LocaleFrom(ctx, f, current),
-        PublishedAt = DateTime.TryParse(f.F("date"), out var d) ? DateTime.SpecifyKind(d, DateTimeKind.Utc) : DateTime.UtcNow
+        PublishedAt = PublishedAtFrom(f.F("date"), current.PublishedAt)
     };
+
+    /// <summary>
+    /// The publication time from the editor's date field, which knows only the day. The day the post already has keeps its time — saving a
+    /// post again must not move it to midnight (the order of the posts of one day is by that time, and a post published at 14:00 stayed
+    /// "14:00"); a new post dated today keeps the moment it was opened. Another day starts at its midnight (UTC), so a scheduled post goes
+    /// live on the morning of its day.
+    /// </summary>
+    internal static DateTime PublishedAtFrom(string? field, DateTime current)
+    {
+        var raw = (field ?? "").Trim();
+        if (!DateTime.TryParseExact(raw, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
+            && !DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.None, out day))
+            return current;
+        return day.Date == current.Date ? current : DateTime.SpecifyKind(day.Date, DateTimeKind.Utc);
+    }
 
     private static async Task<(long Id, string? Error)> SaveAsync(IPluginContext ctx, IDataTable posts, RequestData form, BlogPost post, BlogPost? original, CancellationToken ct)
     {
         var slug = PluginText.Slugify(string.IsNullOrWhiteSpace(form.F("slug")) ? form.F("title") : form.F("slug"));
-        if (string.IsNullOrWhiteSpace(slug)) slug = "beitrag";
+        if (string.IsNullOrWhiteSpace(slug)) slug = PluginText.Slugify(ctx.T("blog.slugDefault")) is { Length: > 0 } d ? d : "beitrag";
         var locale = LocaleFrom(ctx, form, post);
         slug = await BlogStore.FreeSlugAsync(posts, slug, locale, post.Id, ct);
 
@@ -203,7 +218,7 @@ internal static class BlogAdmin
         {
             Ui.Card(
                 Ui.Checkbox("published", ctx.T("posts.publishedLabel"), p.IsPublished),
-                Ui.Input("date", ctx.T("posts.date"), p.PublishedAt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), UiInputType.Date) with { Id = "post-date" }),
+                Ui.Input("date", ctx.T("posts.date"), p.PublishedAt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), UiInputType.Date) with { Id = "post-date", Help = ctx.T("posts.scheduledHint") }),
             await LanguageCardAsync(ctx, posts, p, original, languages, ct),
             Ui.Card(Ui.Image("titleimage", ctx.T("posts.titleImage"), p.TitleImage ?? "") with { Id = "post-titleimage" }),
             Ui.Card(
@@ -229,7 +244,7 @@ internal static class BlogAdmin
             Ui.Html($"<div id=\"pi-config\" data-url=\"{WebUtility.HtmlEncode($"{Section}/import-link")}\" data-busy=\"{WebUtility.HtmlEncode(ctx.T("posts.import.busy"))}\" " +
                     $"data-done=\"{WebUtility.HtmlEncode(ctx.T("posts.import.done"))}\" data-overwrite=\"{WebUtility.HtmlEncode(ctx.T("posts.import.overwrite"))}\" " +
                     $"data-failed=\"{WebUtility.HtmlEncode(ctx.T("posts.import.failed"))}\"></div>"),
-            Ui.Inline(Ui.Input("pi-url", "", "", UiInputType.Url) with { Id = "pi-url", Placeholder = ctx.T("posts.import.placeholder") },
+            Ui.Inline(Ui.Input("pi-url", ctx.T("posts.import.url"), "", UiInputType.Url) with { Id = "pi-url", Placeholder = ctx.T("posts.import.placeholder") },
                       Ui.Button(ctx.T("posts.import.button"), "#", small: true) with { Href = null, NoSubmit = true, Data = new Dictionary<string, string> { ["pi-go"] = "" } }),
             Ui.Muted(ctx.T("posts.import.hint")),
             Ui.Html("<div id=\"pi-status\" class=\"post-import__status\" role=\"status\" hidden></div>"));
@@ -295,6 +310,8 @@ internal static class BlogAdmin
     /// images are already in the media library, everything else arrives in the form and is saved (or changed, or dropped) with the normal save.</summary>
     public static async Task<PluginResult> ImportLinkAsync(IPluginContext ctx, CancellationToken ct)
     {
+        // POST only (the editor's script posts): a link opened in the admin's browser must not start a fetch.
+        if (!ctx.Request.IsPost) return PluginResult.NotFound();
         LinkImport r;
         try { r = await ImportAsync(ctx.Site, ctx.Request.F("url"), ct); }
         catch (MissingMethodException) { r = new LinkImport(false, ctx.T("blog.importUnsupported"), "", "", "", null, "", "", Array.Empty<string>(), Array.Empty<string>(), ""); }
@@ -316,6 +333,8 @@ internal static class BlogAdmin
     /// excerpt field, saved with the normal post save.</summary>
     public static async Task<PluginResult> AiExcerptAsync(IPluginContext ctx, CancellationToken ct)
     {
+        // POST only (the dialog posts): a link opened in the admin's browser must not spend AI tokens.
+        if (!ctx.Request.IsPost) return PluginResult.NotFound();
         if (!ctx.Site.AiEnabled) return Fail(ctx.T("blog.aiOff"));
         var html = ctx.Request.F("content");
         var heading = ctx.Request.F("title").Trim();
@@ -328,12 +347,12 @@ internal static class BlogAdmin
         var text = Regex.Replace(html ?? "", "<.*?>", " ").Replace("\n", " ").Replace("&nbsp;", " ").Replace("  ", " ").Trim();
         if (text.Length < 10) return Fail(ctx.T("blog.aiTooShort"));
 
-        // The instruction the core's SEO helper used for a teaser, word for word: the same request gives the same kind of answer.
+        // The instruction the core's SEO helper used for a teaser — plus the language: a German instruction made an English post's teaser German.
         var instruction = ctx.Request.F("instruction");
         var extra = string.IsNullOrWhiteSpace(instruction) ? "" : $"\n\nZusätzliche Anweisung: {instruction.Trim()}";
         const string System =
             "Du bist SEO-Redakteur. Schreibe einen kurzen, einladenden Teaser für diesen Blog-Beitrag (erscheint auf Karten und in Listen). Höchstens 200 Zeichen, ein bis zwei Sätze, aktiv "
-          + "und konkret. Fasse NUR den gegebenen Inhalt zusammen — nichts erfinden, keine Platzhalter. Gib "
+          + "und konkret, in der Sprache des Beitrags. Fasse NUR den gegebenen Inhalt zusammen — nichts erfinden, keine Platzhalter. Gib "
           + "AUSSCHLIESSLICH den Text zurück: ohne Anführungszeichen, ohne Label, ohne Markdown.";
         var trimmed = text.Length > 6000 ? text[..6000] : text;
         var answer = await ctx.Site.AskAiAsync(new PluginAiCall(new[]
@@ -342,7 +361,8 @@ internal static class BlogAdmin
             new PluginAiMessage("user", $"Titel: {heading}\n\nInhalt:\n{trimmed}{extra}")
         }) { MaxTokens = 2000 }, ct);
         if (!answer.Ok) return Fail(string.IsNullOrWhiteSpace(answer.Error) ? ctx.T("blog.aiFailed") : answer.Error);
-        var proposed = (answer.Text ?? "").Trim();
+        // A teaser is plain text on one line: markup and the quotes a model puts around it anyway are taken off.
+        var proposed = BlogText.PlainLine(answer.Text).Trim('"', '„', '“', '”', '\'');
         return proposed.Length == 0
             ? Fail(ctx.T("blog.aiNone"))
             : PluginResult.Json(new JsonObject { ["ok"] = true, ["proposed"] = proposed });

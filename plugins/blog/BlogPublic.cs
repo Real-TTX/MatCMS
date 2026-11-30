@@ -21,8 +21,7 @@ internal static class BlogPublic
 {
     private static string Enc(string? s) => WebUtility.HtmlEncode(s ?? "");
 
-    private static string SafeImg(string? s) =>
-        !string.IsNullOrWhiteSpace(s) && (s.StartsWith('/') || s.StartsWith("http")) && s.IndexOfAny(new[] { '"', '\'', '<', '>' }) < 0 ? s! : "";
+    private static string SafeImg(string? s) => BlogText.IsSafeUrl(s) ? s! : "";
 
     // A card crops the title picture: the focal point set in the media library keeps the important part in the frame. The value is the host's own "x% y%".
     private static string FocusCss(IPluginContext ctx, string img) =>
@@ -55,8 +54,8 @@ internal static class BlogPublic
             new("article:published_time", DateTime.SpecifyKind(post.PublishedAt, DateTimeKind.Utc).ToString("yyyy-MM-ddTHH:mm:ssZ")),
         };
         if (!string.IsNullOrWhiteSpace(post.Excerpt)) meta.Add(new("og:description", post.Excerpt));
-        if (!string.IsNullOrWhiteSpace(post.TitleImage) && (post.TitleImage.StartsWith('/') || post.TitleImage.StartsWith("http")))
-            meta.Add(new("og:image", post.TitleImage.StartsWith('/') ? origin + post.TitleImage : post.TitleImage));
+        if (SafeImg(post.TitleImage) is { Length: > 0 } ogImage)
+            meta.Add(new("og:image", ogImage.StartsWith('/') ? origin + ogImage : ogImage));
 
         var attachments = ParseList(post.AttachmentsJson, "name");
         var gallery = ParseList(post.GalleryJson, "alt");
@@ -173,6 +172,8 @@ internal static class BlogPublic
     {
         // By slug, not id: the slug survives a backup and a move, the id does not (a restore inserts the posts anew).
         if (BlogUrls.ParseSource(ctx, payload?["source"]?.GetValue<string>()) is not { } src) return null;
+        // a post of a language the site no longer publishes in has no page — a discussion would link to a 404
+        if (!BlogUrls.Publishes(ctx, src.Locale)) return null;
         if (await BlogStore.BySlugAsync(ctx.Data.Table("posts"), src.Slug, src.Locale, ct) is not { } post || !IsLive(post)) return null;
         return new JsonObject { ["title"] = post.Title, ["url"] = BlogUrls.Post(ctx, post) };
     }
@@ -185,12 +186,14 @@ internal static class BlogPublic
             using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? "[]" : json);
             foreach (var el in doc.RootElement.EnumerateArray())
             {
-                var url = el.TryGetProperty("url", out var u) ? u.GetString() : null;
-                if (string.IsNullOrWhiteSpace(url)) continue;
-                list.Add((url!, el.TryGetProperty(extraField, out var x) ? x.GetString() ?? "" : ""));
+                if (el.ValueKind != JsonValueKind.Object) continue;
+                var url = el.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
+                // Checked again where it is drawn: rows written before the editor cleaned its lists, or by a restore, are shown safely too.
+                if (!BlogText.IsSafeUrl(url)) continue;
+                list.Add((url!, el.TryGetProperty(extraField, out var x) && x.ValueKind == JsonValueKind.String ? x.GetString() ?? "" : ""));
             }
         }
-        catch (JsonException) { /* a malformed list shows as no entries */ }
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { /* a malformed list shows as no entries */ }
         return list;
     }
 
@@ -207,7 +210,7 @@ internal static class BlogPublic
             .post-body img { max-width: 100%; height: auto; border-radius: 8px; }
             .post-tags { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 22px; }
             .post-tag { font-size: 12px; letter-spacing: .03em; text-transform: uppercase; background: var(--bg-alt); color: var(--ink); border-radius: 999px; padding: 4px 12px; }
-            .post-attachments { margin-top: 34px; border-top: 1px solid #e7ddce; padding-top: 20px; }
+            .post-attachments { margin-top: 34px; border-top: 1px solid var(--line, #e7ddce); padding-top: 20px; }
             .post-attachments .att-list { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 16px; }
             .post-attachments a { text-decoration: none; color: var(--accent); font-weight: 600; }
             /* The gallery block brings its own section + container; inside a post it sits in the text column. */
@@ -392,8 +395,20 @@ internal static class BlogPublic
         {
             sb.Append("<nav class=\"posts-pager\" aria-label=\"").Append(H(ctx.T("posts.pagerNav"))).Append("\">");
             if (pageNum > 1) sb.Append("<a class=\"pager-btn\" href=\"").Append(H(PageUrl(pageNum - 1))).Append("\" rel=\"prev\">").Append(H(ctx.T("posts.pagerPrev"))).Append("</a>");
+            // the first, the last and two either side of the current page — every number of a long blog wrapped into rows on a phone
+            var gap = false;
             for (var i = 1; i <= totalPages; i++)
-                sb.Append("<a class=\"pager-num ").Append(i == pageNum ? "active" : "").Append("\" href=\"").Append(H(PageUrl(i))).Append("\">").Append(i).Append("</a>");
+            {
+                if (i != 1 && i != totalPages && Math.Abs(i - pageNum) > 2)
+                {
+                    if (!gap) sb.Append("<span class=\"pager-gap\" aria-hidden=\"true\">…</span>");
+                    gap = true;
+                    continue;
+                }
+                gap = false;
+                sb.Append("<a class=\"pager-num ").Append(i == pageNum ? "active" : "").Append("\" href=\"").Append(H(PageUrl(i))).Append('"')
+                  .Append(i == pageNum ? " aria-current=\"page\"" : "").Append('>').Append(i).Append("</a>");
+            }
             if (pageNum < totalPages) sb.Append("<a class=\"pager-btn\" href=\"").Append(H(PageUrl(pageNum + 1))).Append("\" rel=\"next\">").Append(H(ctx.T("posts.pagerNext"))).Append("</a>");
             sb.Append("</nav>");
         }
@@ -426,7 +441,7 @@ internal static class BlogPublic
             /* Filter chips (server-side links) */
             .posts-filter { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 26px; }
             .pfilter { text-decoration: none; font-size: 14px; font-weight: 600; padding: 6px 14px; border-radius: 999px;
-                border: 1px solid #e2d6c3; color: var(--ink); background: #fff; }
+                border: 1px solid var(--line, #e2d6c3); color: var(--ink); background: var(--bg, #fff); }
             .pfilter:hover { border-color: var(--accent); color: var(--accent); }
             .pfilter.active { background: var(--accent); color: #fff; border-color: var(--accent); }
 
@@ -446,9 +461,11 @@ internal static class BlogPublic
             /* Pagination */
             .posts-pager { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; align-items: center; margin-top: 44px; }
             .posts-pager a { text-decoration: none; min-width: 40px; text-align: center; padding: 8px 12px; border-radius: 8px;
-                border: 1px solid #e2d6c3; color: var(--ink); background: #fff; font-weight: 600; }
+                border: 1px solid var(--line, #e2d6c3); color: var(--ink); background: var(--bg, #fff); font-weight: 600; }
             .posts-pager a:hover { border-color: var(--accent); color: var(--accent); }
             .posts-pager .pager-num.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+            .posts-pager .pager-gap { padding: 8px 2px; color: var(--ink); opacity: .6; }
+            @media (max-width: 600px) { .blog-post__img { height: 220px; } .blog-list { gap: 40px; } }
         </style>
         """;
 }

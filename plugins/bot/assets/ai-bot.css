@@ -19,7 +19,7 @@ html.mb-open .mb-launcher { display: none; }
     border-radius: 16px; overflow: hidden; font-size: 15px; line-height: 1.5; text-align: left;
 }
 .mb-panel[hidden] { display: none; }
-.mb-floating { position: fixed; bottom: 20px; z-index: 1501; width: 380px; max-width: calc(100vw - 32px); height: 580px; max-height: calc(100vh - 40px); box-shadow: 0 24px 60px rgba(0, 0, 0, .25); }
+.mb-floating { position: fixed; bottom: 20px; z-index: 1501; width: 380px; max-width: calc(100vw - 32px); height: 580px; max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px); box-shadow: 0 24px 60px rgba(0, 0, 0, .25); }
 .mb-floating.mb-right { right: 20px; } .mb-floating.mb-left { left: 20px; }
 .mb-inline { height: 560px; max-width: 760px; margin: 18px 0 0; box-shadow: 0 10px 30px rgba(0, 0, 0, .06); }
 .mat-bot-section .mat-bot-intro { color: var(--muted, #6b7280); max-width: 680px; }
@@ -56,7 +56,7 @@ html.mb-open .mb-launcher { display: none; }
 .mb-agree { display: block; width: 100%; margin-top: 6px; padding: 11px 14px; border: 0; border-radius: 12px; background: var(--mb-accent); color: #fff; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
 .mb-agree:hover { filter: brightness(1.06); }
 
-.mb-note { padding: 6px 14px; font-size: 11.5px; color: #6b7280; background: #f7f8fa; border-top: 1px solid #eef0f3; }
+.mb-note { padding: 6px 14px; font-size: 12px; color: #6b7280; background: #f7f8fa; border-top: 1px solid #eef0f3; }
 .mb-form { display: flex; align-items: flex-end; gap: 8px; padding: 10px; border-top: 1px solid #e6e8ec; background: #fff; margin: 0; }
 .mb-input {
     flex: 1; resize: none; border: 1px solid #d9dde3; border-radius: 12px; padding: 9px 12px; font: inherit; font-size: 15px; line-height: 1.4;
@@ -67,12 +67,18 @@ html.mb-open .mb-launcher { display: none; }
 .mb-send:disabled, .mb-input:disabled { opacity: .55; cursor: default; }
 
 @media (max-width: 600px) {
-    .mb-floating { inset: 0; width: 100%; max-width: none; height: 100%; max-height: none; border-radius: 0; border: 0; }
+    /* dvh: with the keyboard open, 100% (or vh) reaches behind it on iOS and the input slips out of view */
+    .mb-floating { inset: 0; width: 100%; max-width: none; height: 100%; height: 100dvh; max-height: none; border-radius: 0; border: 0; }
+    /* 16 px: iOS zooms the whole page into a smaller field and leaves it zoomed */
+    .mb-input { font-size: 16px; }
     html.mb-open, html.mb-open body { overflow: hidden; }
     .mb-launcher { bottom: 16px; width: 54px; height: 54px; }
     .mb-launcher.mb-right { right: 16px; } .mb-launcher.mb-left { left: 16px; }
     /* The language switcher's floating fallback parks bottom-right on a phone: the bubble moves up out of its way. */
     body:has(.mat-lang--overlay) .mb-launcher.mb-right { bottom: 70px; }
-    .mb-inline { height: 70vh; }
+    .mb-inline { height: 70vh; height: 70dvh; }
+    /* the full-screen form clears the iPhone's home indicator, the head's buttons are a finger wide */
+    .mb-floating .mb-form { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+    .mb-icon { width: 40px; height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) { .mb-launcher { transition: none; } }

@@ -83,12 +83,13 @@
 
     function buildPanel(floating) {
         var root = el("div", "mb-panel" + (floating ? " mb-floating" : " mb-inline"));
-        root.setAttribute("role", "dialog"); root.setAttribute("aria-label", cfg.name);
+        // the floating panel opens over the page (a dialog); a placed one is part of the page (a region)
+        root.setAttribute("role", floating ? "dialog" : "region"); root.setAttribute("aria-label", cfg.name);
         var head = el("div", "mb-head");
         head.appendChild(avatar());
         head.appendChild(el("strong", "mb-name", cfg.name));
         var reset = el("button", "mb-icon"); reset.type = "button"; reset.title = cfg.t.reset; reset.setAttribute("aria-label", cfg.t.reset); reset.appendChild(icon(ICON_RESET));
-        reset.addEventListener("click", function () { if (busy) return; state = { session: newId(), msgs: [] }; save(); renderAll(); });
+        reset.addEventListener("click", function () { if (busy) return; state = { session: newId(), msgs: [], who: state.who, consent: state.consent }; save(); renderAll(); });
         head.appendChild(reset);
         if (floating) {
             var close = el("button", "mb-icon"); close.type = "button"; close.title = cfg.t.close; close.setAttribute("aria-label", cfg.t.close); close.appendChild(icon(ICON_X));
@@ -96,7 +97,8 @@
             head.appendChild(close);
         }
         var log = el("div", "mb-log"); log.setAttribute("aria-live", "polite");
-        var note = el("div", "mb-note", cfg.on ? cfg.t.note : cfg.t.error);
+        // without an AI connection a placed panel says so — not "that did not work, try again", which nothing would fix
+        var note = el("div", "mb-note", cfg.on ? cfg.t.note : (cfg.t.unavailable || cfg.t.error));
         var form = el("form", "mb-form");
         var input = el("textarea", "mb-input"); input.rows = 1; input.maxLength = cfg.maxChars || 1000; input.placeholder = cfg.t.placeholder; input.setAttribute("aria-label", cfg.t.placeholder);
         var send = el("button", "mb-send"); send.type = "submit"; send.title = cfg.t.send; send.setAttribute("aria-label", cfg.t.send); send.appendChild(icon(ICON_SEND));
@@ -203,6 +205,10 @@
             .then(function (c) {
                 if (!c || !c.t) return;
                 cfg = c;
+                // Somebody else in this tab now: a member signed out or another one signed in. Their conversation (perhaps about their
+                // orders) is not the next person's — start afresh. A guest who signs in keeps the conversation: it is the same person.
+                if (state.who && state.who !== "g" && state.who !== cfg.who) state = { session: newId(), msgs: [] };
+                state.who = cfg.who; save();
                 if (!cfg.bubble && inline.length === 0) return;
                 var css = document.createElement("link"); css.rel = "stylesheet"; css.href = cssUrl; document.head.appendChild(css);
                 if (cfg.color) document.documentElement.style.setProperty("--mb-c", cfg.color);

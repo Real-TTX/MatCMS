@@ -64,7 +64,9 @@ internal static class BotAsk
         messages.Add(new PluginAiMessage("user", question));
         var answer = await ctx.Site.AskAiAsync(new PluginAiCall(messages) { MaxTokens = cfg.MaxAnswerTokens }, ct);
         var tokens = answer.PromptTokens + answer.CompletionTokens;
-        if (tokens <= 0) tokens = (messages.Sum(m => m.Content.Length) + answer.Text.Length) / 4;     // a provider that does not count still costs
+        // A provider that does not count still costs — but a call that FAILED is counted with what the provider reported only: guessed tokens
+        // of an outage would eat the month's budget, and the bot would keep answering with the limit text once the provider is back.
+        if (tokens <= 0 && answer.Ok) tokens = (messages.Sum(m => m.Content.Length) + (answer.Text ?? "").Length) / 4;
 
         await store.AddAsync(BotStore.Today, visitor, 1, tokens, ct);
         await store.AddAsync(BotStore.Today, BotStore.SiteKey, 1, tokens, ct);

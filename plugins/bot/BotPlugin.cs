@@ -86,13 +86,17 @@ public sealed class BotPlugin : IPlugin
         string W(string key) => BotStrings.For(lang, key);
         // "Hallo, ich bin Assistent!" reads wrong: a bot that kept the default name greets without one.
         var greeting = cfg.Greeting.Length > 0 ? cfg.Greeting
-            : cfg.Name == "Assistent" ? W("bot.w.greetingPlain")
+            : cfg.Name == BotConfig.DefaultName ? W("bot.w.greetingPlain")
             : string.Format(System.Globalization.CultureInfo.InvariantCulture, W("bot.w.greeting"), cfg.Name);
         var body = new JsonObject
         {
             ["on"] = ctx.Site.AiEnabled,
+            // Who is asking, as far as the widget needs to know: the conversation in the tab is dropped when a signed-in member signs out or
+            // another one signs in (a shared computer must not show the next person the last one's orders). Only ever sent to that member.
+            ["who"] = ctx.Member is { } m ? "m" + m.Id.ToString(System.Globalization.CultureInfo.InvariantCulture) : "g",
             ["bubble"] = cfg.Bubble,
-            ["name"] = cfg.Name,
+            // the untouched default name reads "Assistant" to a visitor of another language; a name the operator typed stays as typed
+            ["name"] = cfg.Name == BotConfig.DefaultName && lang != "de" ? W("bot.w.defaultName") : cfg.Name,
             ["avatar"] = cfg.Avatar,
             ["color"] = cfg.UseAccent ? "" : cfg.Color,
             ["position"] = cfg.Position,
@@ -104,7 +108,7 @@ public sealed class BotPlugin : IPlugin
             {
                 ["open"] = W("bot.w.open"), ["close"] = W("bot.w.close"), ["send"] = W("bot.w.send"), ["thinking"] = W("bot.w.thinking"),
                 ["placeholder"] = cfg.Placeholder.Length > 0 ? cfg.Placeholder : W("bot.w.placeholder"),
-                ["greeting"] = greeting, ["error"] = W("bot.w.error"), ["sources"] = W("bot.w.sources"), ["reset"] = W("bot.w.reset"),
+                ["greeting"] = greeting, ["error"] = W("bot.w.error"), ["unavailable"] = W("bot.w.unavailable"), ["sources"] = W("bot.w.sources"), ["reset"] = W("bot.w.reset"),
                 ["note"] = W("bot.w.note") + (cfg.MemberData && ctx.Member is not null ? " " + W("bot.w.noteMember") : "")
             }
         };

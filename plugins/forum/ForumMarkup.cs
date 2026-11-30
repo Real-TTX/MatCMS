@@ -33,8 +33,9 @@ internal static partial class ForumMarkup
 
     public static string E(string? s) => WebUtility.HtmlEncode(s ?? "");
 
-    /// <summary>The HTML of a post.</summary>
-    public static string ToHtml(string? source)
+    /// <summary>The HTML of a post. <paramref name="images"/> off (the forum's setting): a picture is shown as a link to it — also in posts and
+    /// signatures written while pictures were allowed, so switching them off really stops readers' browsers from fetching them.</summary>
+    public static string ToHtml(string? source, bool images = true)
     {
         var src = (source ?? "").Replace("\r\n", "\n").Replace('\r', '\n');
         var stack = new List<Frame> { new("root", "") };
@@ -67,7 +68,7 @@ internal static partial class ForumMarkup
             {
                 if (closing) { Literal(stack, m.Value); continue; }
                 // A list item: only directly inside a list; the item before it (if any) is finished first.
-                if (stack[^1].Tag == "*") CloseTop(stack);
+                if (stack[^1].Tag == "*") CloseTop(stack, true, images);
                 if (stack[^1].Tag != "list") { Literal(stack, m.Value); continue; }
                 stack.Add(new Frame("*", ""));
                 continue;
@@ -83,11 +84,11 @@ internal static partial class ForumMarkup
             // A closing tag closes the nearest open tag of its kind, and everything opened inside it on the way (a forgotten [/b] does not spill out of a quote).
             var at = stack.FindLastIndex(f => f.Tag == tag);
             if (at <= 0) { Literal(stack, m.Value); continue; }
-            while (stack.Count - 1 > at) CloseTop(stack);
-            CloseTop(stack);
+            while (stack.Count - 1 > at) CloseTop(stack, false, images);
+            CloseTop(stack, true, images);
             if (tag is "quote" or "list" && pos < src.Length && src[pos] == '\n') pos++;
         }
-        while (stack.Count > 1) CloseTop(stack);
+        while (stack.Count > 1) CloseTop(stack, false, images);
         return stack[0].Html.ToString().Trim();
     }
 
@@ -103,7 +104,8 @@ internal static partial class ForumMarkup
             top = stack[^1];
         }
         top.Raw.Append(text);
-        top.Html.Append(Linkify(text, linkify: top.Tag is not ("url" or "img")));
+        // no link inside a link: "[url=…][b]https://…[/b][/url]" must not nest an <a> in the <a> (checked on every open tag, not just the innermost)
+        top.Html.Append(Linkify(text, linkify: !stack.Exists(f => f.Tag is "url" or "img")));
     }
 
     private static void Literal(List<Frame> stack, string text) => Append(stack, E(text), text);
@@ -115,7 +117,8 @@ internal static partial class ForumMarkup
         stack[^1].Raw.Append(raw);
     }
 
-    private static void CloseTop(List<Frame> stack)
+    /// <param name="own">Closed by its own closing tag — not by the end of the text or a closing tag further out.</param>
+    private static void CloseTop(List<Frame> stack, bool own, bool images)
     {
         var f = stack[^1];
         stack.RemoveAt(stack.Count - 1);
@@ -127,8 +130,15 @@ internal static partial class ForumMarkup
             parent.Raw.Append("[*]").Append(f.Raw);
             return;
         }
-        var raw = "[" + f.Tag + (f.Arg.Length > 0 ? "=" + f.Arg : "") + "]" + f.Raw + "[/" + f.Tag + "]";
-        var html = Render(f);
+        var open = "[" + f.Tag + (f.Arg.Length > 0 ? "=" + f.Arg : "") + "]";
+        var raw = open + f.Raw + (own ? "[/" + f.Tag + "]" : "");
+        string html;
+        // A link or a picture is only made from a pair: "[img=1]https://…" left open is the text it is (it used to become a picture at the end of the
+        // text — also in a signature where pictures were off, which only removed "[img]").
+        if (f.Tag is "url" or "img" && !own) html = E(open) + f.Html;
+        // a [url] inside a [url] keeps only its text: an <a> in an <a> is not HTML, and the browser would end the outer link early
+        else if (f.Tag == "url" && stack.Exists(x => x.Tag == "url")) html = f.Html.ToString();
+        else html = Render(f, images);
         if (parent.Tag == "list")
         {
             stack.Add(new Frame("*", ""));
@@ -138,7 +148,7 @@ internal static partial class ForumMarkup
         parent.Raw.Append(raw);
     }
 
-    private static string Render(Frame f)
+    private static string Render(Frame f, bool images)
     {
         var inner = f.Html.ToString();
         switch (f.Tag)
@@ -171,6 +181,7 @@ internal static partial class ForumMarkup
             {
                 var src = SafeImage(f.Raw.ToString().Trim());
                 if (src is null) return E("[img]") + inner + E("[/img]");
+                if (!images) return Anchor(src, E(src));
                 return "<img class=\"forum-img\" src=\"" + E(src) + "\" alt=\"\" loading=\"lazy\" referrerpolicy=\"no-referrer\">";
             }
             case "list":
@@ -243,7 +254,7 @@ internal static partial class ForumMarkup
     /// <summary>The post as plain text without markup and without what it quotes — for excerpts, mails and the search.</summary>
     public static string Plain(string? source, int max = 0)
     {
-        var s = Regex.Replace(source ?? "", @"\[quote(=[^\]]*)?\][\s\S]*?\[/quote\]", " ", RegexOptions.IgnoreCase);
+        var s = WithoutQuotes(source, " ");
         s = Tag().Replace(s, " ");
         s = Regex.Replace(s, @"\s+", " ").Trim();
         if (max > 0 && s.Length > max) s = s[..max].TrimEnd() + "…";
@@ -255,7 +266,39 @@ internal static partial class ForumMarkup
     {
         var name = Regex.Replace(author ?? "", @"[\]\|\r\n]", "").Trim();
         // A quote of a quote would grow with every round; the quoted post's own quotes are left out.
-        var inner = Regex.Replace(body ?? "", @"\[quote(=[^\]]*)?\][\s\S]*?\[/quote\]", "", RegexOptions.IgnoreCase).Trim();
+        var inner = WithoutQuotes(body, "").Trim();
         return "[quote=" + name + "|" + postId + "]" + inner + "[/quote]\n";
+    }
+
+    /// <summary>
+    /// The text with every "[quote…]…[/quote]" replaced — what the regex <c>\[quote(=[^\]]*)?\][\s\S]*?\[/quote\]</c> did, in one pass: that regex tried
+    /// every opening tag against the whole rest of the text, and a post of 2 857 unclosed "[quote]" took half a second per excerpt (the search draws 50).
+    /// Once no "[/quote]" follows, no later opening can match either, so the scan stops there.
+    /// </summary>
+    private static string WithoutQuotes(string? text, string replacement)
+    {
+        var s = text ?? "";
+        var sb = new StringBuilder();
+        var pos = 0;
+        while (true)
+        {
+            var open = s.IndexOf("[quote", pos, StringComparison.OrdinalIgnoreCase);
+            if (open < 0) break;
+            var after = open + "[quote".Length;
+            int bodyStart;
+            if (after < s.Length && s[after] == ']') bodyStart = after + 1;
+            else if (after < s.Length && s[after] == '=')
+            {
+                var b = s.IndexOf(']', after);
+                if (b < 0) break;                          // no "]" left: nothing after this can be a quote any more
+                bodyStart = b + 1;
+            }
+            else { sb.Append(s, pos, after - pos); pos = after; continue; }
+            var close = s.IndexOf("[/quote]", bodyStart, StringComparison.OrdinalIgnoreCase);
+            if (close < 0) break;
+            sb.Append(s, pos, open - pos).Append(replacement);
+            pos = close + "[/quote]".Length;
+        }
+        return sb.Append(s, pos, s.Length - pos).ToString();
     }
 }

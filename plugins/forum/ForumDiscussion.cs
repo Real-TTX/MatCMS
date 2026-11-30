@@ -48,7 +48,7 @@ internal static partial class ForumPublic
     /// happens on the forum's own page, where the visitor is known.</summary>
     public static async Task<JsonNode?> DiscussionAsync(IPluginContext ctx, JsonNode? payload, CancellationToken ct)
     {
-        var source = payload?["source"]?.GetValue<string>();
+        var source = payload?["source"] is JsonValue sv && sv.TryGetValue<string>(out var sval) ? sval : null;   // another plugin may send anything
         if (!IsSource(source)) return null;
         var slug = ForumSettings.DiscussionBoardSlug(ctx);
         if (slug.Length == 0) return null;
@@ -57,12 +57,15 @@ internal static partial class ForumPublic
         if (board is null) return null;
         var guest = new Viewer(null, false, false, false);
         var thread = await store.ThreadBySourceAsync(source!, ct);
+        // A thread a moderator moved elsewhere (an archive, a board for the team) is shown by the rights of the board it is IN now — not of the
+        // discussion board, or its posts would still stand under the article for everybody.
+        if (thread is not null && thread.BoardId != board.Id) board = await store.BoardAsync(thread.BoardId, ct) ?? board;
         var write = DiscussionUrl(source!);
 
         var sb = new StringBuilder("<section class=\"section forum-disc-wrap\"><div class=\"container\"><div class=\"forum-disc\" id=\"diskussion\">");
         var count = thread is null ? 0 : thread.ReplyCount + 1;
         sb.Append($"<div class=\"forum-disc-head\"><h2>{E(ctx.T("forum.disc.title"))}</h2>")
-          .Append(count > 0 ? $"<span class=\"forum-disc-count\">{E(ctx.T(count == 1 ? "forum.disc.one" : "forum.disc.many", N(count)))}</span>" : "")
+          .Append(count > 0 ? $"<span class=\"forum-disc-count\">{E(ctx.T(count == 1 ? "forum.disc.one" : "forum.disc.many", N(ctx, count)))}</span>" : "")
           .Append("</div>");
 
         if (!ForumStore.CanRead(board, guest))
@@ -77,19 +80,21 @@ internal static partial class ForumPublic
         else
         {
             var (posts, total) = await store.ThreadPostsAsync(thread.Id, 1, DiscussionShown, ct);
+            var images = ctx.Settings.GetBool(ForumSettings.Images);
             sb.Append("<ol class=\"forum-disc-list\">");
             foreach (var p in posts)
-                sb.Append($"<li class=\"forum-disc-post\" id=\"kommentar-{p.Id}\"><span class=\"forum-disc-avatar\" aria-hidden=\"true\">{E(Initials(p.AuthorName))}</span>")
+                sb.Append($"<li class=\"forum-disc-post\" id=\"kommentar-{p.Id}\"><span class=\"forum-disc-avatar\" aria-hidden=\"true\">{E(Initials(Shown(p.AuthorName, p.AuthorId)))}</span>")
                   .Append($"<div class=\"forum-disc-main\"><div class=\"forum-disc-meta\"><strong>{MemberLink(p.AuthorId, p.AuthorName)}</strong> <a class=\"forum-disc-time\" href=\"{E(ForumUrls.Post(p.Id))}\">{TimeTag(ctx, p.CreatedAt)}</a></div>")
-                  .Append($"<div class=\"forum-disc-body\">{ForumMarkup.ToHtml(p.Body)}</div></div></li>");
+                  .Append($"<div class=\"forum-disc-body\">{ForumMarkup.ToHtml(p.Body, images)}</div></div></li>");
             sb.Append("</ol>");
             if (total > posts.Count)
-                sb.Append($"<p><a href=\"{E(ForumUrls.Thread(thread))}\">{E(ctx.T("forum.disc.all", N(total)))}</a></p>");
+                sb.Append($"<p><a href=\"{E(ForumUrls.Thread(thread))}\">{E(ctx.T("forum.disc.all", N(ctx, total)))}</a></p>");
             if (thread.Closed) sb.Append($"<p class=\"forum-disc-empty\">{E(ctx.T("forum.threadClosed"))}</p>");
         }
 
         sb.Append("<div class=\"forum-disc-actions\">");
-        if (thread is null || !thread.Closed) sb.Append($"<a class=\"btn\" href=\"{E(write)}\">{E(ctx.T("forum.disc.write"))}</a>");
+        // a locked board takes no comments from members, a closed thread none at all: no button that only leads to a refusal
+        if (!board.Locked && (thread is null || !thread.Closed)) sb.Append($"<a class=\"btn\" href=\"{E(write)}\">{E(ctx.T("forum.disc.write"))}</a>");
         if (thread is not null) sb.Append($"<a class=\"btn btn-outline\" href=\"{E(ForumUrls.Thread(thread))}\">{E(ctx.T("forum.disc.open"))}</a>");
         sb.Append("</div></div></div></section>");
         // Back from writing (?kommentar=id): to the new comment — a redirect cannot carry a #fragment.
@@ -135,20 +140,35 @@ internal static partial class ForumPublic
         if (ctx.Request.IsPost)
         {
             error = await CheckPostAsync(ctx, store, v, body, null, ct);
+            // Two first comments at the same moment: the second one becomes a reply to the thread the first one started. That thread is judged by
+            // ITS board and state, like any reply — a moderator may have closed it or moved it elsewhere since (a forged POST here once replied anyway).
+            var thread = error is null ? await store.ThreadBySourceAsync(source, ct) : null;
+            if (thread is not null)
+            {
+                var home = thread.BoardId == board.Id ? board : await store.BoardAsync(thread.BoardId, ct);
+                if (thread.Closed && !v.IsMod) error = ctx.T("forum.threadClosed");
+                else if (home is null || !ForumStore.CanWrite(home, v)) error = ctx.T("forum.err.noWrite");
+            }
             if (error is null)
             {
-                // Two first comments at the same moment: the second one becomes a reply to the thread the first one started.
-                long threadId, postId;
-                var thread = await store.ThreadBySourceAsync(source, ct);
+                long threadId = 0, postId = 0;
+                if (thread is null)
+                {
+                    // Looked up and started under ONE write lock: of two first comments in the same moment only one starts the thread (two threads used
+                    // to come out, and the second never showed under the article). The slower one is answered with that thread and replies to it below.
+                    var started = await store.StartSourceThreadAsync(board, v.Member!, title, body.Trim(), source, url, ct);
+                    if (started.Existing is { } other) thread = other;
+                    else
+                    {
+                        (threadId, postId) = (started.ThreadId, started.PostId);
+                        await ForumMail.NewThreadAsync(ctx, board, threadId, title, v.Member!, body, ct);
+                    }
+                }
                 if (thread is not null)
                 {
                     postId = await store.ReplyAsync(thread, v.Member!, body.Trim(), ct);
                     threadId = thread.Id;
-                }
-                else
-                {
-                    (threadId, postId) = await store.CreateThreadAsync(board, v.Member!, title, body.Trim(), ct, source, url);
-                    await ForumMail.NewThreadAsync(ctx, board, threadId, title, v.Member!, body, ct);
+                    await ForumMail.ReplyAsync(ctx, store, thread, postId, v.Member!, body, ct);
                 }
                 if (subsOn && ctx.Request.F("subscribe") == "1") await store.SubscribeAsync(v.Member!.Id, threadId, true, ct);
                 await store.MarkReadAsync(v.Member!.Id, threadId, postId, ct);
@@ -186,6 +206,9 @@ internal static partial class ForumPublic
         .forum-disc-body p{margin:.3em 0}
         .forum-disc-body blockquote{margin:.4em 0;padding:.4em .8em;border-left:3px solid var(--accent,#2563eb);background:rgba(127,127,127,.08);font-size:.95em}
         .forum-disc-body pre{overflow:auto;background:rgba(127,127,127,.1);padding:.6em .8em;border-radius:6px}
+        .forum-disc-body img{max-width:100%;height:auto;border-radius:6px}
+        .forum-disc-body ul,.forum-disc-body ol{margin:.3em 0;padding-left:1.4em}
+        .forum-disc-body blockquote cite{display:block;font-style:normal;font-weight:600;font-size:.88em}
         .forum-disc-actions{display:flex;gap:10px;flex-wrap:wrap}
         .forum-disc-source{margin:0 0 12px;color:var(--muted,#6b7280)}
         """;

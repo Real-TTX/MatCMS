@@ -32,7 +32,23 @@ internal static class ForumUrls
 internal static class ForumHtml
 {
     public static string E(string? s) => WebUtility.HtmlEncode(s ?? "");
-    public static string N(long n) => n.ToString("#,0", CultureInfo.GetCultureInfo("de-DE"));
+    /// <summary>A count with the reader's thousands separator, written by hand: the image runs with invariant globalization, where "de-DE" silently
+    /// formats "1,234" — which a German reader takes for one point two.</summary>
+    public static string N(IPluginContext ctx, long n)
+    {
+        var s = n.ToString("#,0", CultureInfo.InvariantCulture);
+        return ctx.Locale == "en" ? s : s.Replace(',', '.');
+    }
+
+    /// <summary>"1 Beitrag" / "3 Beiträge": the key's ".one" text for exactly one, the key itself (with the number) otherwise.</summary>
+    public static string Count(IPluginContext ctx, long n, string key) => n == 1 ? ctx.T(key + ".one") : ctx.T(key, N(ctx, n));
+
+    /// <summary>
+    /// The name shown for an author. An account without a display name is named by its user name, which is the e-mail address for accounts made by the
+    /// site's own sign-up, an invitation or the shop — and an address must never stand on a public page. Applied where names are SHOWN, so posts
+    /// written before this rule are covered too.
+    /// </summary>
+    public static string Shown(string? name, long id) => (name ?? "").Contains('@') ? ForumStore.FallbackName(id) : name ?? "";
 
     // ---- time -----------------------------------------------------------------------------------------------------
 
@@ -72,7 +88,7 @@ internal static class ForumHtml
 
     /// <summary>A name that links to the member's page — or, for a deleted account (id 0), just the name.</summary>
     public static string MemberLink(long id, string name) =>
-        id > 0 ? $"<a class=\"forum-member\" href=\"{E(ForumUrls.Member(id))}\">{E(name)}</a>" : $"<span class=\"forum-member gone\">{E(name)}</span>";
+        id > 0 ? $"<a class=\"forum-member\" href=\"{E(ForumUrls.Member(id))}\">{E(Shown(name, id))}</a>" : $"<span class=\"forum-member gone\">{E(Shown(name, id))}</span>";
 
     /// <summary>Links to the pages of a list: first, the ones around the current, last.</summary>
     public static string Pager(IPluginContext ctx, int page, int pages, Func<int, string> href)
@@ -133,7 +149,8 @@ internal static class ForumHtml
         return sb.ToString();
     }
 
-    public static string Notice(string text, string kind = "info") => text.Length == 0 ? "" : $"<div class=\"forum-notice {kind}\" role=\"status\">{E(text)}</div>";
+    public static string Notice(string text, string kind = "info") =>
+        text.Length == 0 ? "" : $"<div class=\"forum-notice {kind}\" role=\"{(kind == "err" ? "alert" : "status")}\">{E(text)}</div>";
 
     /// <summary>The page: the forum's stylesheet (plus the operator's own CSS), the content. Every value in <paramref name="body"/> was encoded where it was written.</summary>
     public static PluginResult Page(IPluginContext ctx, string title, string body, string? description = null, int status = 200, bool noIndex = false)
@@ -220,16 +237,16 @@ internal static class ForumHtml
     // so the forum takes on a site's look by itself and a template can still set --forum-accent and friends.
 
     public const string Css = """
-        .forum{--f-line:var(--forum-line,var(--line,rgba(127,127,127,.25)));--f-accent:var(--forum-accent,var(--accent,#2563eb));--f-on-accent:var(--forum-on-accent,#fff);--f-soft:var(--forum-soft,rgba(127,127,127,.07));--f-radius:var(--forum-radius,10px);color:inherit}
+        .forum{--f-line:var(--forum-line,var(--line,rgba(127,127,127,.25)));--f-accent:var(--forum-accent,var(--accent,#2563eb));--f-on-accent:var(--forum-on-accent,#fff);--f-soft:var(--forum-soft,rgba(127,127,127,.07));--f-radius:var(--forum-radius,10px);--f-danger:var(--forum-danger,#b42318);color:inherit}
         .forum h1,.forum h2,.forum h3{font-family:var(--forum-font-head,var(--font-head,inherit))}.forum h1{margin:0 0 6px;font-size:clamp(1.5rem,3vw,2.1rem)}
         .forum a{color:var(--forum-link,inherit)}.forum-muted{opacity:.7}.forum-small{font-size:.86em}
         .forum-toolbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin:0 0 18px;padding:0 0 14px;border-bottom:1px solid var(--f-line)}
         .forum-search{display:flex;gap:6px;flex:1 1 260px;max-width:420px}.forum-search input{flex:1;min-width:0;padding:8px 12px;border:1px solid var(--f-line);border-radius:8px;font:inherit;background:transparent;color:inherit}
         .forum-search button,.forum-btn,.forum button.forum-btn{display:inline-flex;align-items:center;gap:6px;padding:9px 16px;border-radius:var(--btn-radius,8px);border:1px solid var(--f-accent);background:var(--f-accent);color:var(--f-on-accent);font:inherit;font-weight:600;cursor:pointer;text-decoration:none;white-space:nowrap}
         .forum a.forum-btn{color:var(--f-on-accent)}.forum-btn.sm{padding:6px 12px;font-size:.9em}.forum-btn.ghost,.forum a.forum-btn.ghost{background:transparent;color:inherit;border-color:var(--f-line)}
-        .forum-btn.danger,.forum a.forum-btn.danger{background:transparent;color:#b42318;border-color:rgba(180,35,24,.4)}.forum-btn:hover{filter:brightness(.94)}
+        .forum-btn.danger,.forum a.forum-btn.danger{background:transparent;color:var(--f-danger);border-color:color-mix(in srgb,var(--f-danger) 40%,transparent)}.forum-btn:hover{filter:brightness(.94)}
         .forum-me{display:flex;flex-wrap:nowrap;gap:14px;align-items:center}.forum-me .forum-btn.sm{padding:9px 16px;font-size:1em}
-        @media(max-width:600px){.forum-search{flex-basis:100%;max-width:none}.forum-me{width:100%;gap:12px}.forum-me .forum-btn.sm{padding:6px 12px;font-size:.9em;margin-left:auto}}
+        @media(max-width:600px){.forum-search{flex-basis:100%;max-width:none}.forum-me{width:100%;gap:8px 12px;flex-wrap:wrap}.forum-me .forum-btn.sm{padding:6px 12px;font-size:.9em;margin-left:auto}}
         .forum-me a{text-decoration:none}.forum-me-name{display:inline-flex;align-items:center;gap:8px;font-weight:600}
         .forum-crumbs{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:.9em;margin:0 0 12px;opacity:.85}.forum-crumbs a{text-decoration:none}
         .forum-head{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:flex-end;justify-content:space-between;margin:0 0 18px}.forum-head p{margin:0}
@@ -283,10 +300,12 @@ internal static class ForumHtml
         .forum-hit{padding:12px 16px;border-top:1px solid var(--f-line)}.forum-hit:first-child{border-top:0}.forum-hit p{margin:4px 0 0;font-size:.92em;opacity:.85}
         .forum-profile{display:flex;gap:16px;align-items:center;margin:0 0 18px}.forum-profile .forum-avatar{width:64px;height:64px;font-size:1.3em}
         .forum-mod{margin:24px 0 0;padding:14px 16px;border:1px dashed var(--f-line);border-radius:var(--f-radius)}.forum-mod h2{margin:0 0 10px;font-size:1em}
-        .forum-mod form{display:inline-flex;gap:6px;align-items:center;margin:0 8px 8px 0}.forum-mod select{padding:7px 10px;border:1px solid var(--f-line);border-radius:8px;font:inherit;background:transparent;color:inherit}
+        .forum-mod form{display:inline-flex;gap:6px;align-items:center;margin:0 8px 8px 0}.forum-mod input[type=text],.forum-mod select{padding:7px 10px;border:1px solid var(--f-line);border-radius:8px;font:inherit;background:transparent;color:inherit}
         .forum-member.gone{opacity:.7;font-style:italic}
-        .forum-confirm{display:inline-block;margin:0 8px 8px 0;vertical-align:top}.forum-confirm>summary{list-style:none;display:inline-block;padding:4px 10px;border:1px solid rgba(180,35,24,.4);border-radius:6px;color:#b42318;cursor:pointer;font-size:.85em}
+        .forum-confirm{display:inline-block;margin:0 8px 8px 0;vertical-align:top}.forum-confirm>summary{list-style:none;display:inline-block;padding:4px 10px;border:1px solid color-mix(in srgb,var(--f-danger) 40%,transparent);border-radius:6px;color:var(--f-danger);cursor:pointer;font-size:.85em}
         .forum-confirm>summary::-webkit-details-marker{display:none}.forum-confirm[open]>summary{opacity:.6}.forum-confirm>span{display:inline-block;margin:0 8px;font-size:.88em}.forum-confirm form{display:inline}
         .forum-mod .forum-confirm>summary{padding:7px 12px;font-size:.9em;border-radius:var(--btn-radius,8px)}
+        .forum-editor textarea.short{min-height:90px}.forum-editor.narrow{max-width:520px}.forum-box>.forum-muted{padding:12px 16px;margin:0}
+        @media(max-width:700px){.forum-post-actions a,.forum-post-actions button,.forum-confirm>summary{padding:8px 12px}}
         """;
 }

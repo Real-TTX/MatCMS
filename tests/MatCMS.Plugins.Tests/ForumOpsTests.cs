@@ -259,4 +259,42 @@ public class ForumOpsTests : IClassFixture<ForumApp>
         Assert.Equal("applied", Status(await UndoAsync(ban)));
         Assert.False((await RunAsync("member.list", new JsonObject { ["search"] = "paul@" }))["data"]!["members"]![0]!["banned"]!.GetValue<bool>());
     }
+
+    [Fact]
+    public async Task Undoing_a_ban_puts_back_only_what_it_changed_and_leaves_no_empty_profile()
+    {
+        await _f.InstallAsync();
+        await _f.AsAsync("selma");                                                // an account that never wrote: no forum profile
+        var selma = await _f.MemberIdAsync("selma");
+        Assert.Empty((await RunAsync("member.list", new JsonObject { ["search"] = "selma@" }))["data"]!["members"]!.AsArray());
+        var ban = await RunAsync("member.update", new JsonObject { ["id"] = selma, ["banned"] = true });
+        Assert.Equal("applied", Status(ban));
+        Assert.Single((await RunAsync("member.list", new JsonObject { ["search"] = "selma@" }))["data"]!["members"]!.AsArray());
+        Assert.Equal("applied", Status(await UndoAsync(ban)));
+        Assert.Empty((await RunAsync("member.list", new JsonObject { ["search"] = "selma@" }))["data"]!["members"]!.AsArray());
+
+        // a member with a signature is banned, changes nothing herself — the undo of the ban leaves the signature alone
+        await StartThreadAsync("petra", "Petras Thema");
+        var petra = await _f.MemberIdAsync("petra");
+        var c = await _f.AsAsync("petra");
+        Assert.Equal(HttpStatusCode.Redirect, (await SubmitAsync(c, "/forum/mitglied/" + petra, new() { ["action"] = "signature", ["signature"] = "Grüße von Petra" })).StatusCode);
+        var banPetra = await RunAsync("member.update", new JsonObject { ["id"] = petra, ["banned"] = true });
+        Assert.False(((JsonObject)banPetra["undo"]!["args"]!).ContainsKey("signature"));
+        Assert.Equal("applied", Status(await UndoAsync(banPetra)));
+        var back = (await RunAsync("member.list", new JsonObject { ["search"] = "petra@" }))["data"]!["members"]![0]!;
+        Assert.False(back["banned"]!.GetValue<bool>());
+        Assert.Equal("Grüße von Petra", back["signature"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task A_search_says_when_there_are_more_hits_than_the_page()
+    {
+        for (var i = 1; i <= 3; i++) await StartThreadAsync("quentin", "Zebrastreifen Nummer " + i);
+        var page = (await RunAsync("thread.list", new JsonObject { ["search"] = "Zebrastreifen", ["limit"] = 2 }))["data"]!;
+        Assert.Equal(2, page["threads"]!.AsArray().Count);
+        Assert.True(page["more"]!.GetValue<bool>());
+        var rest = (await RunAsync("thread.list", new JsonObject { ["search"] = "Zebrastreifen", ["limit"] = 2, ["offset"] = 2 }))["data"]!;
+        Assert.Single(rest["threads"]!.AsArray());
+        Assert.False(rest["more"]!.GetValue<bool>());
+    }
 }

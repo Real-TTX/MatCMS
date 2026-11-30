@@ -10,7 +10,6 @@ internal static class StoreAdmin
 {
     private const string Base = StoreUrls.Admin;
     private static string Id(long id) => id.ToString(CultureInfo.InvariantCulture);
-    private static string When(DateTime? d) => d?.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture) ?? "–";
 
     public static async Task<string?> BadgeAsync(IPluginContext ctx, CancellationToken ct)
     {
@@ -34,7 +33,7 @@ internal static class StoreAdmin
                 Ui.Badge(ctx.T(StoreText.KindKey(v.Kind)), v.Kind == "native" ? UiTone.Warning : UiTone.Default),
                 Ui.Stack(Ui.Text(pub?.Name ?? "?"), pub?.Verified == true ? Ui.Badge(ctx.T("store.verified"), UiTone.Success) : null),
                 item?.Status == ItemStatus.Draft ? ctx.T("store.admin.newEntry") : ctx.T("store.admin.update"),
-                When(v.Created)));
+                StoreHtml.When(ctx, v.Created)));
         }
         return PluginResult.Page(Ui.Stack(
             Ui.PageHead(null, null, Ui.Button(ctx.T("store.admin.viewStore"), StoreUrls.Home, UiButtonKind.Ghost, "ti-external-link") with { NewTab = true }),
@@ -59,6 +58,7 @@ internal static class StoreAdmin
             {
                 var (keyId, sig) = StoreSig.Parse(ctx.Request.F("signature"));
                 if (!StoreSig.Verify(ctx, text, keyId, sig)) error = ctx.T("store.admin.err.signature");
+                else if (!await StillInReviewAsync(db, v.Id, ct)) return PluginResult.Redirect(Base + "review", ctx.T("store.admin.alreadyDecided", item.Name, v.Version));
                 else
                 {
                     await db.Versions.UpdateAsync(v.Id, new Dictionary<string, object?>
@@ -74,6 +74,7 @@ internal static class StoreAdmin
             {
                 var reason = StoreText.Cut(ctx.Request.F("reason").Trim(), 2000);
                 if (reason.Length == 0) error = ctx.T("store.admin.err.reason");
+                else if (!await StillInReviewAsync(db, v.Id, ct)) return PluginResult.Redirect(Base + "review", ctx.T("store.admin.alreadyDecided", item.Name, v.Version));
                 else
                 {
                     await db.Versions.UpdateAsync(v.Id, new Dictionary<string, object?> { ["status"] = VersionStatus.Rejected, ["reason"] = reason }, ct);
@@ -88,9 +89,9 @@ internal static class StoreAdmin
         var files = v.Files.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         var facts = Ui.Card(ctx.T("store.admin.package"), Ui.KeyValue(
                 (ctx.T("store.col.item"), item.Name + " (" + item.Key + ")"), (ctx.T("store.fact.version"), v.Version),
-                (ctx.T("store.fact.kind"), ctx.T(StoreText.KindKey(v.Kind)) + (v.Api.Length > 0 ? " · API " + v.Api : "")),
-                (ctx.T("store.fact.publisher"), (pub?.Name ?? "?") + (pub?.Verified == true ? " ✓" : "")),
-                (ctx.T("store.admin.size"), StoreText.Size(v.Size)), (ctx.T("store.fact.sha"), v.Sha256), (ctx.T("store.col.submitted"), When(v.Created)),
+                (ctx.T("store.fact.kind"), ctx.T(StoreText.KindKey(v.Kind)) + (v.Api.Length > 0 ? " · " + ctx.T("store.fact.api", v.Api) : "")),
+                (ctx.T("store.fact.publisher"), (pub?.Name ?? "?") + (pub?.Verified == true ? " (" + ctx.T("store.verified") + ")" : "")),
+                (ctx.T("store.admin.size"), StoreText.Size(v.Size)), (ctx.T("store.fact.sha"), v.Sha256), (ctx.T("store.col.submitted"), StoreHtml.When(ctx, v.Created)),
                 (ctx.T("store.col.status"), ctx.T("store.vstatus." + v.Status))),
             Ui.Button(ctx.T("store.admin.download"), Base + "package/" + Id(v.Id), UiButtonKind.Ghost, "ti-download"));
         var notes = Ui.Card(ctx.T("store.admin.notes"),
@@ -112,6 +113,11 @@ internal static class StoreAdmin
                         Ui.Submit(ctx.T("store.admin.reject"), UiButtonKind.Danger, "action", "reject"))));
         return PluginResult.Page(Ui.Columns(new UiNode?[] { decide, notes }, new UiNode?[] { facts }), item.Name + " " + v.Version);
     }
+
+    /// <summary>Whether a version still waits — read again right before a decision is written, so a form sent twice (or two operators at once)
+    /// cannot decide it twice: one mail to the publisher, one publication date.</summary>
+    private static async Task<bool> StillInReviewAsync(StoreDb db, long versionId, CancellationToken ct) =>
+        await db.VersionAsync(versionId, ct) is { Status: VersionStatus.Review };
 
     private static async Task MailPublisherAsync(IPluginContext ctx, Publisher? pub, string template, Item item, PackageVersion v, string reason, CancellationToken ct)
     {
@@ -147,11 +153,15 @@ internal static class StoreAdmin
             rows.Add(Ui.RowFor(item.Name + " " + item.Key + " " + (pub?.Name ?? ""),
                 Ui.Stack(Ui.Link(item.Name, Base + "items/" + Id(item.Id)), Ui.Muted(item.Key)),
                 Ui.Badge(ctx.T("store.istatus." + item.Status), item.Status == ItemStatus.Published ? UiTone.Success : item.Status == ItemStatus.Withdrawn ? UiTone.Error : UiTone.Default),
-                item.LatestVersion.Length > 0 ? item.LatestVersion : "–", pub?.Name ?? "?", StoreHtml.N(item.Downloads)));
+                item.LatestVersion.Length > 0 ? item.LatestVersion : "–", pub?.Name ?? "?", StoreHtml.N(ctx, item.Downloads)) with { Tags = item.Status });
         }
         return PluginResult.Page(Ui.Table(new[] { Ui.Column(ctx.T("store.col.item")), Ui.Column(ctx.T("store.col.status")), Ui.Column(ctx.T("store.fact.version")),
                 Ui.Column(ctx.T("store.fact.publisher")), Ui.Column(ctx.T("store.col.downloads"), right: true) },
-            rows, ctx.T("store.admin.search"), emptyText: ctx.T("store.admin.noItems")), ctx.T("store.admin.items"));
+            rows, ctx.T("store.admin.search"), emptyText: ctx.T("store.admin.noItems")) with
+        {
+            Filter = Ui.ListFilter(ctx.T("store.admin.filter"), (ItemStatus.Published, ctx.T("store.istatus.published")), (ItemStatus.Draft, ctx.T("store.istatus.draft")),
+                (ItemStatus.Withdrawn, ctx.T("store.istatus.withdrawn")))
+        }, ctx.T("store.admin.items"));
     }
 
     public static async Task<PluginResult> ItemAsync(IPluginContext ctx, CancellationToken ct)
@@ -165,8 +175,8 @@ internal static class StoreAdmin
             switch (ctx.Request.Action)
             {
                 case "withdraw-version" when long.TryParse(ctx.Request.F("id"), out var vid) && await db.VersionAsync(vid, ct) is { Status: VersionStatus.Published } v && v.ItemId == item.Id:
-                    await db.Versions.UpdateAsync(v.Id, new Dictionary<string, object?> { ["status"] = VersionStatus.Withdrawn, ["reason"] = reason }, ct);
-                    await db.RefreshItemAsync(item.Id, ct);
+                    if (reason.Length == 0) return PluginResult.Redirect(Base + "items/" + Id(item.Id), ctx.T("store.admin.err.reason"), isError: true);
+                    await StoreDb.WithdrawVersionAsync(db, v, reason, ct);
                     return PluginResult.Redirect(Base + "items/" + Id(item.Id), ctx.T("store.admin.versionWithdrawn", v.Version));
                 case "withdraw-item":
                     await db.UpdateItemAsync(item.Id, new Dictionary<string, object?> { ["status"] = ItemStatus.Withdrawn }, ct);
@@ -179,21 +189,35 @@ internal static class StoreAdmin
         }
         var pub = await db.PublisherAsync(item.PublisherId, ct);
         var rows = new List<UiTableRow>();
+        // Withdrawing a version asks for the reason in a dialog: the reason is what sites and visitors see next to "withdrawn" (a bare row
+        // action posted none, so it was always empty).
+        var dialogs = new List<UiNode>();
         foreach (var v in await db.VersionsOfAsync(item.Id, ct))
+        {
+            UiNode last = Ui.Muted(v.Reason);
+            if (v.Status == VersionStatus.Published)
+            {
+                var dialog = "withdraw-" + Id(v.Id);
+                last = Ui.Submit(ctx.T("store.admin.withdraw"), UiButtonKind.Danger, small: true) with { Opens = dialog };
+                dialogs.Add(Ui.Dialog(dialog, ctx.T("store.admin.withdrawVersion", v.Version),
+                    Ui.Text(ctx.T("store.admin.confirmWithdraw", v.Version)),
+                    Ui.Form(
+                        Ui.TextArea("reason", ctx.T("store.admin.withdrawReason"), "", 3) with { Required = true, Help = ctx.T("store.admin.withdrawReasonHelp") },
+                        Ui.FormActions(Ui.Submit(ctx.T("store.admin.withdraw"), UiButtonKind.Danger, "action", "withdraw-version")))
+                    with { Hidden = new Dictionary<string, string> { ["id"] = Id(v.Id) } }));
+            }
             rows.Add(Ui.Row(
                 v.Status == VersionStatus.Review ? Ui.Link(v.Version, Base + "review/" + Id(v.Id)) : (UiNode)Ui.Text(v.Version),
                 ctx.T(StoreText.KindKey(v.Kind)),
                 Ui.Badge(ctx.T("store.vstatus." + v.Status), v.Status == VersionStatus.Published ? UiTone.Success : v.Status is VersionStatus.Rejected or VersionStatus.Withdrawn ? UiTone.Error : UiTone.Warning),
-                When(v.PublishedAt ?? v.Created), StoreHtml.N(v.Downloads),
-                v.Status == VersionStatus.Published
-                    ? Ui.Action(ctx.T("store.admin.withdraw"), "withdraw-version", Id(v.Id), UiButtonKind.Danger, ctx.T("store.admin.confirmWithdraw", v.Version)) with { WithLabel = true }
-                    : (UiNode)Ui.Muted(v.Reason)));
+                StoreHtml.When(ctx, v.PublishedAt ?? v.Created), StoreHtml.N(ctx, v.Downloads), last));
+        }
         var side = new UiNode?[]
         {
             Ui.Card(ctx.T("store.admin.entry"), Ui.KeyValue((ctx.T("store.col.status"), ctx.T("store.istatus." + item.Status)), (ctx.T("store.fact.publisher"), pub?.Name ?? "?"),
-                    (ctx.T("store.fact.downloads"), StoreHtml.N(item.Downloads)), (ctx.T("store.fact.license"), item.License.Length > 0 ? item.License : "–")),
+                    (ctx.T("store.fact.downloads"), StoreHtml.N(ctx, item.Downloads)), (ctx.T("store.fact.license"), item.License.Length > 0 ? item.License : "–")),
                 item.Status == ItemStatus.Published ? Ui.Button(ctx.T("store.viewPublic"), StoreUrls.Item(item.Key), UiButtonKind.Ghost, "ti-external-link") with { NewTab = true } : null),
-            Ui.Card(ctx.T("store.admin.danger"),
+            Ui.Card(ctx.T(item.Status == ItemStatus.Withdrawn ? "store.admin.restoreItem" : "store.admin.danger"),
                 item.Status == ItemStatus.Withdrawn
                     ? Ui.Action(ctx.T("store.admin.restoreItem"), "restore-item", null, UiButtonKind.Ghost) with { WithLabel = true }
                     : Ui.Action(ctx.T("store.admin.withdrawItem"), "withdraw-item", null, UiButtonKind.Danger, ctx.T("store.admin.confirmWithdrawItem", item.Name)) with { WithLabel = true })
@@ -204,7 +228,7 @@ internal static class StoreAdmin
                 Ui.Column(ctx.T("store.col.submitted")), Ui.Column(ctx.T("store.col.downloads"), right: true), Ui.Column("", actions: true) }, rows)),
             Ui.Card(ctx.T("store.texts"), Ui.Text(item.Summary.Length > 0 ? item.Summary : "–"), Ui.Muted(item.Description))
         };
-        return PluginResult.Page(Ui.Columns(main, side), item.Name);
+        return PluginResult.Page(Ui.Stack(dialogs.Prepend(Ui.Columns(main, side)).ToArray()), item.Name);
     }
 
     // ---- publishers -----------------------------------------------------------------------------------------------------
@@ -242,7 +266,7 @@ internal static class StoreAdmin
             rows.Add(Ui.RowFor(p.Name + " " + (acc?.Email ?? ""),
                 Ui.Stack(Ui.Link(p.Name, StoreUrls.Publisher(p.Slug), newTab: true), Ui.Muted(acc?.Email ?? "")),
                 Ui.Inline(p.Verified ? Ui.Badge(ctx.T("store.verified"), UiTone.Success) : null, p.Blocked ? Ui.Badge(ctx.T("store.admin.blocked"), UiTone.Error) : null),
-                count.ToString(CultureInfo.InvariantCulture), When(p.Created),
+                count.ToString(CultureInfo.InvariantCulture), StoreHtml.When(ctx, p.Created),
                 Ui.Inline(
                     p.Verified ? Ui.Action(ctx.T("store.admin.unverify"), "unverify", Id(p.Id)) with { WithLabel = true }
                                : Ui.Action(ctx.T("store.admin.verify"), "verify", Id(p.Id)) with { WithLabel = true },

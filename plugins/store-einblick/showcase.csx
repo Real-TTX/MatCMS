@@ -23,7 +23,7 @@ using MatCMS.Plugin;
 public static class SeShowcase
 {
     public const string BlockType = "store_einblick";
-    private const string Agent = "MatCMS-Store-Einblick/1.3";
+    private const string Agent = "MatCMS-Store-Einblick/1.6";
 
     public static void Configure(IPluginBuilder b)
     {
@@ -32,7 +32,7 @@ public static class SeShowcase
 
         b.Settings
             .Choice("source", "se.set.source", "cloud", new[] { new FieldOption("cloud", "se.o.srcCloud"), new FieldOption("matcms", "se.o.srcMatcms") }, "se.set.sourceHelp")
-            .Text("storeUrl", "se.set.url", "https://cloud2.matthix.de", "se.set.urlHelp")
+            .Text("storeUrl", "se.set.url", DefaultCloud, "se.set.urlHelp")
             .Number("cacheMinutes", "se.set.cache", 30, 1, 1440, "se.set.cacheHelp");
 
         b.Block(new BlockSpec(BlockType, "se.block.name", "se.block.desc")
@@ -88,23 +88,38 @@ public static class SeShowcase
         var minutes = double.TryParse(ctx.Settings.Get("cacheMinutes"), NumberStyles.Float, CultureInfo.InvariantCulture, out var m) ? Math.Clamp(m, 1, 1440) : 30;
         var cacheKey = url + "|" + Source(ctx);
         if (!fresh && Cache.TryGetValue(cacheKey, out var hit) && DateTime.UtcNow - hit.At < TimeSpan.FromMinutes(minutes)) return (hit.Data, null);
+        // A store that just failed is not asked again for a minute: every page view with the block would wait out the timeout once more.
+        if (!fresh && !Cache.ContainsKey(cacheKey) && Failed.TryGetValue(cacheKey, out var failedAt) && DateTime.UtcNow - failedAt < Retry)
+            return (null, ctx.T("se.err.fetch"));
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(6) };
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(6), MaxResponseContentBufferSize = MaxCatalogBytes };
             http.DefaultRequestHeaders.UserAgent.ParseAdd(Agent);
             using var res = await http.GetAsync(url + CatalogPath(ctx), ct);
             if (!res.IsSuccessStatusCode) throw new HttpRequestException("HTTP " + (int)res.StatusCode);
             var body = await res.Content.ReadAsStringAsync(ct);
-            if (body.Length > 2_000_000 || JsonNode.Parse(body) is not JsonObject data) throw new HttpRequestException("keine gültige Antwort");
+            if (JsonNode.Parse(body) is not JsonObject data) throw new HttpRequestException("keine gültige Antwort");
             Cache[cacheKey] = new Cached(DateTime.UtcNow, data);
+            Failed.TryRemove(cacheKey, out _);
             return (data, null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             ctx.Log("Store-Einblick: " + url + " – " + ex.Message);
-            return Cache.TryGetValue(cacheKey, out var stale) ? (stale.Data, null) : (null, ctx.T("se.err.fetch"));
+            if (Cache.TryGetValue(cacheKey, out var stale))
+            {
+                // The last copy, however old, stays in the window — and counts as fresh for one more minute, so the next views do not wait again.
+                Cache[cacheKey] = stale with { At = DateTime.UtcNow - TimeSpan.FromMinutes(minutes) + Retry };
+                return (stale.Data, null);
+            }
+            Failed[cacheKey] = DateTime.UtcNow;
+            return (null, ctx.T("se.err.fetch"));
         }
     }
+
+    private const int MaxCatalogBytes = 2_000_000;
+    private static readonly TimeSpan Retry = TimeSpan.FromMinutes(1);
+    private static readonly ConcurrentDictionary<string, DateTime> Failed = new();
 
     /// <summary>Where the catalogue comes from: a MatCMS cloud's store ("cloud", <c>/api/public/store</c>) or the official MatCMS Store on
     /// matcms.de ("matcms", <c>/store/api/catalog</c> — the same shape, see plugins/matcms-store). Only these two, never a path from the settings.</summary>
@@ -114,11 +129,17 @@ public static class SeShowcase
         ? "/store/api/plugins/" + Uri.EscapeDataString(key) + "/images/" + N(id)
         : "/api/public/store/plugins/" + Uri.EscapeDataString(key) + "/image/" + N(id);
 
-    /// <summary>The cloud's address from the settings: only http(s), no path, no trailing slash.</summary>
+    /// <summary>The default address of the setting — a cloud. Chosen "MatCMS Store" without changing it means matcms.de.</summary>
+    private const string DefaultCloud = "https://cloud2.matthix.de", MatcmsStore = "https://matcms.de";
+
+    /// <summary>The store's address from the settings: only http(s), no path, no trailing slash, no user name or password (it would land in the log).
+    /// For the MatCMS Store an empty or untouched address is matcms.de — the cloud default has no <c>/store/api</c> and answered 404.</summary>
     public static string? BaseUrl(IPluginContext ctx)
     {
         var raw = (ctx.Settings.Get("storeUrl") ?? "").Trim().TrimEnd('/');
+        if (Source(ctx) == "matcms" && (raw.Length == 0 || string.Equals(raw, DefaultCloud, StringComparison.OrdinalIgnoreCase))) raw = MatcmsStore;
         return Uri.TryCreate(raw, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp) && string.IsNullOrEmpty(u.Query)
+            && u.UserInfo.Length == 0
             ? u.GetLeftPart(UriPartial.Authority) : null;
     }
 
@@ -138,6 +159,8 @@ public static class SeShowcase
     private static string S(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
     private static string E(string s) => WebUtility.HtmlEncode(s);
     private static string N(int n) => n.ToString(CultureInfo.InvariantCulture);
+    /// <summary>"1 Bild", "3 Bilder": a text with a number, its key + "1" for exactly one.</summary>
+    private static string Count(IPluginContext ctx, string key, int n) => n == 1 ? ctx.T(key + "1") : ctx.T(key, n);
 
     // ---- the block --------------------------------------------------------------------------------------------------
 
@@ -163,14 +186,16 @@ public static class SeShowcase
         }
 
         List<JsonObject> All(string name, bool wanted, Func<JsonObject, bool>? keep = null) => wanted
-            ? (data[name] as JsonArray ?? new JsonArray()).OfType<JsonObject>().Where(x => keep is null || keep(x)).Select(x => Localized(x, ctx.Locale)).ToList()
+            ? (data[name] as JsonArray ?? new JsonArray()).OfType<JsonObject>().Where(x => keep is null || keep(x)).ToList()
             : new List<JsonObject>();
-        var allPlugins = All("plugins", show is "plugins" or "all", p => kind.Length == 0 || S(p["kind"]) == kind);
+        // The kind of plugins is a field of "Plugins" only — a value left from before must not thin out "Everything".
+        var allPlugins = All("plugins", show is "plugins" or "all", p => show != "plugins" || kind.Length == 0 || S(p["kind"]) == kind);
         var allTemplates = All("templates", show is "templates" or "all");
         var allComponents = All("components", show is "components" or "all");
-        var plugins = allPlugins.Take(limit).ToList();
-        var templates = allTemplates.Take(limit).ToList();
-        var components = allComponents.Take(limit).ToList();
+        // Translated after the limit: only the cards that are drawn are copied.
+        var plugins = allPlugins.Take(limit).Select(x => Localized(x, ctx.Locale)).ToList();
+        var templates = allTemplates.Take(limit).Select(x => Localized(x, ctx.Locale)).ToList();
+        var components = allComponents.Take(limit).Select(x => Localized(x, ctx.Locale)).ToList();
         var shown = plugins.Count + templates.Count + components.Count;
 
         // The toolbar — the kinds as tabs, a search box — only where it helps, and hidden until the script runs: without it every entry stays
@@ -199,19 +224,18 @@ public static class SeShowcase
         {
             // One kind: how many the store holds (the headings of "everything" carry their own numbers).
             var parts = new List<string>();
-            if (show == "plugins") parts.Add(ctx.T("se.count.plugins", allPlugins.Count));
-            if (show == "templates") parts.Add(ctx.T("se.count.templates", allTemplates.Count));
-            if (show == "components") parts.Add(ctx.T("se.count.components", allComponents.Count));
+            if (show == "plugins") parts.Add(Count(ctx, "se.count.plugins", allPlugins.Count));
+            if (show == "templates") parts.Add(Count(ctx, "se.count.templates", allTemplates.Count));
+            if (show == "components") parts.Add(Count(ctx, "se.count.components", allComponents.Count));
             sb.Append("<p class=\"se-counts\">").Append(E(string.Join(" · ", parts))).Append("</p>");
         }
 
-        if (show is "plugins" or "all")
+        // One rule for the three groups: "everything" draws the kinds that have entries; one kind is drawn even when it has none.
+        if (show == "plugins" || grouped && plugins.Count > 0)
         {
             OpenGroup(sb, "plugins", grouped ? ctx.T("se.o.plugins") : null, plugins.Count, counts, cols);
             foreach (var p in plugins) PluginCard(sb, ctx, p);
-            sb.Append("</div>");
-            if (plugins.Count == 0) sb.Append("<p class=\"se-empty\">").Append(E(ctx.T("se.none"))).Append("</p>");
-            sb.Append("</div>");
+            sb.Append("</div></div>");
         }
         if (show == "templates" || grouped && templates.Count > 0)
         {
@@ -225,7 +249,8 @@ public static class SeShowcase
             foreach (var c in components) ComponentCard(sb, c);
             sb.Append("</div></div>");
         }
-        if (tabs || search) sb.Append("<p class=\"se-empty se-nohit\" hidden>").Append(E(ctx.T("se.nothing"))).Append("</p>");
+        if (shown == 0) sb.Append("<p class=\"se-empty\">").Append(E(ctx.T("se.none"))).Append("</p>");
+        if (tabs || search) sb.Append("<p class=\"se-empty se-nohit\" role=\"status\" hidden>").Append(E(ctx.T("se.nothing"))).Append("</p>");
 
         var more = F("moreUrl");
         if (F("moreText") is { Length: > 0 } mt && (more.StartsWith('/') && !more.StartsWith("//") || more.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
@@ -287,7 +312,7 @@ public static class SeShowcase
         if (pics.Count > 0)
         {
             Link(0, "se-cover", true);
-            if (pics.Count == 2) sb.Append("<span class=\"se-count\">").Append(E(ctx.T("se.pictures", pics.Count))).Append("</span>");
+            if (pics.Count == 2) sb.Append("<span class=\"se-count\">").Append(E(Count(ctx, "se.pictures", pics.Count))).Append("</span>");
             sb.Append("</a>");
         }
         else sb.Append("<span class=\"se-ph\" aria-hidden=\"true\">").Append(E(Initials(name))).Append("</span>");
@@ -306,7 +331,9 @@ public static class SeShowcase
         }
         sb.Append("<div class=\"se-body\"><h3>").Append(E(name)).Append("</h3>");
         Publisher(sb, ctx, p);
-        if (description.Length > 0) sb.Append("<p class=\"se-desc\">").Append(E(description)).Append("</p>");
+        // The card shows the short text where the store has one (the MatCMS Store does), the beginning of the description otherwise.
+        if ((S(p["summary"]) is { Length: > 0 } summary ? summary : description) is { Length: > 0 } cardText)
+            sb.Append("<p class=\"se-desc\">").Append(E(cardText)).Append("</p>");
         sb.Append("<div class=\"se-foot\"><span class=\"se-chip\">").Append(E(ctx.T("se.version", S(p["version"])))).Append("</span>");
         if (Day(S(p["updated"]), ctx.Locale) is { } day) sb.Append("<span>").Append(E(day)).Append("</span>");
         sb.Append("<button type=\"button\" class=\"se-open\" data-se-open hidden>").Append(E(ctx.T("se.details"))).Append(" <span aria-hidden=\"true\">→</span></button></div></div>");
@@ -322,7 +349,7 @@ public static class SeShowcase
             // A strip to scroll through, each picture with its caption. Buttons, not lightbox links: each opens the card's own link of
             // that picture, so every picture is ONE entry in the lightbox.
             sb.Append("<div class=\"se-strip\"><div class=\"se-dpics").Append(pics.Count == 1 ? " se-one" : pics.Count == 2 ? " se-two" : "")
-              .Append("\" role=\"group\" aria-label=\"").Append(E(ctx.T("se.pictures", pics.Count))).Append("\">");
+              .Append("\" role=\"group\" aria-label=\"").Append(E(Count(ctx, "se.pictures", pics.Count))).Append("\">");
             for (var i = 0; i < pics.Count; i++)
             {
                 sb.Append("<button type=\"button\" data-se-pic=\"").Append(N(i)).Append("\"><span class=\"se-shot\"><img src=\"").Append(E(Src(i)))
@@ -346,7 +373,7 @@ public static class SeShowcase
         Fact(sb, ctx.T("se.fact.publisher"), S(p["publisher"]));
         if (pics.Count > 0) Fact(sb, ctx.T("se.fact.pictures"), N(pics.Count));
         sb.Append("</dl></div><p class=\"se-install\">").Append(E(ctx.T("se.install")));
-        if (native) sb.Append(' ').Append(E(ctx.T("se.installNative")));
+        if (native) sb.Append(' ').Append(E(ctx.T(Source(ctx) == "matcms" ? "se.installNativeSigned" : "se.installNative")));
         sb.Append("</p></div></div></article>");
     }
 
@@ -355,7 +382,7 @@ public static class SeShowcase
         if (S(p["publisher"]) is not { Length: > 0 } pub) return;
         sb.Append("<div class=\"se-publisher\">").Append(E(ctx.T("se.by"))).Append(' ');
         if (SafeUrl(S(p["publisherUrl"])) is { Length: > 0 } purl)
-            sb.Append("<a href=\"").Append(E(purl)).Append("\" rel=\"noopener\" target=\"_blank\">").Append(E(pub)).Append("</a>");
+            sb.Append("<a href=\"").Append(E(purl)).Append("\" rel=\"noopener noreferrer\" target=\"_blank\">").Append(E(pub)).Append("</a>");
         else sb.Append("<strong>").Append(E(pub)).Append("</strong>");
         sb.Append("</div>");
     }
@@ -372,17 +399,20 @@ public static class SeShowcase
     private static void TemplateCard(StringBuilder sb, JsonObject t)
     {
         var name = S(t["name"]);
-        var accent = Hex(S(t["accent"])) ?? "#888888";
-        var bg = Hex(S(t["background"])) ?? "#ffffff";
-        var head = Hex(S(t["heading"])) ?? "#111111";
-        var text = Hex(S(t["text"])) ?? head;
-        var headerBg = Hex(S(t["headerBg"])) ?? bg;
-        var headerText = Hex(S(t["headerText"])) ?? head;
-        var alt = Hex(S(t["alt"]));
-        var secondary = Hex(S(t["secondary"]));
-        var radius = int.TryParse(S(t["buttonRadius"]), NumberStyles.None, CultureInfo.InvariantCulture, out var r) ? Math.Clamp(r, 0, 40) : 4;
-        var headingFont = Font(S(t["headingFont"]));
-        var bodyFont = Font(S(t["bodyFont"]));
+        // A cloud sends the look flat; the MatCMS Store nests it under "look" (and calls the header colour "headerBackground").
+        var lk = t["look"] as JsonObject ?? t;
+        string L(string field) => S(lk[field]) is { Length: > 0 } v ? v : S(t[field]);
+        var accent = Hex(L("accent")) ?? Hex(S(t["accentColor"])) ?? "#888888";
+        var bg = Hex(L("background")) ?? "#ffffff";
+        var head = Hex(L("heading")) ?? "#111111";
+        var text = Hex(L("text")) ?? head;
+        var headerBg = Hex(L("headerBg")) ?? Hex(L("headerBackground")) ?? bg;
+        var headerText = Hex(L("headerText")) ?? head;
+        var alt = Hex(L("alt"));
+        var secondary = Hex(L("secondary"));
+        var radius = int.TryParse(L("buttonRadius"), NumberStyles.None, CultureInfo.InvariantCulture, out var r) ? Math.Clamp(r, 0, 40) : 4;
+        var headingFont = Font(L("headingFont"));
+        var bodyFont = Font(L("bodyFont"));
         var style = new StringBuilder()
             .Append("--ta:").Append(accent).Append(";--tb:").Append(bg).Append(";--th:").Append(head).Append(";--tx:").Append(text)
             .Append(";--thb:").Append(headerBg).Append(";--tht:").Append(headerText)
@@ -487,7 +517,8 @@ public static class SeShowcase
         if (entry is null || !Pictures(entry).Any(x => x.Id == id) || BaseUrl(ctx) is not { } url) return PluginResult.NotFound();
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+            // No redirects: the catalogue named this picture at this address, and a hop elsewhere (an internal host) is not what it named.
+            using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = MaxPictureBytes };
             http.DefaultRequestHeaders.UserAgent.ParseAdd(Agent);
             using var res = await http.GetAsync(url + ImagePath(ctx, key, id),
                 HttpCompletionOption.ResponseHeadersRead, ct);
@@ -697,7 +728,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
                 Ui.Stat(ctx.T("se.o.plugins"), count("plugins").ToString(CultureInfo.InvariantCulture), ctx.T("se.status.natives", natives)),
                 Ui.Stat(ctx.T("se.o.templates"), count("templates").ToString(CultureInfo.InvariantCulture)),
                 Ui.Stat(ctx.T("se.o.components"), count("components").ToString(CultureInfo.InvariantCulture))),
-            Ui.Muted(ctx.T("se.status.how"))), ctx.T("se.nav"));
+            Ui.Muted(ctx.T("se.status.how", CatalogPath(ctx)))), ctx.T("se.nav"));
     }
 }
 
@@ -707,7 +738,7 @@ public static class SeText
     public static readonly Dictionary<string, string> De = new()
     {
         ["se.nav"] = "Store-Einblick", ["se.tab.status"] = "Status",
-        ["se.set.url"] = "Adresse der Cloud", ["se.set.urlHelp"] = "Die MatCMS-Cloud, deren Store gezeigt wird, z. B. https://cloud2.matthix.de. Gelesen wird ihr öffentlicher Katalog – ohne Schlüssel.",
+        ["se.set.url"] = "Adresse des Stores", ["se.set.urlHelp"] = "Die MatCMS-Cloud, deren Store gezeigt wird, z. B. https://cloud2.matthix.de – oder https://matcms.de für den MatCMS Store (bleibt das Feld bei dieser Quelle leer oder unverändert, wird matcms.de gelesen). Gelesen wird der öffentliche Katalog – ohne Schlüssel.",
         ["se.set.source"] = "Quelle", ["se.set.sourceHelp"] = "Der Store einer MatCMS-Cloud oder der offizielle MatCMS Store (dann als Adresse https://matcms.de).", ["se.o.srcCloud"] = "Store einer Cloud", ["se.o.srcMatcms"] = "MatCMS Store (matcms.de)",
         ["se.set.cache"] = "Zwischenspeichern (Minuten)", ["se.set.cacheHelp"] = "So lange zeigt die Website den zuletzt geholten Katalog, bevor sie neu fragt.",
         ["se.block.name"] = "Store-Einblick", ["se.block.desc"] = "Zeigt die Plugins, Templates und Komponenten aus dem Store einer MatCMS-Cloud.",
@@ -717,6 +748,7 @@ public static class SeText
         ["se.o.plugins"] = "Plugins", ["se.o.templates"] = "Templates", ["se.o.components"] = "Komponenten", ["se.o.all"] = "Alles",
         ["se.o.kindAll"] = "Alle", ["se.o.kindScript"] = "Skript", ["se.o.kindNative"] = "Native", ["se.o.yes"] = "Ja", ["se.o.no"] = "Nein",
         ["se.count.plugins"] = "{0} Plugins", ["se.count.templates"] = "{0} Templates", ["se.count.components"] = "{0} Komponenten",
+        ["se.count.plugins1"] = "1 Plugin", ["se.count.templates1"] = "1 Template", ["se.count.components1"] = "1 Komponente", ["se.pictures1"] = "1 Bild",
         ["se.version"] = "Version {0}", ["se.none"] = "Keine Einträge.", ["se.by"] = "von", ["se.pictures"] = "{0} Bilder",
         ["se.tabAll"] = "Alle", ["se.search"] = "Im Store suchen …", ["se.nothing"] = "Nichts gefunden.",
         ["se.details"] = "Details", ["se.close"] = "Schließen", ["se.prev"] = "Vorige Bilder", ["se.next"] = "Weitere Bilder",
@@ -724,18 +756,19 @@ public static class SeText
         ["se.fact.publisher"] = "Herausgeber", ["se.fact.pictures"] = "Bilder",
         ["se.install"] = "So kommt es auf Ihre Website: im Admin unter Plugins → „Weiter durchsuchen …“ → „Installieren“.",
         ["se.installNative"] = "Ein natives Plugin läuft nur, wo „Native Plugins erlauben“ eingeschaltet ist.",
+        ["se.installNativeSigned"] = "Native Plugins aus dem MatCMS Store sind signiert und laufen ohne „Native Plugins erlauben“.",
         ["se.unavailable"] = "Der Store ist gerade nicht erreichbar.",
-        ["se.err.url"] = "Keine gültige Adresse der Cloud eingestellt (Einstellungen).", ["se.err.fetch"] = "Der Store-Katalog konnte nicht geladen werden.",
+        ["se.err.url"] = "Keine gültige Adresse des Stores eingestellt (Einstellungen).", ["se.err.fetch"] = "Der Store-Katalog konnte nicht geladen werden.",
         ["se.status.sub"] = "Woher der Block seine Einträge holt.", ["se.status.ok"] = "Katalog geladen von {0}.", ["se.status.refresh"] = "Neu laden",
         ["se.status.natives"] = "davon {0} Native",
-        ["se.status.how"] = "Den Block „Store-Einblick“ auf eine Seite setzen. Er liest den öffentlichen Katalog der Cloud (/api/public/store) und hält ihn für die eingestellte Zeit im Speicher.",
+        ["se.status.how"] = "Den Block „Store-Einblick“ auf eine Seite setzen. Er liest den öffentlichen Katalog des Stores ({0}) und hält ihn für die eingestellte Zeit im Speicher.",
     };
 
     public static readonly Dictionary<string, string> En = new()
     {
         ["se.nav"] = "Store showcase", ["se.tab.status"] = "Status",
         ["se.set.source"] = "Source", ["se.set.sourceHelp"] = "The store of a MatCMS cloud or the official MatCMS Store (then the address is https://matcms.de).", ["se.o.srcCloud"] = "A cloud's store", ["se.o.srcMatcms"] = "MatCMS Store (matcms.de)",
-        ["se.set.url"] = "Cloud address", ["se.set.urlHelp"] = "The MatCMS cloud whose store is shown, e.g. https://cloud2.matthix.de. Its public catalogue is read – no key needed.",
+        ["se.set.url"] = "Store address", ["se.set.urlHelp"] = "The MatCMS cloud whose store is shown, e.g. https://cloud2.matthix.de – or https://matcms.de for the MatCMS Store (with that source an empty or unchanged field reads matcms.de). The public catalogue is read – no key needed.",
         ["se.set.cache"] = "Keep for (minutes)", ["se.set.cacheHelp"] = "How long the site shows the catalogue it fetched last before it asks again.",
         ["se.block.name"] = "Store showcase", ["se.block.desc"] = "Shows the plugins, templates and components of a MatCMS cloud's store.",
         ["se.f.heading"] = "Heading", ["se.f.intro"] = "Introduction", ["se.f.show"] = "What to show", ["se.f.kind"] = "Kind of plugins",
@@ -744,6 +777,7 @@ public static class SeText
         ["se.o.plugins"] = "Plugins", ["se.o.templates"] = "Templates", ["se.o.components"] = "Components", ["se.o.all"] = "Everything",
         ["se.o.kindAll"] = "All", ["se.o.kindScript"] = "Script", ["se.o.kindNative"] = "Native", ["se.o.yes"] = "Yes", ["se.o.no"] = "No",
         ["se.count.plugins"] = "{0} plugins", ["se.count.templates"] = "{0} templates", ["se.count.components"] = "{0} components",
+        ["se.count.plugins1"] = "1 plugin", ["se.count.templates1"] = "1 template", ["se.count.components1"] = "1 component", ["se.pictures1"] = "1 picture",
         ["se.version"] = "Version {0}", ["se.none"] = "No entries.", ["se.by"] = "by", ["se.pictures"] = "{0} pictures",
         ["se.tabAll"] = "All", ["se.search"] = "Search the store …", ["se.nothing"] = "Nothing found.",
         ["se.details"] = "Details", ["se.close"] = "Close", ["se.prev"] = "Previous pictures", ["se.next"] = "More pictures",
@@ -751,10 +785,11 @@ public static class SeText
         ["se.fact.publisher"] = "Publisher", ["se.fact.pictures"] = "Pictures",
         ["se.install"] = "To put it on your website: in the admin, Plugins → “Browse further …” → “Install”.",
         ["se.installNative"] = "A native plugin only runs where “Allow native plugins” is switched on.",
+        ["se.installNativeSigned"] = "Native plugins from the MatCMS Store are signed and run without “Allow native plugins”.",
         ["se.unavailable"] = "The store cannot be reached at the moment.",
-        ["se.err.url"] = "No valid cloud address set (settings).", ["se.err.fetch"] = "The store catalogue could not be loaded.",
+        ["se.err.url"] = "No valid store address set (settings).", ["se.err.fetch"] = "The store catalogue could not be loaded.",
         ["se.status.sub"] = "Where the block gets its entries.", ["se.status.ok"] = "Catalogue loaded from {0}.", ["se.status.refresh"] = "Reload",
         ["se.status.natives"] = "{0} of them native",
-        ["se.status.how"] = "Put the block “Store showcase” on a page. It reads the cloud's public catalogue (/api/public/store) and keeps it in memory for the time set.",
+        ["se.status.how"] = "Put the block “Store showcase” on a page. It reads the store's public catalogue ({0}) and keeps it in memory for the time set.",
     };
 }

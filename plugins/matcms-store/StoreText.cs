@@ -19,13 +19,13 @@ internal static class StoreText
     /// <summary>Whether a language is English ("en", "en-GB") — the one second language an entry's texts can have.</summary>
     public static bool IsEnglish(string? locale) => locale is { Length: >= 2 } l && l.StartsWith("en", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>A slug of letters, digits and dashes (umlauts spelled out).</summary>
     /// <summary>The label key of a package kind: script, native, template, component.</summary>
     public static string KindKey(string kind) => kind switch
     {
         "native" => "store.kind.native", StorePackage.KindTemplate => "store.kind.template", StorePackage.KindComponent => "store.kind.component", _ => "store.kind.script"
     };
 
+    /// <summary>A slug of letters, digits and dashes (umlauts spelled out).</summary>
     public static string Slug(string s)
     {
         var sb = new StringBuilder();
@@ -39,15 +39,28 @@ internal static class StoreText
         return slug.Length == 0 ? "herausgeber" : Cut(slug, 50).Trim('-');
     }
 
-    /// <summary>A sort key for versions: the numeric parts compared as numbers ("1.10" after "1.9"), anything else after them as text.</summary>
+    /// <summary>
+    /// A sort key for versions, compared ORDINALLY (<see cref="CompareVersions"/>): the dotted parts as numbers ("1.10" after "1.9"), a pre-release
+    /// ("1.0-beta") before its release ("1.0"), and a release before a longer version ("1.0.1"). Build metadata ("+abc") does not count.
+    /// The markers are chosen by their place in ASCII: "!" (pre-release) &lt; "$" (end of a release) &lt; "." (one more part).
+    /// </summary>
     public static string VersionKey(string v)
     {
-        var parts = v.Split('.', '-', '+');
+        var plus = v.IndexOf('+');
+        if (plus >= 0) v = v[..plus];
+        var dash = v.IndexOf('-');
+        var pre = dash >= 0 ? v[(dash + 1)..] : null;
         var sb = new StringBuilder();
-        foreach (var p in parts.Take(6))
-            sb.Append(long.TryParse(p, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n.ToString("D10", CultureInfo.InvariantCulture) : "~" + p).Append('.');
-        return sb.ToString();
+        foreach (var p in (dash >= 0 ? v[..dash] : v).Split('.').Take(6))
+        {
+            if (sb.Length > 0) sb.Append('.');
+            sb.Append(long.TryParse(p, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n.ToString("D19", CultureInfo.InvariantCulture) : "~" + p);
+        }
+        return sb.Append(pre is null ? "$" : "!" + pre).ToString();
     }
+
+    /// <summary>Compares two versions as <see cref="VersionKey"/> orders them (the same on every machine: ordinal, never the culture's rules).</summary>
+    public static int CompareVersions(string a, string b) => string.CompareOrdinal(VersionKey(a), VersionKey(b));
 
     public static IReadOnlyList<string> Tags(string tags) =>
         tags.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -133,21 +146,22 @@ internal static class StoreText
         ("store.account", "Herausgeber-Konto", "Publisher account"),
         ("store.accountIntro", "Angemeldet als Herausgeber „{0}“.", "Signed in as publisher “{0}”."),
         ("store.register", "Als Herausgeber registrieren", "Register as a publisher"),
-        ("store.registerIntro", "Mit einem Herausgeber-Konto laden Sie Plugins in den MatCMS Store hoch. Jede Version wird geprüft und signiert, bevor sie im Store erscheint.",
-            "With a publisher account you upload plugins to the MatCMS Store. Every version is reviewed and signed before it appears in the store."),
+        ("store.registerIntro", "Mit einem Herausgeber-Konto laden Sie Plugins, Templates und Komponenten in den MatCMS Store hoch. Jede Version wird geprüft und signiert, bevor sie im Store erscheint.",
+            "With a publisher account you upload plugins, templates and components to the MatCMS Store. Every version is reviewed and signed before it appears in the store."),
         ("store.registerSend", "Konto anlegen", "Create account"),
         ("store.registrationClosed", "Neue Herausgeber werden zurzeit nur auf Einladung aufgenommen.", "New publishers are currently accepted by invitation only."),
         ("store.haveAccount", "Ich habe schon ein Konto", "I already have an account"),
         ("store.become", "Herausgeber werden", "Become a publisher"),
-        ("store.becomeIntro", "Ihr Konto dieser Website wird zum Herausgeber-Konto. Danach können Sie Plugins hochladen.", "Your account on this site becomes a publisher account. Then you can upload plugins."),
+        ("store.becomeIntro", "Ihr Konto dieser Website wird zum Herausgeber-Konto. Danach können Sie Plugins, Templates und Komponenten hochladen.", "Your account on this site becomes a publisher account. Then you can upload plugins, templates and components."),
         ("store.becomeSend", "Herausgeber werden", "Become a publisher"),
         ("store.termsShow", "Bedingungen für Herausgeber lesen", "Read the terms for publishers"),
         ("store.need2fa", "Herausgeber brauchen die Anmeldung in zwei Schritten (2FA). Bitte richten Sie sie ein – danach können Sie hochladen.",
             "Publishers need two-step sign-in (2FA). Please set it up – then you can upload."),
         ("store.set2fa", "2FA einrichten", "Set up 2FA"),
-        ("store.upload", "Plugin hochladen", "Upload a plugin"),
-        ("store.uploadIntro", "Ein Plugin-Paket (.zip, höchstens {0} MB) wie es „Exportieren“ in MatCMS oder pack.ps1 erzeugt – oder ein Template bzw. eine Komponente als JSON (aus „Als JSON exportieren“). Key und Version stehen im Paket; ein neuer Key legt einen neuen Eintrag an, ein bekannter eine neue Version.",
-            "A plugin package (.zip, at most {0} MB) as MatCMS’s “Export” or pack.ps1 makes it – or a template or component as JSON (from “Export as JSON”). Key and version are in the package; a new key makes a new entry, a known one a new version."),
+        ("store.upload", "Hochladen", "Upload"),
+        ("store.uploadVersion", "Neue Version von {0}", "New version of {0}"),
+        ("store.uploadIntro", "Ein Plugin-Paket (.zip, höchstens {0} MB) wie es „Exportieren“ in MatCMS, pack.ps1 oder pack-native.ps1 erzeugt – oder ein Template bzw. eine Komponente als JSON (aus „Als JSON exportieren“). Key und Version stehen im Paket; ein neuer Key legt einen neuen Eintrag an, ein bekannter eine neue Version.",
+            "A plugin package (.zip, at most {0} MB) as MatCMS’s “Export”, pack.ps1 or pack-native.ps1 makes it – or a template or component as JSON (from “Export as JSON”). Key and version are in the package; a new key makes a new entry, a known one a new version."),
         ("store.uploadSend", "Zur Prüfung einreichen", "Submit for review"),
         ("store.newVersion", "Neue Version hochladen", "Upload a new version"),
         ("store.newEntryTexts", "Texte für den Store", "Texts for the store"),
@@ -192,7 +206,9 @@ internal static class StoreText
         ("store.rev.title", "Bewertungen", "Reviews"),
         ("store.rev.average", "Durchschnitt {0} von 5 aus {1} Bewertungen", "Average {0} of 5 from {1} reviews"),
         ("store.rev.signIn", "Anmelden und bewerten", "Sign in to review"),
-        ("store.rev.ownEntry", "Den eigenen Eintrag kann man nicht bewerten – aber unten jede Bewertung beantworten (im Konto).", "You cannot review your own entry – but you can answer every review (in your account)."),
+        ("store.rev.ownEntry", "Ihren eigenen Eintrag können Sie nicht bewerten. Antworten auf Bewertungen schreiben Sie in Ihrem Herausgeber-Konto.", "You cannot review your own entry. You answer reviews in your publisher account."),
+        ("store.rev.toAccount", "Zum Eintrag im Konto", "To the entry in your account"),
+        ("store.rev.filterReported", "gemeldet", "reported"),
         ("store.rev.yours", "Ihre Bewertung", "Your review"),
         ("store.rev.yoursEdit", "Ihre Bewertung ändern", "Change your review"),
         ("store.rev.starsN", "{0} von 5 Sternen", "{0} of 5 stars"),
@@ -233,7 +249,7 @@ internal static class StoreText
         ("store.field.about", "Über den Herausgeber", "About the publisher"),
         ("store.field.terms", "Ich habe die Bedingungen für Herausgeber gelesen und stimme ihnen zu.", "I have read and agree to the terms for publishers."),
         ("store.field.package", "Paket (.zip) oder Template/Komponente (.json)", "Package (.zip) or template/component (.json)"),
-        ("store.field.packageHint", "Skript-Plugins aus MatCMS → Plugins → Exportieren, native mit pack-native.ps1.", "Script plugins from MatCMS → Plugins → Export, native ones with pack-native.ps1."),
+        ("store.field.packageHint", "Skript-Plugins aus MatCMS → Plugins → Exportieren (oder pack.ps1), native mit pack-native.ps1, Templates und Komponenten aus „Als JSON exportieren“.", "Script plugins from MatCMS → Plugins → Export (or pack.ps1), native ones with pack-native.ps1, templates and components from “Export as JSON”."),
         ("store.field.notes", "Was ist neu?", "What is new?"),
         ("store.field.notesHint", "Erscheint bei den Versionen im Store.", "Shown with the versions in the store."),
         ("store.field.name", "Name", "Name"),
@@ -258,7 +274,7 @@ internal static class StoreText
         ("store.err.terms", "Bitte den Bedingungen zustimmen.", "Please agree to the terms."),
         ("store.err.emailTaken", "Für diese E-Mail gibt es schon ein Konto – bitte anmelden.", "There is already an account for this e-mail – please sign in."),
         ("store.err.email", "Das ist keine gültige E-Mail-Adresse.", "That is not a valid e-mail address."),
-        ("store.err.password", "Das Passwort ist zu kurz.", "The password is too short."),
+        ("store.err.password", "Das Passwort ist zu kurz oder zu einfach.", "The password is too short or too simple."),
         ("store.err.register", "Das Konto konnte nicht angelegt werden.", "The account could not be created."),
         ("store.err.blocked", "Dieses Herausgeber-Konto ist gesperrt.", "This publisher account is blocked."),
         ("store.err.noPackage", "Bitte ein Paket auswählen.", "Please choose a package."),
@@ -279,6 +295,8 @@ internal static class StoreText
         ("store.err.itemWithdrawn", "Dieser Eintrag wurde aus dem Store genommen.", "This entry was taken out of the store."),
         ("store.err.versionExists", "Version {0} gibt es schon.", "Version {0} exists already."),
         ("store.err.versionLower", "Version {0} muss höher sein als {1}.", "Version {0} must be higher than {1}."),
+        ("store.err.otherKey", "Das Paket hat den Key „{0}“ – diese Seite nimmt neue Versionen von „{1}“ an.", "The package has the key “{0}” – this page takes new versions of “{1}”."),
+        ("store.reallyDelete", "Wirklich löschen", "Really delete"),
 
         ("store.admin.review", "Prüfen", "Review"),
         ("store.admin.items", "Einträge", "Entries"),
@@ -286,6 +304,8 @@ internal static class StoreText
         ("store.admin.settings", "Einstellungen", "Settings"),
         ("store.admin.viewStore", "Store ansehen", "View store"),
         ("store.admin.search", "Suchen …", "Search …"),
+        ("store.admin.filter", "Status", "Status"),
+        ("store.admin.alreadyDecided", "{0} {1} war schon entschieden – nichts geändert.", "{0} {1} was decided already – nothing changed."),
         ("store.admin.queueEmpty", "Nichts zu prüfen.", "Nothing to review."),
         ("store.admin.col.what", "Was", "What"),
         ("store.admin.col.items", "Einträge", "Entries"),
@@ -315,7 +335,10 @@ internal static class StoreText
         ("store.admin.entry", "Eintrag", "Entry"),
         ("store.admin.danger", "Aus dem Store nehmen", "Take out of the store"),
         ("store.admin.withdraw", "Zurückziehen", "Withdraw"),
-        ("store.admin.confirmWithdraw", "Version {0} zurückziehen? Sie wird nicht mehr angeboten; wer sie hat, sieht den Grund.", "Withdraw version {0}? It is no longer offered; whoever has it sees the reason."),
+        ("store.admin.confirmWithdraw", "Version {0} wird nicht mehr angeboten; Websites und Besucher sehen den Grund. Der Eintrag zeigt dann die neueste noch freigegebene Version.", "Version {0} is no longer offered; sites and visitors see the reason. The entry then shows the newest version still approved."),
+        ("store.admin.withdrawVersion", "Version {0} zurückziehen", "Withdraw version {0}"),
+        ("store.admin.withdrawReason", "Grund", "Reason"),
+        ("store.admin.withdrawReasonHelp", "Öffentlich: steht bei der Version im Store und im Katalog.", "Public: shown with the version in the store and in the catalogue."),
         ("store.admin.versionWithdrawn", "Version {0} zurückgezogen.", "Version {0} withdrawn."),
         ("store.admin.withdrawItem", "Eintrag zurückziehen", "Withdraw entry"),
         ("store.admin.confirmWithdrawItem", "„{0}“ ganz aus dem Store nehmen?", "Take “{0}” out of the store completely?"),
@@ -339,7 +362,7 @@ internal static class StoreText
         ("store.set.title", "Name des Stores", "Store name"),
         ("store.set.groupGeneral", "Allgemein", "General"),
         ("store.set.intro", "Einleitung über dem Katalog", "Introduction above the catalogue"),
-        ("store.introDefault", StoreSettings.DefaultIntro, "Plugins for MatCMS – reviewed and signed. Install them in your own website under Plugins → “Browse more …”."),
+        ("store.introDefault", StoreSettings.DefaultIntro, "Plugins for MatCMS – reviewed and signed. Install them in your own website under Plugins → “Browse further …”."),
         ("store.set.groupPublishers", "Herausgeber", "Publishers"),
         ("store.set.registration", "Registrieren erlauben", "Allow registration"),
         ("store.set.registrationHelp", "Aus = neue Herausgeber nur, wenn Sie ihnen ein Konto der Website anlegen.", "Off = new publishers only when you create a site account for them."),

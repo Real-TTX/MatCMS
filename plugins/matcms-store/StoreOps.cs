@@ -5,6 +5,7 @@ namespace MatCMS.Plugin.MatcmsStore;
 
 /// <summary>
 /// The store's catalogue for AI agents (the site's assistant, the cloud's MCP, the site's own MCP server): read the entries, take one out of the store,
+/// list the versions (the review queue) and withdraw a published one,
 /// read and moderate reviews, read the publishers. What the operator does in Admin → MatCMS Store, with the same rules — and NOTHING that publishes a
 /// version: that needs the operator's signature from <c>tools/StoreSign</c> on his own machine and stays a human step (there is no operation for
 /// approving, rejecting or putting a withdrawn entry back).
@@ -24,6 +25,12 @@ internal static class StoreOps
     public static readonly PluginOperationSpec ItemWithdraw = new("item.withdraw",
         "Einen Eintrag aus dem Store nehmen (nicht mehr öffentlich, keine Version wird mehr angeboten). Wieder veröffentlichen geht nur im Admin.",
         """{"key": "acme-hello"}""");
+    public static readonly PluginOperationSpec VersionList = new("version.list",
+        "Versionen über alle Einträge, z. B. die Warteschlange zum Prüfen (status review): id, Eintrag (key, Name), Version, Art, Status (review|published|rejected|withdrawn), eingereicht, Notizen, Grund.",
+        """{"status"?: "review", "item"?: "acme-hello", "limit"?: 50}""", Writes: false);
+    public static readonly PluginOperationSpec VersionWithdraw = new("version.withdraw",
+        "Eine freigegebene Version zurückziehen (wird nicht mehr angeboten; Websites und Besucher sehen den Grund). Der Eintrag zeigt dann die neueste noch freigegebene Version — ist keine mehr da, ist er nicht mehr öffentlich.",
+        """{"item": "acme-hello", "version": "1.2", "reason": "Fehler beim Speichern, bitte 1.1 verwenden."}""");
     public static readonly PluginOperationSpec ReviewList = new("review.list",
         "Bewertungen lesen (gemeldete zuerst): id, Eintrag, Sterne, Name des Verfassers, Text, Status (visible|hidden), Meldungen, Antwort des Herausgebers.",
         """{"item"?: "acme-hello", "status"?: "visible|hidden", "reported"?: true, "limit"?: 50}""", Writes: false, PersonalData: true);
@@ -39,12 +46,15 @@ internal static class StoreOps
 
     public static readonly PluginOperationSpec ItemUnwithdraw = new("item.unwithdraw", "Nimmt das Zurückziehen eines Eintrags zurück (Rückgängig).", Internal: true);
     public static readonly PluginOperationSpec ReviewRestore = new("review.restore", "Stellt Status und Meldungen einer Bewertung wieder her (Rückgängig).", Internal: true);
+    public static readonly PluginOperationSpec VersionRestore = new("version.restore", "Nimmt das Zurückziehen einer Version zurück (Rückgängig) — nur eine Version, die schon signiert und freigegeben war.", Internal: true);
 
     public static void Register(IPluginBuilder b)
     {
         b.Operation(ItemList, ListItemsAsync);
         b.Operation(ItemRead, ReadItemAsync);
         b.Operation(ItemWithdraw, WithdrawItemAsync);
+        b.Operation(VersionList, ListVersionsAsync);
+        b.Operation(VersionWithdraw, WithdrawVersionAsync);
         b.Operation(ReviewList, ListReviewsAsync);
         b.Operation(ReviewHide, (ctx, args, ct) => ModerateAsync(ctx, args, "hide", ct));
         b.Operation(ReviewShow, (ctx, args, ct) => ModerateAsync(ctx, args, "show", ct));
@@ -52,6 +62,7 @@ internal static class StoreOps
         b.Operation(PublisherList, ListPublishersAsync);
         b.Operation(ItemUnwithdraw, UnwithdrawItemAsync);
         b.Operation(ReviewRestore, RestoreReviewAsync);
+        b.Operation(VersionRestore, RestoreVersionAsync);
     }
 
     // ---- helpers ------------------------------------------------------------------------------------------------
@@ -105,7 +116,7 @@ internal static class StoreOps
         var search = Str(o, "search");
         var pubs = (await db.PublishersAsync(ct)).ToDictionary(p => p.Id);
         var all = (await db.ItemsAsync(status.Length > 0 ? status : null, ct))
-            .Where(i => search.Length == 0 || (i.Name + " " + i.Key + " " + i.Summary + " " + i.Tags).Contains(search, StringComparison.OrdinalIgnoreCase)).ToList();
+            .Where(i => search.Length == 0 || string.Join(" ", i.Name, i.Key, i.Summary, i.NameEn, i.SummaryEn, i.Tags).Contains(search, StringComparison.OrdinalIgnoreCase)).ToList();
         var picked = all.Take(Limit(o, 50)).Select(i => (JsonNode)ItemJson(i, pubs.GetValueOrDefault(i.PublisherId))).ToArray();
         return Answer("applied", $"{picked.Length} von {all.Count} Einträgen", new JsonArray(picked));
     }
@@ -147,6 +158,71 @@ internal static class StoreOps
         await db.UpdateItemAsync(item.Id, new Dictionary<string, object?> { ["status"] = ItemStatus.Draft }, ct);
         await db.RefreshItemAsync(item.Id, ct);
         return Answer("applied", $"„{item.Name}“ ist wieder wie zuvor.");
+    }
+
+    // ---- versions -----------------------------------------------------------------------------------------------
+
+    public static async Task<JsonNode?> ListVersionsAsync(IPluginContext ctx, JsonNode? args, CancellationToken ct)
+    {
+        var o = args as JsonObject;
+        var db = new StoreDb(ctx.Data);
+        var q = DataQuery.Everything.OrderBy("created", descending: true);
+        var status = Str(o, "status");
+        if (status.Length > 0)
+        {
+            if (status is not (VersionStatus.Review or VersionStatus.Published or VersionStatus.Rejected or VersionStatus.Withdrawn))
+                return Answer("failed", "status muss review, published, rejected oder withdrawn sein.");
+            q = q.Eq("status", status);
+        }
+        if (Str(o, "item").Length > 0)
+        {
+            if (await FindItemAsync(db, new JsonObject { ["key"] = Str(o, "item") }, ct) is not { } only) return Answer("failed", "Eintrag nicht gefunden.");
+            q = q.Eq("item_id", only.Id);
+        }
+        var rows = (await db.Versions.QueryAsync(q, ct)).Select(r => (Id: r.Id, ItemId: r.Int("item_id"), Version: r.Text("version"), Kind: r.Text("kind"),
+            Status: r.Text("status"), Notes: r.Text("notes"), Reason: r.Text("reason"), Created: r.Timestamp("created"), Published: r.Timestamp("published_at"))).ToList();
+        var items = new Dictionary<long, Item?>();
+        var list = new JsonArray();
+        foreach (var v in rows.Take(Limit(o, 50)))
+        {
+            if (!items.TryGetValue(v.ItemId, out var item)) items[v.ItemId] = item = await db.ItemAsync(v.ItemId, ct);
+            list.Add(new JsonObject
+            {
+                ["id"] = v.Id, ["item"] = item?.Key ?? "", ["name"] = item?.Name ?? "", ["version"] = v.Version, ["kind"] = v.Kind, ["status"] = v.Status,
+                ["submitted"] = When(v.Created), ["published"] = When(v.Published), ["notes"] = v.Notes, ["reason"] = v.Reason,
+            });
+        }
+        return Answer("applied", $"{list.Count} von {rows.Count} Versionen", list);
+    }
+
+    public static async Task<JsonNode?> WithdrawVersionAsync(IPluginContext ctx, JsonNode? args, CancellationToken ct)
+    {
+        var o = args as JsonObject;
+        var db = new StoreDb(ctx.Data);
+        if (await FindItemAsync(db, o, ct) is not { } item) return Answer("failed", "Eintrag nicht gefunden (item).");
+        var number = Str(o, "version");
+        if (number.Length == 0 || await db.VersionOfAsync(item.Id, number, ct) is not { } v) return Answer("failed", $"„{item.Name}“ hat keine Version „{number}“.");
+        if (v.Status == VersionStatus.Withdrawn) return Answer("skipped-exists", $"Version {v.Version} ist schon zurückgezogen.");
+        if (v.Status != VersionStatus.Published) return Answer("failed", $"Version {v.Version} ist nicht freigegeben (Status {v.Status}) — zurückziehen lässt sich nur eine freigegebene.");
+        var reason = StoreText.Cut(Str(o, "reason"), 2000);
+        if (reason.Length == 0) return Answer("failed", "Bitte einen Grund angeben (reason) — Websites und Besucher sehen ihn.");
+        await StoreDb.WithdrawVersionAsync(db, v, reason, ct);
+        return Answer("applied", $"Version {v.Version} von „{item.Name}“ ist zurückgezogen.", null,
+            Undo("version.restore", new JsonObject { ["id"] = v.Id, ["reason"] = v.Reason }));
+    }
+
+    /// <summary>The undo of a withdrawal: the version is offered again exactly as it was approved — only one that carries its signature, so this
+    /// can never publish anything the operator did not sign.</summary>
+    public static async Task<JsonNode?> RestoreVersionAsync(IPluginContext ctx, JsonNode? args, CancellationToken ct)
+    {
+        var o = args as JsonObject;
+        var db = new StoreDb(ctx.Data);
+        if (Id(o, "id") is not (> 0 and var id) || await db.VersionAsync(id, ct) is not { } v) return Answer("failed", "Die Version gibt es nicht mehr.");
+        if (v.Status != VersionStatus.Withdrawn || v.Signature.Length == 0 || v.PublishedAt is null)
+            return Answer("failed", $"Version {v.Version} war nie freigegeben oder ist nicht zurückgezogen.");
+        await db.Versions.UpdateAsync(v.Id, new Dictionary<string, object?> { ["status"] = VersionStatus.Published, ["reason"] = Str(o, "reason") }, ct);
+        await db.RefreshItemAsync(v.ItemId, ct);
+        return Answer("applied", $"Version {v.Version} wird wieder angeboten.");
     }
 
     // ---- reviews ------------------------------------------------------------------------------------------------

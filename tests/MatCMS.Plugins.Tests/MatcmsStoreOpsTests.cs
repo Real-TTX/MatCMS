@@ -12,7 +12,8 @@ using Xunit;
 namespace MatCMS.Plugin.Tests;
 
 /// <summary>
-/// The store server's operations for AI agents: read the entries, take one out of the store and undo that, read and moderate reviews with undo, read
+/// The store server's operations for AI agents: read the entries, take one out of the store and undo that, list versions and withdraw one (undo puts
+/// back only the signed version), read and moderate reviews with undo, read
 /// the publishers. Reviews and publishers are personal data; nothing can publish a version (that stays the operator's signature).
 /// </summary>
 public class MatcmsStoreOpsTests : IClassFixture<StoreServerApp>
@@ -116,15 +117,15 @@ public class MatcmsStoreOpsTests : IClassFixture<StoreServerApp>
         var c = _s.App.Services.GetRequiredService<PluginContributions>();
         var registry = _s.App.Services.GetRequiredService<PluginRegistry>();
         var mine = registry.Operations.Where(o => o.Owner == "matcms-store").ToDictionary(o => o.Name, o => o.Spec!);
-        foreach (var name in new[] { "item.list", "item.read", "item.withdraw", "review.list", "review.hide", "review.show", "review.dismiss", "publisher.list", "item.unwithdraw", "review.restore" })
+        foreach (var name in new[] { "item.list", "item.read", "item.withdraw", "version.list", "version.withdraw", "review.list", "review.hide", "review.show", "review.dismiss", "publisher.list", "item.unwithdraw", "review.restore", "version.restore" })
             Assert.True(c.HasOperation(Op(name)), name);
-        Assert.All(new[] { "item.list", "item.read", "review.list", "publisher.list" }, n => Assert.False(mine[n].Writes, n));
-        Assert.All(new[] { "item.withdraw", "review.hide", "review.show", "review.dismiss" }, n => Assert.True(mine[n].Writes, n));
+        Assert.All(new[] { "item.list", "item.read", "version.list", "review.list", "publisher.list" }, n => Assert.False(mine[n].Writes, n));
+        Assert.All(new[] { "item.withdraw", "version.withdraw", "review.hide", "review.show", "review.dismiss" }, n => Assert.True(mine[n].Writes, n));
         Assert.All(new[] { "review.list", "publisher.list" }, n => Assert.True(mine[n].PersonalData, n));
-        Assert.All(new[] { "item.list", "item.read", "item.withdraw" }, n => Assert.False(mine[n].PersonalData, n));
-        Assert.All(new[] { "item.unwithdraw", "review.restore" }, n => Assert.True(mine[n].Internal, n));
+        Assert.All(new[] { "item.list", "item.read", "item.withdraw", "version.list", "version.withdraw" }, n => Assert.False(mine[n].PersonalData, n));
+        Assert.All(new[] { "item.unwithdraw", "review.restore", "version.restore" }, n => Assert.True(mine[n].Internal, n));
         // nothing approves, publishes or puts back an entry: that stays the operator's signature in the admin — the public operations are exactly these
-        Assert.Equal(new[] { "item.list", "item.read", "item.withdraw", "publisher.list", "review.dismiss", "review.hide", "review.list", "review.show" },
+        Assert.Equal(new[] { "item.list", "item.read", "item.withdraw", "publisher.list", "review.dismiss", "review.hide", "review.list", "review.show", "version.list", "version.withdraw" },
             mine.Where(kv => !kv.Value.Internal).Select(kv => kv.Key).OrderBy(n => n, StringComparer.Ordinal));
         var assistant = c.AssistantOperations.Where(o => o.Owner == "matcms-store").Select(o => o.Name).ToList();
         Assert.DoesNotContain("review.list", assistant);
@@ -157,6 +158,34 @@ public class MatcmsStoreOpsTests : IClassFixture<StoreServerApp>
         Assert.Equal("applied", Status(await UndoAsync(withdrawn)));
         Assert.Equal(HttpStatusCode.OK, (await guest.GetAsync("/store/ops-hello")).StatusCode);
         Assert.Equal("published", (await RunAsync("item.read", new JsonObject { ["key"] = "ops-hello" }))["data"]!["status"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task A_version_is_listed_withdrawn_with_its_reason_and_the_undo_offers_exactly_the_signed_version_again()
+    {
+        await PublishedEntryAsync("ops-versioned", "Ops Versioniert", "Ops Versions", "opsversions@store.example");
+        var guest = _s.App.Browser();
+        var listed = await RunAsync("version.list", new JsonObject { ["item"] = "ops-versioned", ["status"] = "published" });
+        var row = Assert.Single(((JsonArray)listed["data"]!).OfType<JsonObject>());
+        Assert.Equal(("ops-versioned", "1.0", "published"), (row["item"]!.GetValue<string>(), row["version"]!.GetValue<string>(), row["status"]!.GetValue<string>()));
+        Assert.Equal("failed", Status(await RunAsync("version.list", new JsonObject { ["status"] = "kaputt" })));
+
+        // no reason, no withdrawal: sites and visitors are shown it
+        Assert.Equal("failed", Status(await RunAsync("version.withdraw", new JsonObject { ["item"] = "ops-versioned", ["version"] = "1.0" })));
+        Assert.Equal("failed", Status(await RunAsync("version.withdraw", new JsonObject { ["item"] = "ops-versioned", ["version"] = "9.9", ["reason"] = "x" })));
+        var withdrawn = await RunAsync("version.withdraw", new JsonObject { ["item"] = "ops-versioned", ["version"] = "1.0", ["reason"] = "Speichert falsch." });
+        Assert.Equal("applied", Status(withdrawn));
+        Assert.Equal("skipped-exists", Status(await RunAsync("version.withdraw", new JsonObject { ["item"] = "ops-versioned", ["version"] = "1.0", ["reason"] = "x" })));
+        // its only version gone, the entry is no longer public — and its package is not delivered
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync("/store/ops-versioned")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync("/store/api/plugins/ops-versioned/1.0/bundle")).StatusCode);
+        var read = await RunAsync("item.read", new JsonObject { ["key"] = "ops-versioned" });
+        Assert.Equal(("draft", "withdrawn", "Speichert falsch."), (read["data"]!["status"]!.GetValue<string>(),
+            read["data"]!["versions"]![0]!["status"]!.GetValue<string>(), read["data"]!["versions"]![0]!["reason"]!.GetValue<string>()));
+
+        Assert.Equal("applied", Status(await UndoAsync(withdrawn)));
+        Assert.Equal(HttpStatusCode.OK, (await guest.GetAsync("/store/ops-versioned")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await guest.GetAsync("/store/api/plugins/ops-versioned/1.0/bundle")).StatusCode);
     }
 
     [Fact]

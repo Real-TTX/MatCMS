@@ -64,6 +64,28 @@ Stand: 11.11.2026 — **S0–S4 live** (matcms.de/store mit 7 signierten MATTHIX
   trägt `translations.en` {name, summary, description} daneben (nur wenn etwas da ist; ältere Leser übersehen es). Der Store-Dialog der
   Websites zeigt die englischen Texte, wenn die Verwaltung auf Englisch läuft (`MatcmsStoreClient.ListAsync`). Die Cloud übernimmt nur die
   deutschen Texte (ihr Store ist einsprachig). Die Texte der MATTHIX-Einträge: `matcms-websites/matcms-site/store-texte-en.json`.
+- **Feinschliff** (matcms-store 0.9, Store-Einblick 1.6) — nichts Gespeichertes geändert, keine Adresse, keine Operation umbenannt:
+  - **Zurückziehen mit Grund:** Admin → Einträge fragt den Grund in einem Dialog (vorher kam nie einer an, obwohl Seite und Katalog ihn zeigen).
+    Neue Operationen `version.list` (z. B. die Prüf-Warteschlange) und `version.withdraw`; das Rückgängig (`version.restore`, intern) bietet nur
+    eine schon signierte Version wieder an.
+  - **Gesperrte Herausgeber** liefern auch keine Pakete und Bilder mehr aus (Katalog und Seiten verbargen sie schon). Ein **gelöschtes Konto**
+    sperrt sein Herausgeber-Profil und leert Website/Über-Text (die Zeile bleibt, damit der Betreiber sie unter Herausgeber einem anderen Konto
+    zuordnen kann); der **Datenexport** nennt jetzt auch Profil und Einträge. Herausgeber-Seiten ohne veröffentlichten Eintrag sind `noindex`
+    und nicht in der Sitemap, der Website-Link ist `nofollow ugc` — eine offene Registrierung ist kein Linkplatz.
+  - **Versionen:** eine Vorabversion steht vor ihrer Ausgabe („1.0.0-beta“ &lt; „1.0.0“ &lt; „1.0.1“), verglichen ordinal auf jeder Maschine.
+  - **Download-Marken** sind ein Hash mit einem Schlüssel, der nur im Speicher liegt — ohne ihn lässt sich keine Adresse zurückrechnen.
+  - **Katalog:** Versionen, Bilder und Bewertungen in je einer Abfrage statt drei je Eintrag; `If-None-Match` mit dem ETag → 304 ohne Inhalt.
+  - **Abläufe:** „Einreichen“ führt Gäste zur Registrierung des Stores; „Neue Version hochladen“ öffnet ein schlankes Formular für genau diesen
+    Eintrag (ein Paket mit anderem Key wird abgewiesen); eine falsche Website-Adresse wird gemeldet statt still verworfen; Löschen (Bild,
+    eigene Bewertung) fragt einmal nach; das Bewertungsformular schlägt nie die E-Mail-Adresse als öffentlichen Namen vor; Anmelde- und
+    2FA-Rückwege behalten die Sprache.
+  - **Englisch:** Zahlen, Tage und der Sterne-Schnitt in der Schreibweise der Seite; die Website-Suche liefert Einträge in der Sprache der
+    Anfrage. Die Mails bleiben deutsch (eine Mailvorlage hat einen Text), jetzt in der „Sie“-Form der Seiten.
+  - **Admin:** Statusfilter in Einträgen und Bewertungen; eine zweimal gesendete Freigabe entscheidet nur einmal (eine Mail, ein Datum).
+  - **Store-Einblick:** Templates aus dem MatCMS Store in ihren Farben (die stehen dort unter `look`); bei Quelle „MatCMS Store“ ist eine leere
+    oder unveränderte Adresse matcms.de; ein nicht erreichbarer Store wird eine Minute nicht neu gefragt (vorher wartete jeder Seitenaufruf den
+    Timeout ab); Größengrenzen beim Lesen, Bilder ohne Weiterleitung; Kurztext auf der Karte; „1 Bild“/„1 Plugin“; Hinweis zu signierten nativen
+    Plugins.
 
 **Abweichungen vom Entwurf (bewusst, für später):** Die öffentlichen Seiten sind noch HTML-Seiten des Plugins (im Look von Store-Einblick 1.2, mit den
 Variablen der Website), noch keine Block-Seiten (`PageRole`). Statt einer Tabelle `reviews` steht der Grund einer Ablehnung/eines Rückzugs an der Version.
@@ -168,9 +190,9 @@ Pakete und Bilder liegen in `ctx.Files` (privat, nur über Handler ausgeliefert)
 
 | Weg | Antwort |
 | --- | --- |
-| `GET /store/api/catalog` | alles Veröffentlichte, **Format 1 wie `/api/public/store`** plus `versions[]` (version, kind, api, minCms, size, sha256, signature, keyId, download), `license`, `homepage` — ETag, `max-age=300` |
-| `GET /store/api/plugins/{key}` | ein Eintrag mit allen Versionen (auch zurückgezogenen, mit Grund) |
-| `GET /store/api/plugins/{key}/{version}/bundle` | das ZIP, gestreamt (`PluginResult.FromStream`), `immutable`, Header `X-Sha256` |
+| `GET /store/api/catalog` | alles Veröffentlichte, **Format 1 wie `/api/public/store`** plus je Eintrag die neueste Version mit sha256, signature, keyId, download, dazu `license`, `homepage`, `rating`, `translations` — ETag (`If-None-Match` → 304), `max-age=300` |
+| `GET /store/api/plugins/{key}` | ein Eintrag mit `versions[]` (version, kind, api, minCms, size, sha256, signature, keyId, download — auch zurückgezogene, mit Grund) |
+| `GET /store/api/plugins/{key}/{version}/bundle` | das ZIP, gestreamt (`PluginResult.FromStream`), `max-age=86400`, Header `X-Sha256` |
 | `GET /store/api/plugins/{key}/images/{id}` | Bild |
 
 Lesen braucht keinen Schlüssel: Der Katalog ist öffentlich, die Sicherheit kommt aus der Signatur. **Wer laden darf, entscheidet nicht

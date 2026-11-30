@@ -15,6 +15,7 @@ internal static class StorePages
         string? locale = null)
     {
         var pubs = (await db.PublishersAsync(ct)).ToDictionary(p => p.Id);
+        var pictures = await db.AllPicturesAsync(ct);   // one query for every cover, not one per entry
         var list = new List<(Item, Publisher?, Picture?)>();
         foreach (var item in await db.ItemsAsync(ItemStatus.Published, ct))
         {
@@ -27,7 +28,7 @@ internal static class StorePages
                 var hay = string.Join(' ', item.Key, item.Name, item.Summary, item.Description, item.NameEn, item.SummaryEn, item.DescriptionEn, item.Tags, pub?.Name ?? "");
                 if (!q.Split(' ', StringSplitOptions.RemoveEmptyEntries).All(w => hay.Contains(w, StringComparison.OrdinalIgnoreCase))) continue;
             }
-            list.Add((locale is null ? item : item.For(locale), pub, (await db.PicturesOfAsync(item.Id, ct)).FirstOrDefault()));
+            list.Add((locale is null ? item : item.For(locale), pub, pictures[item.Id].FirstOrDefault()));
         }
         return list.OrderByDescending(x => x.Item1.Updated ?? DateTime.MinValue).ToList();
     }
@@ -45,7 +46,10 @@ internal static class StorePages
         var sb = new StringBuilder();
         sb.Append("<div class=\"mst-head\"><div><h1>").Append(E(StoreSettings.StoreTitle(ctx))).Append("</h1>");
         if (StoreSettings.StoreIntro(ctx) is { Length: > 0 } intro) sb.Append("<p class=\"mst-intro\">").Append(E(intro)).Append("</p>");
-        sb.Append("</div><a class=\"btn btn-outline\" href=\"").Append(StoreUrls.Account).Append("\">").Append(E(ctx.T("store.submit"))).Append("</a></div>");
+        // A guest who wants to publish is sent to the store's own registration (it names the way to sign in, too) — the account page alone led a
+        // newcomer to the site's sign-in, which offers no registration while the site's own self-registration is off.
+        var submit = ctx.Member is null && ctx.Settings.GetBool(StoreSettings.Registration) ? StoreUrls.Register : StoreUrls.Account;
+        sb.Append("</div><a class=\"btn btn-outline\" href=\"").Append(submit).Append("\">").Append(E(ctx.T("store.submit"))).Append("</a></div>");
         sb.Append("<div class=\"mst-bar\"><div class=\"mst-tabs\">").Append(Tab("", ctx.T("store.all"))).Append(Tab("script", ctx.T("store.kind.script")))
           .Append(Tab("native", ctx.T("store.kind.native"))).Append(Tab(StorePackage.KindTemplate, ctx.T("store.kind.templates")))
           .Append(Tab(StorePackage.KindComponent, ctx.T("store.kind.components")));
@@ -96,7 +100,8 @@ internal static class StorePages
         sb.Append("</div>").Append(KindBadge(ctx, item.LatestKind)).Append("</div>");
         sb.Append(StoreReviews.NoticeFor(ctx));
         if (item.Summary.Length > 0) sb.Append("<p class=\"mst-intro\">").Append(E(item.Summary)).Append("</p>");
-        if (StoreReviews.Summary(ctx, await StoreReviews.RatingAsync(ctx, item.Id, ct)) is { Length: > 0 } rating)
+        var reviews = StoreReviews.Enabled(ctx) ? await StoreReviews.OfItemAsync(ctx, item.Id, all: false, ct) : [];
+        if (StoreReviews.Summary(ctx, StoreReviews.Rating(reviews)) is { Length: > 0 } rating)
             sb.Append("<p><a href=\"#bewertungen\">").Append(rating).Append("</a></p>");
 
         if (pics.Count > 0)
@@ -131,11 +136,11 @@ internal static class StorePages
         sb.Append("</div><dl class=\"mst-facts\">");
         void Fact(string label, string value) { if (value.Length > 0) sb.Append("<div><dt>").Append(E(label)).Append("</dt><dd>").Append(E(value)).Append("</dd></div>"); }
         Fact(ctx.T("store.fact.version"), latest?.Version ?? "");
-        Fact(ctx.T("store.fact.updated"), Day(latest?.PublishedAt));
+        Fact(ctx.T("store.fact.updated"), Day(ctx, latest?.PublishedAt));
         Fact(ctx.T("store.fact.kind"), ctx.T(StoreText.KindKey(item.LatestKind)) + (latest?.Api is { Length: > 0 } api ? " · " + ctx.T("store.fact.api", api) : ""));
         Fact(ctx.T("store.fact.publisher"), pub?.Name ?? "");
         Fact(ctx.T("store.fact.license"), item.License);
-        Fact(ctx.T("store.fact.downloads"), N(item.Downloads));
+        Fact(ctx.T("store.fact.downloads"), N(ctx, item.Downloads));
         Fact(ctx.T("store.fact.signed"), latest is null ? "" : ctx.T("store.fact.signedBy", latest.KeyId));
         Fact(ctx.T("store.fact.sha"), latest is null ? "" : latest.Sha256[..16] + "…");
         sb.Append("</dl></div>");
@@ -147,7 +152,7 @@ internal static class StorePages
             sb.Append("<div class=\"mst-versions\"><h2>").Append(E(ctx.T("store.versions"))).Append("</h2>");
             foreach (var v in versions)
             {
-                sb.Append("<div class=\"mst-version\"><strong>").Append(E(v.Version)).Append("</strong><span class=\"mst-by\">").Append(E(Day(v.PublishedAt))).Append("</span>");
+                sb.Append("<div class=\"mst-version\"><strong>").Append(E(v.Version)).Append("</strong><span class=\"mst-by\">").Append(E(Day(ctx, v.PublishedAt))).Append("</span>");
                 if (v.Status == VersionStatus.Withdrawn) sb.Append(" <span class=\"mst-status\">").Append(E(ctx.T("store.withdrawn"))).Append("</span>");
                 if (v.Status == VersionStatus.Withdrawn && v.Reason.Length > 0) sb.Append("<p>").Append(E(v.Reason)).Append("</p>");
                 else if (v.Notes.Length > 0) sb.Append("<p>").Append(E(v.Notes)).Append("</p>");
@@ -155,7 +160,7 @@ internal static class StorePages
             }
             sb.Append("</div>");
         }
-        sb.Append(await StoreReviews.SectionAsync(ctx, item, pub, ct));
+        sb.Append(await StoreReviews.SectionAsync(ctx, item, pub, ct, reviews));
         // A page that shows the visitor's own review form (or a notice for them) is theirs — never the same page for everybody.
         return Page(ctx, item.Name + " – " + StoreSettings.StoreTitle(ctx), sb.ToString(), item.Summary.Length > 0 ? item.Summary : StoreText.Cut(item.Description, 160),
             noIndex: ctx.Request.Q("rev").Length > 0);
@@ -170,7 +175,7 @@ internal static class StorePages
         sb.Append("<div class=\"mst-dhead\"><span class=\"mst-mono\" aria-hidden=\"true\">").Append(E(Initials(pub.Name))).Append("</span><div><h1>").Append(E(pub.Name))
           .Append(pub.Verified ? " <span class=\"mst-check\" title=\"" + E(ctx.T("store.verified")) + "\">✓</span>" : "").Append("</h1>");
         if (StoreText.SafeUrl(pub.Website) is { Length: > 0 } web)
-            sb.Append("<div class=\"mst-by\"><a href=\"").Append(E(web)).Append("\" rel=\"noopener\" target=\"_blank\">").Append(E(web)).Append("</a></div>");
+            sb.Append("<div class=\"mst-by\"><a href=\"").Append(E(web)).Append("\" rel=\"noopener nofollow ugc\" target=\"_blank\">").Append(E(web)).Append("</a></div>");
         sb.Append("</div></div>");
         if (pub.About.Length > 0) sb.Append("<p class=\"mst-intro\">").Append(E(pub.About)).Append("</p>");
         var items = (await PublicItemsAsync(db, "", "", "", ct, ctx.Locale)).Where(x => x.Item.PublisherId == pub.Id).ToList();
@@ -182,6 +187,7 @@ internal static class StorePages
             foreach (var (item, p, cover) in items) sb.Append(Card(ctx, item, p, cover));
             sb.Append("</div>");
         }
-        return Page(ctx, pub.Name + " – " + StoreSettings.StoreTitle(ctx), sb.ToString());
+        // A page with nothing published is not for search engines: an open registration must not make it a place for links.
+        return Page(ctx, pub.Name + " – " + StoreSettings.StoreTitle(ctx), sb.ToString(), noIndex: items.Count == 0);
     }
 }

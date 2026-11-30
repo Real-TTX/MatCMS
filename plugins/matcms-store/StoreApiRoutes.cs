@@ -25,12 +25,17 @@ internal static class StoreApiRoutes
         ["download"] = v.Status == VersionStatus.Published ? StoreUrls.Package(item.Key, v.Version, v.Kind) : ""
     };
 
-    private static async Task<JsonObject> ItemJsonAsync(IPluginContext ctx, StoreDb db, Item item, Publisher? pub, bool allVersions, CancellationToken ct)
+    private static async Task<JsonObject> ItemJsonAsync(IPluginContext ctx, StoreDb db, Item item, Publisher? pub, bool allVersions, CancellationToken ct) =>
+        ItemJson(ctx, item, pub, allVersions, (await db.VersionsOfAsync(item.Id, ct)).Where(v => v.Status is VersionStatus.Published or VersionStatus.Withdrawn).ToList(),
+            await db.PicturesOfAsync(item.Id, ct), await StoreReviews.RatingAsync(ctx, item.Id, ct));
+
+    /// <param name="versions">The item's public versions (published, withdrawn), newest first.</param>
+    private static JsonObject ItemJson(IPluginContext ctx, Item item, Publisher? pub, bool allVersions, IReadOnlyList<PackageVersion> versions,
+        IEnumerable<Picture> pictures, (double Average, int Count) rating)
     {
-        var versions = (await db.VersionsOfAsync(item.Id, ct)).Where(v => v.Status is VersionStatus.Published or VersionStatus.Withdrawn).ToList();
         var latest = versions.FirstOrDefault(v => v.Status == VersionStatus.Published);
         var images = new JsonArray();
-        foreach (var p in await db.PicturesOfAsync(item.Id, ct))
+        foreach (var p in pictures)
             images.Add(new JsonObject { ["id"] = p.Id, ["caption"] = p.Caption, ["url"] = StoreUrls.Image(item.Key, p.Id) });
         var tags = new JsonArray();
         foreach (var t in StoreText.Tags(item.Tags)) tags.Add(t);
@@ -42,7 +47,7 @@ internal static class StoreApiRoutes
             ["publisherPage"] = pub is null ? "" : ctx.Site.Origin.TrimEnd('/') + StoreUrls.Publisher(pub.Slug), ["publisherVerified"] = pub?.Verified ?? false,
             ["page"] = ctx.Site.Origin.TrimEnd('/') + StoreUrls.Item(item.Key), ["images"] = images, ["tags"] = tags, ["license"] = item.License,
             ["homepage"] = StoreText.SafeUrl(item.Homepage), ["downloads"] = item.Downloads,
-            ["rating"] = await RatingJsonAsync(ctx, item, ct),
+            ["rating"] = new JsonObject { ["average"] = rating.Average, ["count"] = rating.Count },
             ["sha256"] = latest?.Sha256 ?? "", ["size"] = latest?.Size ?? 0, ["signature"] = latest?.Signature ?? "", ["keyId"] = latest?.KeyId ?? "",
             ["download"] = latest is null ? "" : StoreUrls.Package(item.Key, latest.Version, latest.Kind)
         };
@@ -66,12 +71,6 @@ internal static class StoreApiRoutes
         return o;
     }
 
-    private static async Task<JsonObject> RatingJsonAsync(IPluginContext ctx, Item item, CancellationToken ct)
-    {
-        var (avg, count) = await StoreReviews.RatingAsync(ctx, item.Id, ct);
-        return new JsonObject { ["average"] = avg, ["count"] = count };
-    }
-
     private static PluginResult Json(JsonObject body, int maxAge) =>
         PluginResult.Json(body).WithHeader("Cache-Control", "public, max-age=" + maxAge.ToString(CultureInfo.InvariantCulture)).WithHeader("Access-Control-Allow-Origin", "*");
 
@@ -81,9 +80,14 @@ internal static class StoreApiRoutes
         var plugins = new JsonArray();
         var templates = new JsonArray();
         var components = new JsonArray();
+        // Every cloud and every site asks for this: versions, pictures and ratings in one query each, not three per entry.
+        var versions = await db.PublicVersionsAsync(ct);
+        var pictures = await db.AllPicturesAsync(ct);
+        var ratings = await StoreReviews.RatingsAsync(ctx, ct);
         foreach (var (item, pub, _) in await StorePages.PublicItemsAsync(db, "", "", "", ct))
         {
-            var json = await ItemJsonAsync(ctx, db, item, pub, allVersions: false, ct);
+            var json = ItemJson(ctx, item, pub, allVersions: false, versions[item.Id].ToList(), pictures[item.Id],
+                ratings.TryGetValue(item.Id, out var r) ? r : (0, 0));
             (StorePackage.Group(item.LatestKind) switch { StorePackage.KindTemplate => templates, StorePackage.KindComponent => components, _ => plugins }).Add(json);
         }
         var body = new JsonObject
@@ -92,8 +96,10 @@ internal static class StoreApiRoutes
             ["store"] = new JsonObject { ["name"] = StoreSettings.StoreTitle(ctx), ["url"] = ctx.Site.Origin.TrimEnd('/') + StoreUrls.Home, ["signatureScheme"] = StoreSig.Scheme },
             ["plugins"] = plugins, ["templates"] = templates, ["components"] = components
         };
-        // A validator over the content, so a cloud asking every hour mostly gets a 304 from its own cache logic.
+        // A validator over the content: a reader that sends it back (If-None-Match) gets a bodiless 304 while nothing changed.
         var etag = "\"" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(plugins.ToJsonString() + templates.ToJsonString() + components.ToJsonString())))[..16] + "\"";
+        if (ctx.Request.Header("If-None-Match").Split(',', StringSplitOptions.TrimEntries).Any(t => t == etag || t == "W/" + etag))
+            return PluginResult.Status(304).WithHeader("ETag", etag).WithHeader("Cache-Control", "public, max-age=300");
         return Json(body, 300).WithHeader("ETag", etag);
     }
 
@@ -108,13 +114,15 @@ internal static class StoreApiRoutes
 
     private static PluginResult NotFound() => PluginResult.Json(new JsonObject { ["error"] = "not found" }, 404);
 
-    /// <summary>A package: only a PUBLISHED version of a public entry. Counted anonymously, once per address, version and day.</summary>
+    /// <summary>A package: only a PUBLISHED version of a public entry of a publisher who is not blocked. Counted anonymously, once per address,
+    /// version and day.</summary>
     public static async Task<PluginResult> BundleAsync(IPluginContext ctx, CancellationToken ct)
     {
         var db = new StoreDb(ctx.Data);
         if (await db.ItemByKeyAsync(ctx.Request.R("key").ToLowerInvariant(), ct) is not { Status: ItemStatus.Published } item) return NotFound();
-        var version = (await db.VersionsOfAsync(item.Id, ct)).FirstOrDefault(v => v.Version == ctx.Request.R("version") && v.Status == VersionStatus.Published);
-        if (version is null || await ctx.Files.OpenAsync(version.File, ct) is not { } stream) return NotFound();
+        if (await db.PublisherAsync(item.PublisherId, ct) is { Blocked: true }) return NotFound();
+        var version = await db.VersionOfAsync(item.Id, ctx.Request.R("version"), ct);
+        if (version is not { Status: VersionStatus.Published } || await ctx.Files.OpenAsync(version.File, ct) is not { } stream) return NotFound();
         await db.CountDownloadAsync(version, ctx.Request.ClientIp, ct);
         var json = StorePackage.Group(version.Kind) != "plugin";
         return PluginResult.FromStream(stream, json ? "application/json" : "application/zip", item.Key + "-" + version.Version + (json ? ".json" : ".zip"))
@@ -128,7 +136,8 @@ internal static class StoreApiRoutes
         if (await db.ItemByKeyAsync(ctx.Request.R("key").ToLowerInvariant(), ct) is not { } item || item.Status == ItemStatus.Withdrawn && !ctx.User.IsAdmin) return NotFound();
         if (!long.TryParse(ctx.Request.R("id"), NumberStyles.None, CultureInfo.InvariantCulture, out var id) || await db.PictureAsync(id, ct) is not { } pic || pic.ItemId != item.Id)
             return NotFound();
-        var isPublic = item.Status == ItemStatus.Published;
+        // A blocked publisher's entries are not public (the pages and the catalogue hide them), so neither are their pictures.
+        var isPublic = item.Status == ItemStatus.Published && await db.PublisherAsync(item.PublisherId, ct) is not { Blocked: true };
         if (!isPublic && !ctx.User.IsAdmin)
         {
             var owner = ctx.Member is { } m ? await db.PublisherOfMemberAsync(m.Id, ct) : null;

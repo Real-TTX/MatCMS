@@ -77,7 +77,7 @@ public class ScriptPluginStringsTests
     public void Leserstimmen_has_every_text_in_both_languages() =>
         AssertRows(Read("leserstimmen/plugin.csx"), "ls",
             // the symbol nouns are "ls.n." + symbol + ".1|.n"
-            new[] { "stern", "herz", "punkt", "flamme" }.SelectMany(s => new[] { $"ls.n.{s}.1", $"ls.n.{s}.n" }).ToArray());
+            new[] { "stern", "herz", "punkt", "flamme" }.SelectMany(s => new[] { $"ls.n.{s}.1", $"ls.n.{s}.n", $"ls.n.{s}.d" }).ToArray());
 
     [Fact]
     public void Coverage_map_has_every_text_in_both_languages() =>

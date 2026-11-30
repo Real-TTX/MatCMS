@@ -12,9 +12,10 @@ string KeyFor(string store)
     if (s.Length > 40) s = s.Substring(0, 40);
     return "plugin.reviews." + s;
 }
-// Serialize load-modify-save on a store row across concurrent requests. The registered
-// lambdas below all close over this single object for the life of this plugin run.
-var reviewLock = new object();
+// Serialize load-modify-save on a store row across concurrent requests. The script runs again on every reload while
+// handlers of the previous run can still be in flight, so a `new object()` here would exist once per run and lock
+// nothing across them. A string literal is interned process-wide: the same object for every run.
+object reviewLock = "matcms.plugin.bewertungen.gate";
 const int MaxPerStore = 1000; // bound storage: an anonymous endpoint must not grow without limit
 
 JsonArray LoadArr(PluginRequest req, string store)

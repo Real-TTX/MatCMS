@@ -42,7 +42,7 @@ public static class VereinInstagram
         var style = P("stil") is "kompakt" or "normal" ? P("stil") : legacySeason ? "kompakt" : "normal";
         var format = Formats.FirstOrDefault(f => f.Key == P("format")) is { Key: not null } ff ? ff : Formats[0];
         var everything = (await store.EventsAsync(ct)).Where(e => !e.Cancelled && !e.Draft).ToList();
-        var upcoming = everything.Where(e => string.CompareOrdinal(e.Ends.Length >= 10 ? e.Ends[..10] : e.Day, V.Today) >= 0).ToList();
+        var upcoming = everything.Where(e => string.CompareOrdinal(e.LastDay, V.Today) >= 0).ToList();
         long.TryParse(P("event"), out var eventId);
         var kind = P("art").Trim();
         var onlyPublic = ctx.Request.IsPost ? V.Checked(ctx.Request.F("oeffentlich")) : ctx.Request.Q("oeffentlich") != "0";

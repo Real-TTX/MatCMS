@@ -76,7 +76,10 @@ public static partial class VereinPublic
     /// <summary>The member area's band around a page's content — what every page was before the block editor, and what <c>page_html</c> still is.</summary>
     private static string Frame(string body) => "<style>" + VereinCss.Css + "</style><section class=\"section vm\"><div class=\"container\">" + body + "</div></section>";
 
-    private static string LogoutForm(IPluginContext ctx) =>
+    /// <summary>Sign out: a form with the page's token — on a page without one (the GET-only routes) the sign-out link of the member area, since the
+    /// site's sign-out refuses a form without a token.</summary>
+    private static string LogoutForm(IPluginContext ctx) => ctx.Antiforgery.Length == 0
+        ? "<p class=\"vm-logout\"><a class=\"vm-btn ghost small\" href=\"" + Base + "/abmelden\">" + V.H(ctx.T("verein.pub.signOut")) + "</a></p>" :
         "<form method=\"post\" action=\"/anmelden?handler=Logout\" class=\"vm-logout\">" + ctx.Antiforgery +
         "<input type=\"hidden\" name=\"returnUrl\" value=\"" + Base + "\"><button class=\"vm-btn ghost small\" type=\"submit\">" + V.H(ctx.T("verein.pub.signOut")) + "</button></form>";
 
@@ -103,13 +106,31 @@ public static partial class VereinPublic
         var crumb = active == "home" ? V.H(ctx.T("verein.pub.area")) : "<a href=\"" + Base + "\">" + V.H(ctx.T("verein.pub.area")) + "</a>";
         var me = "<a class=\"vm-me\" href=\"" + Base + "/profil\" title=\"" + V.H(ctx.T("verein.pub.myProfile")) + "\">" + avatar + "<span>" + V.H(first) + "</span></a>";
         var head = "<header class=\"vm-head\"><div><p class=\"vm-kicker\">" + crumb + "<span class=\"vm-club\"> · " + V.H(VereinSettings.Club(ctx)) + "</span></p><h1>" + V.H(title) + "</h1></div>" + me + "</header>";
-        var content = "<div class=\"vm-main\">" + body + "</div>";
+        var content = "<div class=\"vm-main\" data-vm-yes=\"" + V.H(ctx.T("verein.pub.confirmYes")) + "\" data-vm-no=\"" + V.H(ctx.T("verein.pub.confirmNo")) + "\">" + body + "</div>" + AskScript;
         return new Dictionary<string, string>
         {
             ["title"] = title, ["page"] = active, ["club"] = VereinSettings.Club(ctx), ["name"] = name, ["first_name"] = first, ["initials"] = initials, ["board"] = board ? "1" : "",
             ["page_html"] = Frame(head + content), ["head_html"] = head, ["content_html"] = content, ["me_html"] = me
         };
     }
+
+    /// <summary>
+    /// The question before a step that cannot be taken back (decline a document, delete a file, a new calendar link, remove the profile photo):
+    /// <c>data-confirm</c> on the form or its button. The public site loads no dialog script of the back office, so the question was never asked —
+    /// a declined document stayed declined after one slip. A small <c>&lt;dialog&gt;</c> of the member area's own look (no browser dialog); without
+    /// the script, or in a browser without <c>&lt;dialog&gt;</c>, the form is sent as before.
+    /// </summary>
+    private const string AskScript = """
+<script>(function(){if(window.__vmAsk)return;window.__vmAsk=1;
+document.addEventListener('submit',function(e){var f=e.target,b=e.submitter;if(!f.closest||!f.closest('.vm-main')||f.dataset.vmAsked)return;
+var q=(b&&b.getAttribute('data-confirm'))||f.getAttribute('data-confirm');if(!q||typeof HTMLDialogElement!=='function')return;e.preventDefault();
+var m=f.closest('.vm-main'),d=document.createElement('dialog');d.className='vm-dialog';
+d.innerHTML='<p></p><div class="vm-actions"><button type="button" class="vm-btn ghost"></button><button type="button" class="vm-btn"></button></div>';
+d.querySelector('p').textContent=q;var k=d.querySelectorAll('button');k[0].textContent=m.getAttribute('data-vm-no')||'Abbrechen';k[1].textContent=m.getAttribute('data-vm-yes')||'Ja';
+k[0].onclick=function(){d.close();};d.addEventListener('close',function(){d.remove();});
+k[1].onclick=function(){d.close();f.dataset.vmAsked='1';if(b&&f.requestSubmit)f.requestSubmit(b);else{if(b&&b.name){var h=document.createElement('input');h.type='hidden';h.name=b.name;h.value=b.value;f.appendChild(h);}f.submit();}};
+m.appendChild(d);d.showModal();k[1].focus();});})();</script>
+""";
 
     /// <summary>Sign out from the menu ("Mitglieder → Abmelden"): a plain link, then back to the start page.</summary>
     private static async Task<PluginResult> SignOutAsync(IPluginContext ctx, CancellationToken ct)
@@ -136,7 +157,7 @@ public static partial class VereinPublic
     /// <summary>The "you were there – upload?" cards for the member.</summary>
     private static async Task<string> UploadHintAsync(IPluginContext ctx, VereinStore store, Person me, CancellationToken ct)
     {
-        var replies = (await store.AllRepliesAsync(ct)).Where(r => r.MemberId == me.MemberId).ToDictionary(r => r.EventId, r => r.Answer);
+        var replies = (await store.RepliesOfMemberAsync(me.MemberId, ct)).ToDictionary(r => r.EventId, r => r.Answer);
         var declined = replies.Where(r => r.Value == VereinStore.No).Select(r => r.Key).ToHashSet();
         var recent = VereinUpload.Recent(await store.EventsAsync(ct), declined);
         if (recent.Count == 0) return "";
@@ -232,7 +253,7 @@ public static partial class VereinPublic
         {
             sb.Append("<ul class=\"vm-list\">");
             foreach (var e in replies) sb.Append("<li><a href=\"").Append(Base).Append("/termine/").Append(e.Id).Append("\"><strong>").Append(V.H(e.Title)).Append("</strong>")
-                .Append("<span>").Append(V.H(e.AskRequired ? ctx.T("verein.pub.replyRequired") : ctx.T("verein.pub.areYouIn"))).Append(" · ").Append(V.H(V.When(ctx, e.Starts)))
+                .Append("<span>").Append(V.H(ctx.T("verein.pub.replyRequired"))).Append(" · ").Append(V.H(V.When(ctx, e.Starts)))
                 .Append(e.AskDue.Length > 0 ? " · " + V.H(ctx.T("verein.pub.pleaseBy", V.Date(ctx, e.AskDue))) : "").Append("</span></a></li>");
             foreach (var d in open) sb.Append("<li><a href=\"").Append(Base).Append("/dokumente/").Append(d.Id).Append("\"><strong>").Append(V.H(d.Title)).Append("</strong>")
                 .Append("<span>").Append(V.H(TaskLabel(ctx, d))).Append("</span></a></li>");
@@ -367,7 +388,8 @@ public static partial class VereinPublic
 
     private static bool SameName(string typed, string name)
     {
-        static string N(string s) => string.Join(' ', s.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
+        // composed form first: a name pasted or typed as "u + ¨" (macOS, a PDF) is the same name
+        static string N(string s) => string.Join(' ', s.Normalize(System.Text.NormalizationForm.FormC).Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
         return typed.Trim().Length >= 3 && N(typed) == N(name);
     }
 
@@ -407,16 +429,13 @@ public static partial class VereinPublic
     {
         var stream = await ctx.Files.OpenAsync(file, ct);
         if (stream is null) return PluginResult.NotFound();
-        using (stream) using (var ms = new MemoryStream())
-        {
-            await stream.CopyToAsync(ms, ct);
-            var ext = Path.GetExtension(file).ToLowerInvariant();
-            var inline = V.IsImage(ext) || ext == ".pdf";
-            // inline only for pictures and PDF; everything else is a download. Never sniffed, never cached by a shared cache.
-            return PluginResult.File(ms.ToArray(), V.Types.TryGetValue(ext, out var t) ? t : "application/octet-stream", inline ? null : V.SafeName(name))
-                .WithHeader("X-Content-Type-Options", "nosniff").WithHeader("Cache-Control", "private, max-age=3600")
-                .WithHeader("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
-        }
+        var ext = Path.GetExtension(file).ToLowerInvariant();
+        var inline = V.IsImage(ext) || ext == ".pdf";
+        // streamed (the host disposes the stream): a 25 MB phone photo used to be held in memory twice per request.
+        // Inline only for pictures and PDF; everything else is a download. Never sniffed, never cached by a shared cache.
+        return PluginResult.FromStream(stream, V.Types.TryGetValue(ext, out var t) ? t : "application/octet-stream", inline ? null : V.SafeName(name))
+            .WithHeader("X-Content-Type-Options", "nosniff").WithHeader("Cache-Control", "private, max-age=3600")
+            .WithHeader("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
     }
 
     private static string KindLabel(IPluginContext ctx, string kind) =>
@@ -515,7 +534,8 @@ public static partial class VereinPublic
             {
                 var mine = VereinStore.AnswersFor(people, me, e, board);
                 var open = e.ReplyOpen(today);
-                if (mine.Count == 1 && open)
+                // the two quick buttons answer for the member themself only — a child is answered on the event's page, where its name stands
+                if (mine.Count == 1 && mine[0].Id == me.Id && open)
                 {
                     var self = mine[0];
                     answers.TryGetValue((e.Id, self.MemberId), out var a);
@@ -610,7 +630,7 @@ var side=f.parentNode;side.querySelectorAll('.vm-badge.warn').forEach(function(x
         if (ctx.Request.IsPost)
         {
             if (ctx.Request.Action != "reply" || !e.ReplyOpen(V.Today) || mine.Count == 0) return PluginResult.Redirect(Base + "/termine/" + e.Id);
-            var before = ctx.Request.Form.Keys.Any(k => k.StartsWith("n.", StringComparison.Ordinal)) ? null : (await store.RepliesAsync(e.Id, ct)).ToDictionary(r => r.MemberId, r => r.Note);
+            var before = ctx.Request.Form.Keys.Any(k => k.StartsWith("n.", StringComparison.Ordinal)) ? null : (await store.RepliesAsync(e.Id, ct)).ToDictionary(r => r.MemberId, VereinStore.NoteOf);
             foreach (var p in mine)
                 if (ctx.Request.F("a." + p.Id) is VereinStore.Yes or VereinStore.No or VereinStore.Maybe)
                 {
@@ -679,7 +699,7 @@ var side=f.parentNode;side.querySelectorAll('.vm-badge.warn').forEach(function(x
                 sb.Append("<div class=\"vm-reply-row\" role=\"radiogroup\" aria-label=\"").Append(V.H(who)).Append("\"><strong class=\"vm-reply-name\">").Append(V.H(who)).Append("</strong><div class=\"vm-choice\">");
                 foreach (var (val, label) in new[] { (VereinStore.Yes, ctx.T("verein.pub.in")), (VereinStore.Maybe, ctx.T("verein.pub.maybeCap")), (VereinStore.No, ctx.T("verein.pub.out")) })
                     sb.Append("<label><input type=\"radio\" name=\"a.").Append(p.Id).Append("\" value=\"").Append(val).Append('"').Append(r?.Answer == val ? " checked" : "").Append("><span>").Append(V.H(label)).Append("</span></label>");
-                sb.Append("</div><input class=\"vm-note\" name=\"n.").Append(p.Id).Append("\" maxlength=\"200\" placeholder=\"").Append(V.H(ctx.T("verein.pub.notePlaceholder"))).Append("\" aria-label=\"").Append(V.H(ctx.T("verein.pub.noteFor", who))).Append("\" value=\"").Append(V.H(r?.Note ?? "")).Append("\"></div>");
+                sb.Append("</div><input class=\"vm-note\" name=\"n.").Append(p.Id).Append("\" maxlength=\"200\" placeholder=\"").Append(V.H(ctx.T("verein.pub.notePlaceholder"))).Append("\" aria-label=\"").Append(V.H(ctx.T("verein.pub.noteFor", who))).Append("\" value=\"").Append(V.H(r is null ? "" : VereinStore.NoteOf(r))).Append("\"></div>");
             }
             sb.Append("<button class=\"vm-btn\" type=\"submit\">").Append(V.H(ctx.T("verein.pub.saveReply"))).Append("</button></form>");
         }
@@ -699,7 +719,7 @@ var side=f.parentNode;side.querySelectorAll('.vm-badge.warn').forEach(function(x
                 {
                     replies.TryGetValue(p.MemberId, out var r);
                     sb.Append("<li>").Append(V.H(p.Name));
-                    if (r is { Note.Length: > 0 }) sb.Append(" <small>– ").Append(V.H(r.Note)).Append("</small>");
+                    if (r is not null && VereinStore.NoteOf(r) is { Length: > 0 } note) sb.Append(" <small>– ").Append(V.H(note)).Append("</small>");
                     sb.Append("</li>");
                 }
                 sb.Append("</ul></details>");
@@ -716,7 +736,9 @@ var side=f.parentNode;side.querySelectorAll('.vm-badge.warn').forEach(function(x
         var m = await store.MeetingAsync(Id(ctx), ct);
         if (m is null || (!who!.Board && !VereinStore.InAudience(who.Person, m.Audience, VereinSettings.BoardList(ctx)))) return PluginResult.NotFound();
 
-        if (ctx.Request.IsPost && ctx.Request.Action is VereinStore.Yes or VereinStore.No or VereinStore.Maybe && m.Status == VereinStore.Planned)
+        // replies until the meeting's day is over (a meeting stays "planned" until the board records it as held)
+        var takes = m.Status == VereinStore.Planned && string.CompareOrdinal(m.Starts.Length >= 10 ? m.Starts[..10] : m.Starts, V.Today) >= 0;
+        if (ctx.Request.IsPost && ctx.Request.Action is VereinStore.Yes or VereinStore.No or VereinStore.Maybe && takes)
         {
             await store.SetRsvpAsync(m.Id, who.Person.MemberId, ctx.Request.Action, ct);
             return PluginResult.Redirect(Base + "/sitzungen/" + m.Id + "?ok=zusage");
@@ -731,7 +753,7 @@ var side=f.parentNode;side.querySelectorAll('.vm-badge.warn').forEach(function(x
         sb.Append("</dl>");
         if (m.Status == VereinStore.Cancelled) sb.Append("<div class=\"vm-err\">").Append(V.H(ctx.T("verein.pub.meetingCancelled"))).Append("</div>");
         if (m.Agenda.Length > 0) sb.Append("<h2>").Append(V.H(ctx.T("verein.pub.agenda"))).Append("</h2><div class=\"vm-text\">").Append(V.Paragraphs(m.Agenda)).Append("</div>");
-        if (m.Status == VereinStore.Planned)
+        if (takes)
         {
             sb.Append("<form method=\"post\" class=\"vm-rsvp\">").Append(ctx.Antiforgery).Append("<span>").Append(V.H(ctx.T("verein.pub.comingQ"))).Append("</span><span class=\"vm-seg\">");
             foreach (var (val, label) in new[] { (VereinStore.Yes, ctx.T("verein.pub.imComing")), (VereinStore.Maybe, ctx.T("verein.pub.maybeCap")), (VereinStore.No, ctx.T("verein.pub.cantCome")) })
@@ -775,7 +797,7 @@ var side=f.parentNode;side.querySelectorAll('.vm-badge.warn').forEach(function(x
     /// <summary>The event a photo belongs to by its date (the day it was taken lies within the event's days), or 0.</summary>
     internal static long EventForDay(IEnumerable<Event> events, string day) =>
         day.Length < 10 ? 0 : events.FirstOrDefault(e => !e.Draft && string.CompareOrdinal(e.Day, day[..10]) <= 0
-            && string.CompareOrdinal((e.Ends.Length >= 10 ? e.Ends[..10] : e.Day), day[..10]) >= 0)?.Id ?? 0;
+            && string.CompareOrdinal(e.LastDay, day[..10]) >= 0)?.Id ?? 0;
 
     private static async Task<PluginResult> FilesAsync(IPluginContext ctx, CancellationToken ct)
     {
@@ -894,7 +916,7 @@ var side=f.parentNode;side.querySelectorAll('.vm-badge.warn').forEach(function(x
         }
         else
         {
-            sb.Append("<table class=\"vm-table\"><thead><tr>").Append(string.Concat(new[] { "title", "by", "event", "size", "date" }.Select(c => "<th>" + V.H(ctx.T("verein.pub.col." + c)) + "</th>"))).Append("<th></th></tr></thead><tbody>");
+            sb.Append("<table class=\"vm-table vm-files\"><thead><tr>").Append(string.Concat(new[] { "title", "by", "event", "size", "date" }.Select(c => "<th>" + V.H(ctx.T("verein.pub.col." + c)) + "</th>"))).Append("<th></th></tr></thead><tbody>");
             foreach (var u in shown)
                 sb.Append("<tr><td><a href=\"").Append(Base).Append("/dateien/").Append(u.Id).Append("\"><i class=\"ti ti-file\"></i> ").Append(V.H(u.Title.Length > 0 ? u.Title : u.FileName)).Append("</a>")
                   .Append(u.Shared ? "" : " <span class=\"vm-badge\">" + V.H(ctx.T("verein.pub.private")) + "</span>").Append(u.Approved ? "" : " <span class=\"vm-badge warn\">" + V.H(ctx.T("verein.pub.awaitingApproval")) + "</span>")
@@ -982,7 +1004,7 @@ var side=f.parentNode;side.querySelectorAll('.vm-badge.warn').forEach(function(x
             sb.Append("<section class=\"vm-card\"><h2><i class=\"ti ti-mood-kid\"></i> ").Append(V.H(ctx.T("verein.pub.childrenN", children.Count))).Append("</h2><div class=\"vm-people\">");
             foreach (var c in children)
                 sb.Append("<div class=\"vm-person\">").Append(VereinPhoto.Avatar(c, Base + "/foto/" + c.Id, Initials(c))).Append("<span><strong>").Append(V.H(c.Name)).Append("</strong><small>")
-                  .Append(V.H(string.Join(", ", c.Roles))).Append(c.Born.Length > 0 ? " · " + V.H(V.Date(ctx, c.Born)) : "").Append("</small><small>")
+                  .Append(V.H(string.Join(", ", c.Roles))).Append(seeBirthday && c.Born.Length > 0 ? " · " + V.H(V.Date(ctx, c.Born)) : "").Append("</small><small>")
                   .Append(V.H(ctx.T("verein.pub.belongsTo", string.Join(", ", c.Guardians.Select(g => byId.TryGetValue(g, out var x) ? x.Name : "").Where(n => n.Length > 0))))).Append("</small></span></div>");
             sb.Append("</div></section>");
         }

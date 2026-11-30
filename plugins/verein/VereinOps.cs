@@ -417,6 +417,8 @@ public static class VereinOps
         // an entry that has an account by now was taken up by the board in the meantime — removing it is the board's decision (Admin → Mitglied)
         if (p.HasAccount) return Answer("skipped", "„" + p.Name + "“ hat inzwischen einen Zugang – entfernen nur im Admin.");
         if (p.Photo.Length > 0) await ctx.Files.DeleteAsync(p.Photo, ct);
+        // replies the board entered for the entry hang on its placeholder number: nothing else would ever find them again
+        await store.Replies.DeleteWhereAsync(DataQuery.Everything.Eq("member_id", p.MemberId), ct);
         await store.People.DeleteAsync(p.Id, ct);
         return Answer("applied", "„" + p.Name + "“ wieder entfernt.");
     }
@@ -563,6 +565,9 @@ public static class VereinOps
     {
         var store = new VereinStore(ctx.Data);
         if (await store.MeetingAsync(Long(args, "id"), ct) is not Meeting m) return Answer("skipped", "Die Sitzung gibt es nicht mehr.");
+        // invited or answered: the undo keeps it (members' replies are not an undo's to throw away) — cancel it with meeting.update, delete it in the admin
+        if (m.InvitedAt is not null || await store.Rsvps.FindAsync(DataQuery.Everything.Eq("meeting_id", m.Id), ct) is not null)
+            return Answer("skipped", "Zu „" + m.Title + "“ ist schon eingeladen oder geantwortet – die Sitzung bleibt. Absagen geht mit meeting.update (status: cancelled), löschen nur im Admin.");
         await store.Rsvps.DeleteWhereAsync(DataQuery.Everything.Eq("meeting_id", m.Id), ct);
         await store.Meetings.DeleteAsync(m.Id, ct);
         return Answer("applied", "Sitzung entfernt.");

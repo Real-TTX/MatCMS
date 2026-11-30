@@ -281,4 +281,30 @@ public class VereinOpsTests : IClassFixture<VereinApp>
         var back = ((JsonArray)(await ops.RunAsync("upload.list", new JsonObject { ["pending"] = true }))["data"]!).Single(u => u!["id"]!.GetValue<long>() == id)!;
         Assert.True(back["shared"]!.GetValue<bool>());
     }
+
+    [Fact]
+    public async Task Event_update_refuses_what_is_no_date_drops_an_end_before_the_start_and_an_undo_keeps_what_members_answered()
+    {
+        using var ops = await OpsAsync();
+        var created = await ops.RunAsync("event.create", new JsonObject { ["title"] = "Umzug Prüfung", ["starts"] = "2027-02-06T14:00", ["public"] = true, ["ask"] = true });
+        Assert.Equal("applied", Status(created));
+        var id = NewId(created);
+
+        // an unreadable start was stored as "" (and broke the export page); an empty title was taken too
+        Assert.Equal("failed", Status(await ops.RunAsync("event.update", new JsonObject { ["id"] = id, ["starts"] = "nächsten Samstag" })));
+        Assert.Equal("failed", Status(await ops.RunAsync("event.update", new JsonObject { ["id"] = id, ["title"] = "" })));
+        Assert.Equal("failed", Status(await ops.RunAsync("event.update", new JsonObject { ["id"] = id, ["ends"] = "abends" })));
+        var read = (JsonObject)(await ops.RunAsync("event.read", new JsonObject { ["id"] = id }))["data"]!;
+        Assert.Equal("2027-02-06T14:00", read["starts"]!.GetValue<string>());
+        Assert.Equal("Umzug Prüfung", read["title"]!.GetValue<string>());
+
+        // an end typed before the start would make the event vanish from every list of upcoming dates: it is left out
+        Assert.Equal("applied", Status(await ops.RunAsync("event.update", new JsonObject { ["id"] = id, ["ends"] = "2026-02-06T18:00" })));
+        Assert.Equal("", ((JsonObject)(await ops.RunAsync("event.read", new JsonObject { ["id"] = id }))["data"]!)["ends"]!.GetValue<string>());
+
+        // a member answered: undoing the create no longer throws the answer (and the event) away
+        _app.Db(db => db.Database.ExecuteSqlRaw("INSERT INTO p_verein_event_replies (event_id, member_id, answer, note, by) VALUES (" + id + ", 4242, 'yes', '', 4242)"));
+        Assert.Equal("skipped", Status(await ops.UndoAsync(created)));
+        Assert.Equal("applied", Status(await ops.RunAsync("event.read", new JsonObject { ["id"] = id })));
+    }
 }

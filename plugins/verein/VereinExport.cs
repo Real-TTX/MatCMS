@@ -113,7 +113,7 @@ public static class VereinExport
     /// <summary>One row per date, in the request's language (nothing reads this file back). A cell that starts like a formula gets a quote (a spreadsheet would run it).</summary>
     internal static string Csv(IPluginContext ctx, IEnumerable<Event> list)
     {
-        static string C(string s) { s ??= ""; if (s.Length > 0 && "=+-@".Contains(s[0])) s = "'" + s; return "\"" + s.Replace("\"", "\"\"") + "\""; }
+        static string C(string s) { s ??= ""; if (s.Length > 0 && "=+-@\t\r".Contains(s[0])) s = "'" + s; return "\"" + s.Replace("\"", "\"\"") + "\""; }
         static string Time(string s) => s.Length >= 16 ? s[11..16] : "";
         var head = new[] { "date", "weekday", "start", "end", "event", "kind", "place", "meetingPoint", "visible", "description" }.Select(k => ctx.T("verein.export.csv." + k));
         var sb = new StringBuilder("﻿" + string.Join(";", head.Select(C)) + "\r\n");

@@ -156,13 +156,17 @@ internal static class VereinCalendar
     private static JsonObject Json(IPluginContext ctx, CalItem i, int n)
     {
         var o = new JsonObject { ["id"] = i.Type + "-" + n, ["title"] = i.Title, ["start"] = i.Start, ["status"] = OneLabel(ctx, i.Type) + (i.Note.Length > 0 ? " · " + i.Note : ""), ["url"] = i.Url };
-        if (i.Start.Length > 10)
+        // as in the iCal feed: 00:00 is "no time" (the admin's field stores a day picked without a time so) — 00:00 with a day-only end is all day
+        var endOk = V.TryParse(i.End, out var e, out var endHasTime);
+        var endIsDay = !endOk || !endHasTime || e.TimeOfDay == TimeSpan.Zero;
+        if (i.Start.Length > 10 && V.TryParse(i.Start, out var s, out _) && !(s.TimeOfDay == TimeSpan.Zero && endIsDay))
         {
-            // a timed entry without an end lasts two hours (as in the iCal feed) — the week view needs a length
-            var end = V.TryParse(i.End, out var e, out var hasTime) && hasTime && V.TryParse(i.Start, out var s, out _) && e > s ? e
-                : V.TryParse(i.Start, out var s2, out _) ? s2.AddHours(2) : DateTime.MinValue;
-            if (end != DateTime.MinValue) o["end"] = end.ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture);
+            // a timed entry without an end lasts two hours — the week view needs a length; a day-only end two or more days later runs through that day
+            // (MatUi reads a midnight end as "still that day" only for the next day — so the last day ends at 23:59 here, iCal's DTEND is exclusive instead)
+            var end = endOk && endIsDay && e.Date > s.Date.AddDays(1) ? e.Date.AddHours(23).AddMinutes(59) : endOk && endHasTime && e > s ? e : s.AddHours(2);
+            o["end"] = end.ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture);
         }
+        else if (i.Start.Length > 10) { o["start"] = i.Day; if (i.End.Length >= 10 && string.CompareOrdinal(i.End[..10], i.Day) > 0) o["end"] = i.End[..10]; }
         else if (i.End.Length >= 10 && string.CompareOrdinal(i.End[..10], i.Day) > 0) o["end"] = i.End[..10];
         if (i.Place.Length > 0) o["location"] = i.Place;
         o["tone"] = i.Cancelled ? "error" : i.Note.Length > 0 && i.Note == ctx.T("verein.cal.draft") ? "warn" : i.Highlight ? "accent" : i.Type == Meeting ? "info" : "plain";
@@ -221,7 +225,8 @@ internal static class VereinCalendar
     private static string Grid(IPluginContext ctx, DateTime month, IReadOnlyList<CalItem> items)
     {
         var today = V.Today;
-        var byDay = items.GroupBy(i => i.Day).ToDictionary(g => g.Key, g => g.ToList());
+        // an entry over several days stands on each of them (a weekend trip from the 30th used to be missing on the 1st and 2nd — and from the next month)
+        var byDay = items.SelectMany(i => DaysOf(i).Select(d => (d, i))).GroupBy(x => x.d).ToDictionary(g => g.Key, g => g.Select(x => x.i).ToList());
         var first = month.AddDays(-(((int)month.DayOfWeek + 6) % 7));                       // the Monday of the first week
         var days = (int)Math.Ceiling(((month.AddMonths(1) - first).TotalDays) / 7) * 7;
         var sb = new StringBuilder("<div class=\"vm-cal-grid\" role=\"table\" aria-label=\"").Append(V.H(V.MonthNames(ctx)[month.Month - 1] + " " + month.Year)).Append("\"><div class=\"vm-cal-row vm-cal-dow\" role=\"row\">");
@@ -237,11 +242,24 @@ internal static class VereinCalendar
                 foreach (var it in list)
                     sb.Append("<a class=\"vm-cal-item t-").Append(it.Type).Append(it.Cancelled ? " is-cancelled" : "").Append(it.Highlight ? " is-round" : "").Append("\" href=\"").Append(V.H(it.Url)).Append("\" title=\"")
                       .Append(V.H(OneLabel(ctx, it.Type) + ": " + it.Title + (it.Time.Length > 0 ? ", " + it.Time : "") + (it.Place.Length > 0 ? " · " + it.Place : ""))).Append("\">")
-                      .Append(Icon(it.Type)).Append(it.Time.Length > 0 ? "<b>" + it.Time + "</b> " : "").Append(V.H(it.Title)).Append("</a>");
+                      .Append(Icon(it.Type)).Append(it.Time.Length > 0 && it.Day == key ? "<b>" + it.Time + "</b> " : "").Append(V.H(it.Title)).Append("</a>");
             sb.Append("</div>");
             if (i % 7 == 6) sb.Append("</div>");
         }
         return sb.Append("</div>").ToString();
+    }
+
+    /// <summary>The days an entry covers (yyyy-MM-dd): from its day to its end's day, at most 62 days.</summary>
+    private static IEnumerable<string> DaysOf(CalItem i)
+    {
+        yield return i.Day;
+        if (i.End.Length < 10 || string.CompareOrdinal(i.End[..10], i.Day) <= 0) yield break;
+        if (!DateTime.TryParseExact(i.Day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+            || !DateTime.TryParseExact(i.End[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var last)) yield break;
+        // a timed start with a midnight (or day-only) end the next day is an evening — a ball until midnight — as in the feed and the admin calendar
+        var timed = i.Start.Length >= 16 && i.Start[11..16] != "00:00";
+        if (timed && last == d.AddDays(1) && (i.End.Length < 16 || i.End[11..16] == "00:00")) yield break;
+        for (var n = 1; n <= 62 && d.AddDays(n) <= last; n++) yield return d.AddDays(n).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
     }
 
     private static string Icon(string type) => "<i class=\"ti ti-" + type switch { Meeting => "users-group", Birthday => "cake", Entry => "award", _ => "calendar-event" } + "\" aria-hidden=\"true\"></i> ";

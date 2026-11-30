@@ -13,6 +13,10 @@ namespace MatCMS.Plugin.Moments;
 /// </summary>
 public static class MomentsCards
 {
+    // An address longer than this (host + "/moments") is printed smaller; it breaks after the host (<wbr>) and, only if the host alone is still wider than
+    // the text column, anywhere — the printed card's column ends at the QR code, so nothing runs under it either way.
+    private const int LongAddress = 28;
+
     public static async Task<PluginResult> PageAsync(IPluginContext ctx, CancellationToken ct)
     {
         if (ctx.User?.IsAdmin != true) return PluginResult.NotFound();
@@ -42,7 +46,7 @@ public static class MomentsCards
               .Append("\" data-link=\"").Append(M.H(link)).Append("\" data-code=\"").Append(codes ? M.H(g.CodeShown) : "").Append("\" data-login=\"").Append(mode != MomentsSettings.ModeCode ? M.H(g.Login) : "")
               .Append("\" data-mode=\"").Append(mode).Append("\" data-lead=\"").Append(M.H(lead)).Append("\" data-file=\"").Append(M.H(FileName(ctx, g.Name))).Append("\"><div class=\"text\"><p class=\"ev\">").Append(M.H(ev)).Append("</p><h2>").Append(M.H(g.Name))
               .Append("</h2><p class=\"lead\">").Append(lead)
-              .Append("</p><p class=\"url\">").Append(M.H(host)).Append(MomentsPublic.Base).Append("</p>");
+              .Append("</p><p class=\"url").Append(host.Length + MomentsPublic.Base.Length > LongAddress ? " long" : "").Append("\">").Append(M.H(host)).Append("<wbr>").Append(MomentsPublic.Base).Append("</p>");
             if (codes) sb.Append("<p class=\"code\"><span>").Append(ctx.T("moments.cards.code")).Append("</span> ").Append(M.H(g.CodeShown)).Append("</p>");
             if (mode != MomentsSettings.ModeCode && (g.Login.Length > 0 || !codes))
                 sb.Append("<p class=\"login\"><span>").Append(ctx.T("moments.login.user")).Append("</span> ").Append(g.Login.Length > 0 ? M.H(g.Login) : "________________").Append("</p>");
@@ -101,18 +105,26 @@ var FONT='"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif',MONO='ui-m
 function wrap(c,text,x,y,max,lh,maxLines){var words=(text||'').split(/\s+/),lines=[],line='';
  for(var i=0;i<words.length;i++){var t=line?line+' '+words[i]:words[i];if(line&&c.measureText(t).width>max){lines.push(line);line=words[i];}else line=t;}
  if(line)lines.push(line);if(lines.length>maxLines){lines=lines.slice(0,maxLines);lines[maxLines-1]+=' …';}
- lines.forEach(function(l){c.fillText(l,x,y);y+=lh;});return y;}
+ lines.forEach(function(l){c.fillText(l,x,y,max);y+=lh;});return y;}
 function spaced(c,v){if('letterSpacing' in c)c.letterSpacing=v;}
+function fitFont(c,lines,max,from,to){for(var s=from;;s--){c.font='600 '+s+'px '+FONT;if(s<=to||lines.every(function(l){return c.measureText(l).width<=max;}))return s;}}
+// the guest area's address: one line at 38px while it fits the left column, else smaller down to 28px, else two lines (host, then the path) down to 22px —
+// a long host (a cloud subdomain) used to run under the QR code; fillText's maxWidth squeezes whatever is still too wide
+function address(c,u,x,y,max){fitFont(c,[u],max,38,28);if(c.measureText(u).width<=max){c.fillText(u,x,y,max);return y+96;}
+ var cut=u.lastIndexOf('/'),lines=cut>0?[u.slice(0,cut),u.slice(cut)]:[u],lh=Math.round(fitFont(c,lines,max,30,22)*1.2);
+ lines.forEach(function(l,i){c.fillText(l,x,y+i*lh,max);});return y+(lines.length-1)*lh+96;}
 function draw(card){var d=card.dataset,W=1400,H=1000,cv=document.createElement('canvas');cv.width=W;cv.height=H;var c=cv.getContext('2d');
  c.fillStyle='#fff';c.fillRect(0,0,W,H);c.strokeStyle='#e4d8c8';c.lineWidth=6;c.strokeRect(24,24,W-48,H-48);
- var x=96,y=d.mode==='password'||d.login?175:205,col=760;c.textBaseline='alphabetic';
- c.fillStyle='#a07d4a';c.font='600 30px '+FONT;spaced(c,'6px');c.fillText((d.ev||'').toUpperCase(),x,y);spaced(c,'0px');
- y+=92;c.fillStyle='#2b211b';c.font='600 76px '+FONT;y=wrap(c,d.name||'',x,y,col,86,2);
+ // the left column ends 48px before the QR code (it starts at W-96-440 = 864); a name with a word wider than the column ("Mustermann-Schneider") is
+ // drawn smaller, down to 52px, instead of running under the code
+ var x=96,y=d.mode==='password'||d.login?175:205,col=720;c.textBaseline='alphabetic';
+ c.fillStyle='#a07d4a';c.font='600 30px '+FONT;spaced(c,'6px');c.fillText((d.ev||'').toUpperCase(),x,y,col);spaced(c,'0px');
+ y+=92;c.fillStyle='#2b211b';var ns=fitFont(c,(d.name||'').split(/\s+/),col,76,52);y=wrap(c,d.name||'',x,y,col,Math.round(ns*1.13),2);
  y+=14;c.fillStyle='#5b4d43';c.font='32px '+FONT;
  y=wrap(c,d.lead||'',x,y,col,44,3);
- y+=12;c.fillStyle='#2b211b';c.font='600 38px '+FONT;c.fillText(d.url||'',x,y);y+=96;
+ y+=12;c.fillStyle='#2b211b';y=address(c,d.url||'',x,y,col);
  function pair(label,value,mono){c.fillStyle='#8a7d72';c.font='26px '+FONT;spaced(c,'4px');c.fillText(label.toUpperCase(),x,y);var lw=c.measureText(label.toUpperCase()).width;spaced(c,mono?'6px':'0px');
-  c.fillStyle='#2b211b';c.font=(mono?'700 62px '+MONO:'600 46px '+FONT);c.fillText(value,x+lw+26,y+(mono?6:2));spaced(c,'0px');y+=mono?92:70;}
+  c.fillStyle='#2b211b';c.font=(mono?'700 62px '+MONO:'600 46px '+FONT);c.fillText(value,x+lw+26,y+(mono?6:2),Math.max(col-lw-26,1));spaced(c,'0px');y+=mono?92:70;}
  var L=document.body.dataset;if(d.code)pair(L.lCode||'Code',d.code,true);
  if(d.login||d.mode==='password')pair(L.lUser||'',d.login||'________________',false);
  if(d.mode==='password')pair(L.lPass||'','________________',false);
@@ -153,7 +165,7 @@ body{margin:0;font-family:"Josefin Sans","Segoe UI",system-ui,sans-serif;color:#
 .ev{margin:0 0 1.5mm;font-size:8pt;letter-spacing:.18em;text-transform:uppercase;color:#a07d4a}
 h2{margin:0 0 2mm;font-size:15pt;font-weight:600;line-height:1.15}
 .lead{margin:0 0 2mm;font-size:8.5pt;line-height:1.35;color:#5b4d43}
-.url{margin:0 0 1.5mm;font-size:9.5pt;font-weight:600;word-break:break-all}
+.url{margin:0 0 1.5mm;font-size:9.5pt;font-weight:600;line-height:1.25;overflow-wrap:anywhere}.url.long{font-size:8pt}
 .code{margin:0;font-family:ui-monospace,Consolas,monospace;font-size:14pt;font-weight:700;letter-spacing:.12em}
 .login{margin:1mm 0 0;font-size:10pt;font-weight:600}
 .code span,.login span{font-family:"Josefin Sans","Segoe UI",sans-serif;font-size:7.5pt;font-weight:400;letter-spacing:.14em;text-transform:uppercase;color:#8a7d72;vertical-align:middle;margin-right:1.5mm}

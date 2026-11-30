@@ -348,6 +348,11 @@ public class MomentsTests : IClassFixture<MomentsApp>
         // every card also leaves on its own: a picture, a PDF, a WhatsApp message with the personal link
         Assert.Contains("data-png", cards);
         Assert.Contains("data-pdf", cards);
+        // a long address must never run under the QR code: the printed card may break it after the host, the picture fits it to the left column
+        // (measured in a real browser for a 45-character host when 1.10 was made — this only keeps the pieces from going missing)
+        Assert.Matches("<p class=\"url( long)?\">[^<]+<wbr>/moments</p>", cards);
+        Assert.Contains("overflow-wrap:anywhere", cards);
+        Assert.Contains("y=address(c,d.url||'',x,y,col)", cards);
         var tine = _app.Db(db => db.Database.SqlQueryRaw<string>("select code as Value from p_moments_guests where name = 'Tine & Tobi'").AsEnumerable().Single());
         var wa = System.Text.RegularExpressions.Regex.Matches(cards, "href=\"(https://wa\\.me/\\?text=[^\"]+)\"").Select(m => Uri.UnescapeDataString(WebUtility.HtmlDecode(m.Groups[1].Value)))
             .Single(t => t.Contains("Hallo Tine & Tobi!"));

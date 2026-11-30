@@ -19,6 +19,9 @@ Paket: `./pack-native.ps1 -Path ./moments` → `dist/moments-<version>.zip`. Lä
     („Mit der Handykamera scannen“) – im Passwort-Modus den Benutzernamen und eine Zeile fürs Passwort. **Jede Karte einzeln** als Bild
     (PNG; am Handy „Teilen“ → WhatsApp), als PDF (eine Seite in Kartengröße) oder als fertige **WhatsApp-Nachricht** mit Link und Code.
     Alles im Browser gemacht (Canvas, ein paar Zeilen PDF) – der Server hat keine Bild- oder PDF-Bibliothek.
+    Seit 1.10 läuft nichts mehr unter den QR-Code: auf Bild/PDF endet die linke Spalte 48 px davor, eine lange Adresse (Cloud-Subdomain)
+    wird kleiner und notfalls nach dem Host umbrochen, ein Name mit einem langen Wort („Mustermann-Schneider“) kleiner gesetzt; auf der
+    Druckkarte bricht die Adresse nach dem Host um und steht ab 29 Zeichen kleiner.
   - „Mehrere auf einmal anlegen“: eine Zeile je Haushalt, `Name | Personen | Tisch | Benutzername | Passwort`.
 - **Persönliche Begrüßung** („Willkommen, Zoe & Fabian!“), optional mit Tisch.
 - **Alben** (Admin → Moments → Alben): woher die Fotos kommen – „Fotograf“, „Gästebilder“, „Fotobox“. Jedes Foto ist in höchstens

@@ -251,6 +251,17 @@ members (`AddAdminMenu`, `AddBlock`, …) stay for the plugins already written a
   (`updated` on guests/bookings, watermark `fed.pushed`), so a merge taken FROM the leader must not touch `updated` on the attached site. Only stay summaries
   travel, never `travellers`. Tests put two whole sites in one test (`FederationSites`) and route the attached one to the leader's TestServer through
   `BookingFederation.HandlerFactory`, set by reflection on every loaded copy of the DLL.
+  **Portals (0.16, `docs/booking-plugin.md` §7a):** Booking.com and Airbnb take no new API partners, so directly there is only iCal; the lever is
+  **Rentlio** (`BookingRentlio`, optional, a Secret setting `rentlio.key`): a Rentlio reservation becomes a REAL confirmed booking (`source` = `rentlio`,
+  `ext_ref` = `rentlio:{id}`, `ext_channel`), by webhook `/buchung/rentlio/{token}` (secret in the path AND Rentlio's body token; only the id is used,
+  the reservation is read back with the site's own key; always 200 — Rentlio suspends a webhook after 50 failures) and by a job over `modifiedAt` since
+  the last SUCCESSFUL run. Rentlio's days are unix seconds read in the houses' time zone (midnight in Croatia is the evening before in UTC). Nights taken
+  here go to Rentlio as a STOP-SELL (`availrates` `closed`, never stock), only the differences, and only days THIS site closed are ever opened again
+  (`rentlio_map.closed`). A Rentlio stay is changed/cancelled in Rentlio — admin and `stay.move` refuse. A portal stay over a night taken here keeps its
+  free nights and gets `conflict` (never silently dropped). iCal: `blocks.kind` (Airbnb "Reserved" vs "Not available"; Booking.com's "CLOSED - Not
+  available" is both and stays unknown), an EMPTY answer of a calendar that had ≥ 3 coming stays is believed only on the second read. Every outgoing call
+  of the plugin takes `BookingNet.Handler()` (the public-address wall in the connect) — a new one must too. Test seams `BookingIcal.HandlerFactory`,
+  `BookingRentlio.HandlerFactory` (`BookingChannelsTests`, a stand-in Rentlio built from its docs).
 - **The MatCMS Store** (`plugins/matcms-store`, native, key `matcms-store`; design and stages `docs/official-store.md`) is the store SERVER and runs on matcms.de
   only: `/store` (a "Store" entry in the header menu), publishers are the site's member accounts with a publisher row (registration through `/store/registrieren`,
   independent of `members.selfRegistration`), every uploaded version waits in Admin → MatCMS Store → Prüfen and is published ONLY with a valid signature pasted from

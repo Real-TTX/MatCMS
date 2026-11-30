@@ -115,6 +115,7 @@ internal static partial class BookingOps
     {
         var o = Args(args);
         var b = await StayOfAsync(ctx, o, ct);
+        if (BookingRentlio.IsExternal(b)) return Answer("failed", "Diese Buchung kam über Rentlio – sie wird in Rentlio geändert oder storniert, nicht hier.");
         var to = (Str(o, "to") ?? "").Trim().ToLowerInvariant();
         var notify = Flag(o, "notify") ?? false;
         var reason = B.Clip(Str(o, "reason"), 1000);

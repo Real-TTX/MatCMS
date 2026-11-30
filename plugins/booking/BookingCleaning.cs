@@ -46,7 +46,9 @@ public static class BookingCleaning
             .ToDictionary(r => (r.Int("unit_id"), r.Text("day")));
 
         // a stay = a booking or a portal's reservation; the owner's own blocks (repairs, own use) need no turnover cleaning
-        string? Owner(Night n) => n.BookingId > 0 ? "b" + n.BookingId : blocks.TryGetValue(n.BlockId, out var bl) && bl.Source.StartsWith("feed:", StringComparison.Ordinal) ? "f" + n.BlockId : null;
+        // 0.16: a night a portal says the host CLOSED (Airbnb "Not available") is no stay either — only a reservation or an unknown portal period is
+        string? Owner(Night n) => n.BookingId > 0 ? "b" + n.BookingId
+            : blocks.TryGetValue(n.BlockId, out var bl) && bl.Source.StartsWith("feed:", StringComparison.Ordinal) && bl.Kind != BookingIcal.KindClosed ? "f" + n.BlockId : null;
         string Label(string owner) => owner[0] == 'b' && bookings.TryGetValue(long.Parse(owner[1..], CultureInfo.InvariantCulture), out var b) ? t("booking.clean.booking", b.Number)
             : owner[0] == 'f' && blocks.TryGetValue(long.Parse(owner[1..], CultureInfo.InvariantCulture), out var bl) ? bl.Reason : t("booking.clean.stay");
 

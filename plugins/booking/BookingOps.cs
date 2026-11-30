@@ -111,6 +111,7 @@ internal static partial class BookingOps
         b.Operation(StayList, StayListAsync);
         b.Operation(StayRead, StayReadAsync);
         b.Operation(StayMove, StayMoveAsync);
+        RegisterChannels(b);
     }
 
     // ---- helpers ------------------------------------------------------------------------------------------------
@@ -172,6 +173,8 @@ internal static partial class BookingOps
     {
         try { return await run(); }
         catch (Refused r) { return Answer("failed", r.Message); }
+        catch (HttpRequestException h) { return Answer("failed", BookingStrings.Shown(BookingStrings.German, h.Message)); }
+        catch (TaskCanceledException) { return Answer("failed", "Keine Antwort innerhalb von 20 Sekunden."); }
         catch (UnavailableException u) { return Answer("failed", u.Message); }
     }
 

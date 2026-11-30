@@ -3,7 +3,44 @@
 Ferienhäuser, Villen und Apartments für eine MatCMS-Seite, gebaut nur gegen `MatCMS.Plugin.Abstractions`. Key `booking`, Admin unter
 Admin → Buchungen. Entwurf und Phasen: [`docs/booking-plugin.md`](../../docs/booking-plugin.md). Erste Seiten: Villa Nika, Villa Sogi.
 
-## Stand: 0.15 — Operationen für KI und MCP
+## Stand: 0.16 — Portale: iCal zuverlässiger, Rentlio-Anbindung
+
+Booking.com und Airbnb nehmen keine neuen API-Partner an (Booking.com: „pausing integrations with new connectivity providers“, keine
+Direktanbindung einzelner Unterkünfte; Airbnb: „not accepting new access requests“). Direkt geht also nur iCal — der Hebel ist **Rentlio**
+(Channel-Manager mit offener REST-API, `https://api.rentl.io/v1/`): Rentlio spricht mit den Portalen, diese Seite mit Rentlio. Beides ist
+optional; ohne Einstellung läuft alles wie bisher.
+
+- **iCal zuverlässiger** (`BookingIcal`): Abrufintervall einstellbar (Einstellungen → Kanäle: 5/15/30/60 Min., Standard 15; der Job läuft alle 5 Min.
+  und liest, was fällig ist), „Alle jetzt lesen“. Airbnbs „Reserved“ (mit „Reservation URL“) und „Airbnb (Not available)“ werden unterschieden
+  (`blocks.kind`, `link`): nur ein Aufenthalt ist eine Reinigung, der Belegungsplan verlinkt die Reservierung bei Airbnb. Booking.coms
+  „CLOSED - Not available“ steht für beides und bleibt „unbekannt“ (zählt wie bisher als Aufenthalt). **Leere Antwort**: ein abgerufener Kalender,
+  der eben noch ≥ 3 kommende Belegungen hatte und plötzlich keine, öffnet nichts — die Sperren bleiben, der Kanal zeigt „Leer gelesen“, erst ein
+  zweites leeres Lesen gibt frei (ein eingefügter Kalender gilt sofort). Je Kanal „zuletzt geändert“ (Hash der Ereignisse ohne DTSTAMP) und der
+  Takt, in dem das Portal UNSEREN Kalender liest (Airbnb ~3 h, Booking.com ~1–4 h).
+- **Ein Weg nach draußen** (`BookingNet`): https, öffentliche Adresse geprüft auf der aufgelösten IP im Verbindungsaufbau — iCal, Verbund und Rentlio
+  nehmen alle `BookingNet.Handler()`. Ein neuer ausgehender Abruf nimmt ihn auch.
+- **Rentlio** (`BookingRentlio`, Admin → Buchungen → Kanäle → Rentlio): API-Schlüssel (Geheim-Einstellung, Gruppe „Kanäle“), „nur lesen“ zum
+  Ausprobieren; je Einheit genau ein Rentlio-Unit-Type (`rentlio_map`, das „ganze Haus“ ist ein eigener).
+  - **Herein**: eine Reservierung in Rentlio (Portal oder dort erfasst) wird eine ECHTE Buchung: bestätigt, Quelle `rentlio`, `ext_ref` =
+    `rentlio:{id}`, `ext_channel` (Booking.com, Airbnb …), Gast, Personen, Betrag als eine Zeile „Preis laut …“ (andere Währung: Betrag 0, Hinweis),
+    Provision als Notiz. Kein Zahlungsplan-Mahnen, keine Gästemails (der Gast hört vom Portal). Schnell per Webhook (`POST /buchung/rentlio/{token}`,
+    Token im Pfad UND als Rentlios Body-Token; der Inhalt wird nie geglaubt — nur die Reservierungs-Id, dann `GET /reservations/{id}/details` mit
+    eigenem Schlüssel; Antwort 200 auch bei Fehler, Rentlio sperrt einen Webhook nach 50 Fehlschlägen), sicher per Job alle 10 Min. (alles seit dem
+    letzten GELUNGENEN Lauf geändert, ein Tag Überlappung). Daten kommen als Unix-Sekunden und werden in der Zeit der Häuser gelesen (Mitternacht in
+    Kroatien = 22/23 Uhr UTC am Vortag). Änderung zieht die Nächte um, Storno (Status 3/5/6) gibt frei. Eine Nacht, die hier schon belegt ist, wird
+    nicht genommen: die Buchung bleibt mit den freien Nächten und `conflict` (rot, Aufmerksamkeit, Mail wie beim iCal).
+  - **Hinaus**: belegte Nächte (Buchungen, Anfragen, Sperren, Portal-Kalender — mit „ganzes Haus“ und Puffertagen) schließen den Unit-Type in Rentlio
+    (`POST /unit-types/{id}/availrates`, `closed`), sofort nach jeder Änderung im Admin oder einer Anfrage (`BookingFederation.Pushing` ruft auch
+    Rentlio) und alle 2 Min. als Abgleich gegen das zuletzt Gesendete. Als **Stopp-Verkauf, nie als Bestand**; geöffnet wird nur, was diese Seite
+    selbst geschlossen hat (`rentlio_map.closed`) — ein Tag, den der Gastgeber in Rentlio schließt, bleibt zu. 730 Tage voraus.
+  - Eine Buchung aus Rentlio wird **dort** geändert oder storniert: Admin und `stay.move` lehnen ab (sonst holte der nächste Lauf sie zurück).
+  - Ist eine Einheit mit Rentlio verbunden, sind ihre Portal-Kalender überflüssig (Hinweis auf der Kanäle-Seite).
+- **Operationen** `channel.list`, `channel.sync`, `channel.types`, `channel.map` (+ intern `channel.restore`) — siehe unten.
+- Tests: `BookingIcalReliabilityTests`, `BookingRentlioTests` (`BookingChannelsTests.cs`, ein nachgebautes Rentlio nach dessen Doku).
+- **Noch nicht geprüft gegen ein echtes Rentlio-Konto** (kein Testzugang; Rentlio hat keine Sandbox, nur Demo-Objekte). Offen und später:
+  Preise/Mindestaufenthalt an Rentlio, Direktbuchungen als Rentlio-Reservierung, Gästemails an Portal-Gäste.
+
+## Stand davor: 0.15 — Operationen für KI und MCP
 
 - **0.15**: das Plugin beschreibt, was es kann, als Plugin-Operationen (siehe „Operationen (KI/MCP)“ unten) — der KI-Assistent der Seite, das MCP
   der Cloud und der eigene MCP-Server der Seite können Objekte, Einheiten, Saisons mit Preistabelle und Gebühren pflegen, Preise prüfen und (mit dem
@@ -26,7 +63,11 @@ Namensraum nennt sie `booking.house.list`. Beschreibungen sind deutsch (die KI l
 | `fee.create`, `fee.update`, `fee.delete` | ja | nein |
 | `price.check` (dieselbe Rechnung wie `GET /buchung/preis`) | nein | nein |
 | `stay.list`, `stay.read` | nein | **ja** |
-| `stay.move` (`offer`, `confirmed`, `declined`, `cancelled`) | ja | **ja** |
+| `stay.move` (`offer`, `confirmed`, `declined`, `cancelled`; nicht für Buchungen aus Rentlio) | ja | **ja** |
+| `channel.list` (Portal-Kalender mit Stand, Rentlio-Zuordnung; Adressen nur als Hostname) | nein | nein |
+| `channel.types` (Unit-Types des Rentlio-Kontos) | nein | nein |
+| `channel.sync` (`feed`, `all`, `rentlio`; ohne Angabe alles — kein undo) | ja | nein |
+| `channel.map` (Einheit ↔ Rentlio-Unit-Type, `type: null` löst; undo über `channel.restore`) | ja | nein |
 
 - **Dieselben Regeln wie die Formulare des Admins**: Längen, Grenzen (Personen 1–50, Puffer 0–14, Mindestnächte 1–60, Rang 0–99), Ländercodes der
   Meldefelder, Bilder nur aus der Mediathek oder https, „ganzes Haus“ nur aus Einheiten desselben Objekts (eine Ebene). Eine falsche Eingabe antwortet
@@ -39,7 +80,7 @@ Namensraum nennt sie `booking.house.list`. Beschreibungen sind deutsch (die KI l
   Angebotsmail (wie der Knopf im Admin), sonst nur mit `notify: true`, und meldet den Stand gleich an die Zentrale eines Verbunds. Ein Wechsel ist
   nicht rückgängig zu machen (kein `undo`). Meldedaten der Reisenden kommen nie heraus.
 - **Nicht über Operationen**: Zugang (Türcode, Schlüsselbox) und WLAN einer Einheit — Gäste sehen sie erst am Tag vor der Anreise, und eine Antwort
-  an den Assistenten geht nach außen. Ebenso nicht: Sperren, iCal-Kanäle, Zahlungen, Check-in, Verbund-Einstellungen.
+  an den Assistenten geht nach außen. Ebenso nicht: Sperren, das Anlegen von iCal-Kanälen und der Rentlio-Schlüssel (0.16: Stand, Abgleich und Zuordnung über `channel.*`), Zahlungen, Check-in, Verbund-Einstellungen.
 - Tests: `BookingOpsTests` (alle Operationen mit ihren Kennzeichen, Rundlauf anlegen → lesen → ändern → rückgängig mit Preisprüfung bei jedem Schritt,
   abgelehnte Eingaben, interne nur für den Host, eine Anfrage durch Angebot, Bestätigung und Stornierung).
 
@@ -235,4 +276,4 @@ Zugang erst ab dem Vortag, jede Gästemail einmal und nur in ihrem Fenster, Rein
 
 ## Nächste Phasen
 
-Online-Zahlung (Stripe/PayPal), Rentlio-API, Gutscheine, Bewertungen auf der Seite; die Verbindung im Verbund per Cloud einrichten (Schlüssel auf Knopfdruck).
+Online-Zahlung (Stripe/PayPal), Preise an Rentlio, Direktbuchungen als Rentlio-Reservierung, Gutscheine, Bewertungen auf der Seite; die Verbindung im Verbund per Cloud einrichten (Schlüssel auf Knopfdruck).

@@ -102,7 +102,8 @@ public static class BookingPayments
         var store = new BookingStore(ctx.Data);
         foreach (var b in await BookingFlow.ListAsync(ctx.Data, new[] { BookingStatus.Confirmed }, ct))
         {
-            if (b.Departure < today || !b.Email.Contains('@')) continue;
+            // a stay from Rentlio is paid as the portal says — the guest never got a payment plan from this site
+            if (b.Departure < today || !b.Email.Contains('@') || BookingRentlio.IsExternal(b)) continue;
             var plan = await PlanAsync(ctx, b, ct);
             var row = await ctx.Data.Table(BookingStore.TBookings).GetAsync(b.Id, ct);
             string? which = null;

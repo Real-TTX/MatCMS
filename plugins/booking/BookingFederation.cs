@@ -491,7 +491,7 @@ public static class BookingFederation
     public static PluginHandler Pushing(PluginHandler handler) => async (ctx, ct) =>
     {
         var result = await handler(ctx, ct);
-        if (ctx.Request.IsPost) await PushNowAsync(ctx, ct);
+        if (ctx.Request.IsPost) { await PushNowAsync(ctx, ct); await BookingRentlio.PushNowAsync(ctx, ct); }
         return result;
     };
 

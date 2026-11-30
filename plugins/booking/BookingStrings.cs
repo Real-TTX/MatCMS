@@ -22,7 +22,7 @@ internal static partial class BookingStrings
     }
 
     internal static (string Key, string De, string En)[] All =>
-        _all ??= Core.Concat(AdminRows).Concat(BookingsRows).Concat(PublicRows).Concat(ServiceRows).ToArray();
+        _all ??= Core.Concat(AdminRows).Concat(BookingsRows).Concat(PublicRows).Concat(ServiceRows).Concat(ChannelRows).ToArray();
     private static (string Key, string De, string En)[]? _all;
 
     private static Dictionary<string, string>? _de;

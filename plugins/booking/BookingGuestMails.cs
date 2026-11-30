@@ -68,7 +68,8 @@ public static class BookingGuestMails
         var store = new BookingStore(ctx.Data);
         foreach (var b in await BookingFlow.ListAsync(ctx.Data, new[] { BookingStatus.Confirmed }, ct))
         {
-            if (!b.Email.Contains('@') || b.Departure < today.AddDays(-14) || b.Arrival > today.AddDays(days)) continue;
+            // a portal's guest hears from the portal (and Booking.com's addresses are relays) — the guest mails are for this site's own guests
+            if (!b.Email.Contains('@') || BookingRentlio.IsExternal(b) || b.Departure < today.AddDays(-14) || b.Arrival > today.AddDays(days)) continue;
             var row = await ctx.Data.Table(BookingStore.TBookings).GetAsync(b.Id, ct);
             if (row is null) continue;
             var sent = row.Text("mails").Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet();

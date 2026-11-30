@@ -784,6 +784,12 @@ and maintenance pages) goes through `LocalFonts.Rewrite` when rendered. If Googl
 empty, uncached stylesheet (system fonts) — never a link to Google. A new place that emits template/user HTML must call `Rewrite` too.
 Trap: a minimal-API lambda taking ONLY `HttpContext` and returning a Task binds to `RequestDelegate` and drops its IResult (empty 200).
 
+**The GA4 field waits for consent** (`analytics.ga4`, Settings → Code; `_Layout.cshtml`): both scripts are written as `type="text/plain"
+data-consent="statistik"` — the browser fetches nothing from Google until a consent manager starts them, in document order, once
+"Statistik" is granted (the Cookie-Banner plugin does; `AnalyticsConsentTests` pins that contract). It used to be a live script ahead
+of every plugin's head HTML, so gtag.js loaded before any banner could ask. Without a banner on the site GA4 never runs — the field's
+help text says so. Code pasted into the head-code fields is the operator's own and is not touched.
+
 ## Maintenance mode and its PIN
 
 Settings → Wartung may set a PIN/password (`maintenance.pinHash`, PBKDF2 hash only, in `SettingKeys.Protected` and in no backup —

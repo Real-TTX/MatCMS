@@ -1661,7 +1661,7 @@
   "settings.pickImage": "Bild wählen",
   "settings.canonicalHelp": "Öffentliche Basis-URL der Website (für Sitemap, <code>robots.txt</code> und kanonische Links). Hinter einem HTTPS-Reverse-Proxy hier die echte <code>https://</code>-Adresse eintragen.",
   "settings.sitemapHelp": "Stellt <code>/sitemap.xml</code> (alle veröffentlichten Seiten) und eine darauf verweisende <code>/robots.txt</code> bereit — für Suchmaschinen (Google Search Console usw.). Standardmäßig aktiv.",
-  "settings.ga4Help": "Nur die Mess-ID eintragen (beginnt mit „G-“). Der passende gtag.js-Snippet wird automatisch im &lt;head&gt; erzeugt. Für andere Tools das Feld leer lassen und den Code unten einfügen.",
+  "settings.ga4Help": "Nur die Mess-ID eintragen (beginnt mit „G-“). Der passende gtag.js-Snippet wird automatisch erzeugt und erst geladen, wenn Besucher der Kategorie „Statistik“ zugestimmt haben – dafür braucht die Website ein Cookie-Banner (Plugin „Cookie-Banner“ mit eingeschalteter Kategorie Statistik). Ohne Banner wird Google Analytics nie geladen. Für andere Tools das Feld leer lassen und den Code unten einfügen.",
   "settings.codeHeadHelp": "Wird direkt vor &lt;/head&gt; eingefügt.",
   "settings.codeBodyStartHelp": "Wird direkt nach dem öffnenden &lt;body&gt;-Tag eingefügt.",
   "settings.codeBodyEndHelp": "Wird direkt vor &lt;/body&gt; eingefügt.",

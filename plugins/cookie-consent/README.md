@@ -17,6 +17,8 @@ die Seite mit `?cookie-vorschau`.
 ## Was blockiert wird
 - Code aus dem Admin, pro Kategorie (Scripts werden nach der Zustimmung ausgeführt).
 - `<script type="text/plain" data-consent="statistik">…</script>` irgendwo auf der Seite.
+- Die **Google-Analytics-Mess-ID aus Einstellungen → Code** (`analytics.ga4`): MatCMS schreibt das Snippet genau in dieser Form, es
+  startet also erst mit Zustimmung zu „Statistik“ (die Kategorie muss eingeschaltet sein). Der Banner muss dafür nichts tun.
 - `<iframe data-consent="medien" data-src="https://…"></iframe>` – bis dahin ein Platzhalter mit
   „Inhalt laden“ (nur dieses) und „Externe Medien immer erlauben“.
 - Optional **Google Consent Mode v2**: Standard „abgelehnt“ vor allen Google-Tags, Entscheidung wird an gtag gemeldet.

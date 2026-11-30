@@ -1661,7 +1661,7 @@
   "settings.pickImage": "Choose image",
   "settings.canonicalHelp": "Public base URL of the site (for the sitemap, <code>robots.txt</code> and canonical links). Behind an HTTPS reverse proxy, enter the real <code>https://</code> address here.",
   "settings.sitemapHelp": "Serves <code>/sitemap.xml</code> (all published pages) and a <code>/robots.txt</code> pointing to it — for search engines (Google Search Console etc.). Enabled by default.",
-  "settings.ga4Help": "Enter only the measurement ID (starts with “G-”). The matching gtag.js snippet is generated automatically in the &lt;head&gt;. For other tools, leave this empty and add the code below.",
+  "settings.ga4Help": "Enter only the measurement ID (starts with “G-”). The matching gtag.js snippet is generated automatically and only loaded once visitors have agreed to the “Statistics” category – this needs a cookie banner on the site (plugin “Cookie-Banner” with the Statistics category switched on). Without a banner, Google Analytics is never loaded. For other tools, leave this empty and add the code below.",
   "settings.codeHeadHelp": "Inserted right before &lt;/head&gt;.",
   "settings.codeBodyStartHelp": "Inserted right after the opening &lt;body&gt; tag.",
   "settings.codeBodyEndHelp": "Inserted right before &lt;/body&gt;.",

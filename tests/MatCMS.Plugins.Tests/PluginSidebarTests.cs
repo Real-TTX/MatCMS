@@ -172,7 +172,7 @@ public class ShopSidebarTests : IClassFixture<AppFactory>, IAsyncLifetime
         Assert.Contains("<a class=\"mat-nav__item is-active\" href=\"/admin/p/shop/orders\"", Sidebar(Decode(await admin.GetStringAsync("/admin/p/shop/orders"))));
 
         var dash = Decode(await admin.GetStringAsync("/admin/p/shop"));
-        Assert.Contains("Zu versenden", dash); Assert.Contains("Umsatz, 30 Tage", dash); Assert.Contains("Letzte Bestellungen", dash);
+        Assert.Contains("Zu versenden", dash); Assert.Contains("Umsatz, 30 Tage", dash); Assert.Contains("Neueste Bestellungen", dash);
 
         // The admin's start page: the shop's tile and card carry the shop's name, and orders are not "edited" (they have a card of their own).
         var home = Decode(await admin.GetStringAsync("/admin"));

@@ -268,7 +268,13 @@ public class ShopCreditNoteTests : IClassFixture<AppFactory>, IAsyncLifetime
     {
         var (order, _) = await PaidOrderAsync("export");
         await RefundAsync(order.Id, "4,00");
-        var export = await _shop.WithContextAsync((_, s) => ShopAccount.ExportAsync(s, 0, order.Email));
+        // The export is by the account's number (no account, 0, has no orders — it used to mean "every order"): the guest order is linked to an account first.
+        const long memberId = 987_001;
+        var export = await _shop.WithContextAsync(async (ctx, s) =>
+        {
+            await ctx.Data.Table("orders").UpdateAsync(order.Id, new Dictionary<string, object?> { ["member_id"] = memberId });
+            return await ShopAccount.ExportAsync(s, memberId);
+        });
         var mine = export["orders"]!.AsArray().Single(o => o!["number"]!.GetValue<string>() == order.Number)!;
         Assert.Equal(0, mine["discount_cents"]!.GetValue<long>());
         Assert.Equal("", mine["coupon"]!.GetValue<string>());

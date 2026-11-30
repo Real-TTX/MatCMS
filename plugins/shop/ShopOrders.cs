@@ -51,9 +51,20 @@ internal sealed record CheckoutForm
     public string Note { get; init; } = "";
     /// <summary>The coupon code the customer's cart carries ("" = none). It is checked again when the order is placed.</summary>
     public string Coupon { get; init; } = "";
+    /// <summary>The total the checkout page showed when the buyer pressed the button; null = a form that did not say (then the order is placed at the server's total, as before).</summary>
+    public long? SeenTotalCents { get; init; }
+    /// <summary>The cart cookie's token: the order takes the lines out of exactly this cart ("" = no cart row to check, e.g. a caller without one).</summary>
+    public string CartToken { get; init; } = "";
 }
 
-internal sealed record PlaceResult(Order? Order, string? Error);
+/// <summary>What placing answered. <see cref="CartGone"/>: the cart no longer holds what was priced — a second click whose order was already placed, or a cart changed in another tab.</summary>
+internal sealed record PlaceResult(Order? Order, string? Error)
+{
+    public bool CartGone { get; init; }
+}
+
+/// <summary>The cart after the chain every price goes through (tax for the country, coupon, shipping); <see cref="CouponProblem"/> is why the coupon was left out, or null.</summary>
+internal sealed record PricedChain(PricedCart Cart, Coupon? Coupon, string? CouponProblem, IReadOnlyList<ShippingOption> Options, ShippingOption? Chosen);
 
 /// <summary>Thrown inside the order transaction when the last piece went to somebody else: everything the transaction wrote is undone.</summary>
 internal sealed class SoldOutException(string title) : Exception(title)
@@ -82,21 +93,34 @@ internal static class ShopOrders
         var result = new List<PricedLine>();
         var notes = new List<string>();
         var changed = false;
+        // The maximum per order is for the PRODUCT: its variants share it (with a limit of 2, three sizes must not make 6). Lines take from it in cart order.
+        var perProduct = new Dictionary<long, int>();
         foreach (var line in merged)
         {
             if (!products.TryGetValue(line.ProductId, out var p) || !p.Active) { notes.Add(ctx.T("shop.cart.gone")); changed = true; continue; }
             var own = variants.TryGetValue(p.Id, out var vs) ? vs.Where(v => v.Active).ToList() : new List<Variant>();
             Variant? v = null;
-            if (own.Count > 0)
+            // A line that named a variant needs that variant, even when every variant was switched off — it is never sold as the plain product instead.
+            if (own.Count > 0 || line.VariantId > 0)
             {
                 v = own.FirstOrDefault(x => x.Id == line.VariantId);
                 if (v is null) { notes.Add(ctx.T("shop.cart.variantGone", p.Title)); changed = true; continue; }
             }
             var qty = Math.Max(1, line.Qty);
-            if (p.MaxPerOrder > 0 && qty > p.MaxPerOrder) { qty = p.MaxPerOrder; notes.Add(ctx.T("shop.cart.maxPerOrder", p.Title, p.MaxPerOrder)); changed = true; }
+            if (p.MaxPerOrder > 0)
+            {
+                var room = p.MaxPerOrder - perProduct.GetValueOrDefault(p.Id);
+                if (qty > room)
+                {
+                    notes.Add(ctx.T("shop.cart.maxPerOrder", p.Title, p.MaxPerOrder)); changed = true;
+                    if (room <= 0) continue;
+                    qty = room;
+                }
+            }
             var available = v is { TrackStock: true } ? v.Stock : p.TrackStock ? p.Stock : long.MaxValue;
             if (available <= 0) { notes.Add(ctx.T("shop.cart.soldOut", p.Title)); changed = true; continue; }
             if (qty > available) { qty = (int)available; notes.Add(ctx.T("shop.cart.lessAvailable", p.Title, available)); changed = true; }
+            perProduct[p.Id] = perProduct.GetValueOrDefault(p.Id) + qty;
 
             var unit = Math.Max(0, p.PriceCents + (v?.PriceDeltaCents ?? 0));
             var lineCents = unit * qty;
@@ -137,6 +161,38 @@ internal static class ShopOrders
         return new Totals(cart.SubtotalCents, ship, cart.LineTaxCents + shipTax, cart.SubtotalCents - cart.DiscountCents + ship, cart.DiscountCents, shipBp);
     }
 
+    /// <summary>
+    /// The one chain every price goes through, for the checkout page, the order and the cart's estimate alike: tax by the country the goods go to, then the coupon
+    /// (looked at again — the cart's word is not enough), then what shipping costs there. Goods collected at the shop are taxed at home (<see cref="TaxCountry"/>): when the
+    /// chosen rate turns out to be a pickup, the chain runs once more for that country. A coupon that does not apply is left out and its reason returned.
+    /// </summary>
+    public static async Task<PricedChain> ChainAsync(IPluginContext ctx, ShopConfig cfg, ShopStore store, PricedCart untaxed, IReadOnlyList<ShippingRate> rates, string country,
+        string billCountry, string couponCode, string email, long rateId, CancellationToken ct = default)
+    {
+        var priced = untaxed;
+        Coupon? coupon = null; string? problem = null;
+        IReadOnlyList<ShippingOption> options = Array.Empty<ShippingOption>();
+        ShippingOption? chosen = null;
+        var taxCountry = country;
+        for (var pass = 0; pass < 2; pass++)
+        {
+            priced = ShopTax.Apply(untaxed, cfg, taxCountry, billCountry);
+            coupon = null;
+            if (couponCode.Length > 0)
+            {
+                var resolved = await ShopCoupons.ResolveAsync(ctx, store, priced, couponCode, email, ct);
+                if (resolved.Problem is null) { priced = resolved.Cart; coupon = resolved.Coupon; }
+                else { problem = resolved.Problem; couponCode = ""; }
+            }
+            options = ShippingOptions(rates, country, priced);
+            chosen = Pick(options, rateId);
+            var want = TaxCountry(cfg, country, chosen);
+            if (want == taxCountry) break;
+            taxCountry = want;
+        }
+        return new PricedChain(priced, coupon, problem, options, chosen);
+    }
+
     // ---- placing -----------------------------------------------------------------------------------------
 
     public static string NewToken(int bytes = 24) => Convert.ToBase64String(RandomNumberGenerator.GetBytes(bytes)).Replace('+', '-').Replace('/', '_').TrimEnd('=');
@@ -144,7 +200,8 @@ internal static class ShopOrders
     /// <summary>
     /// Turns a cart into an order IN ONE TRANSACTION: prices are taken from the products again (never from the form), stock is taken atomically — if the last
     /// piece went to somebody else the whole thing is undone — the order number comes from a gapless sequence, and the order, its frozen lines and its first history
-    /// entry are written. Nothing is sent and nobody is charged here.
+    /// entry are written. Nothing is sent and nobody is charged here. The lines leave the cart (<see cref="CheckoutForm.CartToken"/>) in the same transaction, so one
+    /// cart makes one order however often the button is pressed; the caller puts them back if the payment then cannot be started.
     /// </summary>
     public static async Task<PlaceResult> PlaceAsync(IPluginContext ctx, ShopConfig cfg, CheckoutForm f, IReadOnlyList<CartLine> cart, long memberId, string paymentProvider, CancellationToken ct = default)
     {
@@ -154,37 +211,24 @@ internal static class ShopOrders
             {
                 var store = new ShopStore(d, ctx.Locale);                 // the titles an order keeps are the ones the customer saw: in their language
                 await store.LockForWriteAsync(ct);
+                // Read under the write lock: a second click waited here for the first, whose order has taken the lines out of this cart by now.
+                if (f.CartToken.Length > 0 && !await store.CartHoldsAsync(f.CartToken, cart, ct)) return new PlaceResult(null, ctx.T("shop.err.cartChanged")) { CartGone = true };
                 var priced = await PriceAsync(store, cart, cfg, ctx, ct);
                 if (priced.Lines.Count == 0) return new PlaceResult(null, ctx.T("shop.err.emptyCart"));
                 if (priced.Changed) return new PlaceResult(null, ctx.T("shop.err.cartChanged"));
 
                 var country = (priced.NeedsShipping && !f.ShipToBilling ? f.Shipping.Country : f.Billing.Country).ToUpperInvariant();
-                // Tax by the country the goods go to, then the coupon (which is checked again here — the cart's word is not enough), then shipping.
-                // Goods collected at the shop are taxed at home: when the chosen rate turns out to be a pickup, the chain runs once more for that country.
-                var rates = await store.RatesAsync(true, ct);
-                var untaxed = priced;
-                Coupon? coupon = null;
-                IReadOnlyList<ShippingOption> options = Array.Empty<ShippingOption>();
-                ShippingOption? chosen = null;
-                var taxCountry = country;
-                for (var pass = 0; pass < 2; pass++)
-                {
-                    priced = ShopTax.Apply(untaxed, cfg, taxCountry, f.Billing.Country.ToUpperInvariant());
-                    coupon = null;
-                    if (f.Coupon.Length > 0)
-                    {
-                        var resolved = await ShopCoupons.ResolveAsync(ctx, store, priced, f.Coupon, f.Email, ct);
-                        if (resolved.Problem is not null) return new PlaceResult(null, resolved.Problem);
-                        priced = resolved.Cart; coupon = resolved.Coupon;
-                    }
-                    options = ShippingOptions(rates, country, priced);
-                    chosen = Pick(options, f.RateId);
-                    var want = TaxCountry(cfg, country, chosen);
-                    if (want == taxCountry) break;
-                    taxCountry = want;
-                }
+                var chain = await ChainAsync(ctx, cfg, store, priced, await store.RatesAsync(true, ct), country, f.Billing.Country.ToUpperInvariant(), f.Coupon, f.Email, f.RateId, ct);
+                if (chain.CouponProblem is not null) return new PlaceResult(null, chain.CouponProblem);
+                priced = chain.Cart;
+                var coupon = chain.Coupon; var chosen = chain.Chosen;
                 if (priced.NeedsShipping && chosen is null) return new PlaceResult(null, ctx.T("shop.err.noShipping", Countries.Name(country, ctx.Locale)));
                 var totals = Compute(priced, chosen, cfg);
+                // The page showed another total (a price changed meanwhile): the buyer sees the new one before anything is ordered.
+                if (f.SeenTotalCents is { } seen && seen != totals.Total) return new PlaceResult(null, ctx.T("shop.err.totalChanged", Money.Format(totals.Total, cfg.Currency, ctx.Locale)));
+                // A free-shipping coupon on an order whose shipping costs nothing anyway (collected, or over the free threshold) saved nothing: it is not used up and the
+                // order does not carry it. The price is the same either way.
+                if (coupon is { Kind: CouponKind.Shipping } && (chosen?.PriceCents ?? 0) == 0) coupon = null;
 
                 var number = cfg.OrderPrefix + (await store.NextAsync("order", cfg.OrderStart, ct)).ToString(CultureInfo.InvariantCulture);
                 foreach (var l in priced.Lines)
@@ -211,6 +255,7 @@ internal static class ShopOrders
                         TaxBp = l.TaxBp, TaxCents = l.TaxCents, LineCents = l.LineCents, DiscountCents = l.DiscountCents
                     }, ct);
                 await store.AddEventAsync(id, "placed", $"Bestellung aufgegeben ({paymentProvider}), {Money.Format(order.TotalCents, order.Currency)}" + (coupon is null ? "" : $", Gutschein {coupon.Code} (−{Money.Format(order.DiscountCents, order.Currency)})"), memberId > 0 ? "customer" : "guest", null, ct);
+                if (f.CartToken.Length > 0) await store.ClearCartLinesAsync(f.CartToken, ct);
                 return new PlaceResult(order with { Id = id }, null);
             }, ct);
         }

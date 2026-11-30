@@ -124,18 +124,18 @@ internal sealed partial class ShopStore
         return await LocalizeAsync((await T("products").QueryAsync(DataQuery.Everything.Where("id", DataOp.In, list), ct)).Select(ProductOf).ToList(), ct);
     }
 
-    /// <summary>Products for the catalogue or the admin list, with the total count for paging.</summary>
-    public async Task<(IReadOnlyList<Product> Items, long Total)> ProductsAsync(bool activeOnly, string? category = null, string? search = null, int skip = 0, int take = 0, CancellationToken ct = default)
+    /// <summary>Every product (or every active one) in the shop's own order, with their number. A filtered or paged list is <see cref="FindProductsAsync"/>.</summary>
+    public async Task<(IReadOnlyList<Product> Items, long Total)> ProductsAsync(bool activeOnly, CancellationToken ct = default)
     {
         var q = DataQuery.Everything;
         if (activeOnly) q = q.Eq("active", true);
-        if (!string.IsNullOrWhiteSpace(category)) q = q.Eq("category", category);
-        if (!string.IsNullOrWhiteSpace(search)) q = q.Either(new DataFilter("title", DataOp.Contains, search), new DataFilter("summary", DataOp.Contains, search), new DataFilter("sku", DataOp.Contains, search));
-        var total = await T("products").CountAsync(q, ct);
-        q = q.OrderBy("sort").OrderBy("title");
-        if (take > 0) q = q.Page(skip, take);
-        return (await LocalizeAsync((await T("products").QueryAsync(q, ct)).Select(ProductOf).ToList(), ct), total);
+        var items = await LocalizeAsync((await T("products").QueryAsync(q.OrderBy("sort").OrderBy("title"), ct)).Select(ProductOf).ToList(), ct);
+        return (items, items.Count);
     }
+
+    /// <summary>How many products (or active ones) there are — one count, nothing read.</summary>
+    public Task<long> CountProductsAsync(bool activeOnly, CancellationToken ct = default) =>
+        T("products").CountAsync(activeOnly ? DataQuery.Everything.Eq("active", true) : DataQuery.Everything, ct);
 
     /// <summary>Products by a <see cref="ProductQuery"/>, with the total before paging. A keyword is matched in memory (the column holds a list), everything else in the database.</summary>
     public async Task<(IReadOnlyList<Product> Items, long Total)> FindProductsAsync(ProductQuery pq, CancellationToken ct = default)
@@ -161,19 +161,39 @@ internal sealed partial class ShopStore
         }
         var now = DateTime.UtcNow;
         var tagSel = ShopTags.Selection(pq.Tag);
-        // The database narrows by the longest keyword (the rarest, as a rule); the exact test of every keyword is done below.
-        if (tagSel.Count > 0) q = q.Where("tags", DataOp.Contains, tagSel.OrderByDescending(t => t.Length).First());
+        // The database narrows by the longest keyword (the rarest, as a rule); the exact test of every keyword is done below. Only by one of plain ASCII: SQLite's LIKE
+        // folds the case of A–Z alone, so "öko" would drop the products tagged "Öko" that the exact (Unicode) test and the facets count as the same keyword.
+        if (tagSel.Where(ShopSpelling.IsAscii).OrderByDescending(t => t.Length).FirstOrDefault() is { } narrow) q = q.Where("tags", DataOp.Contains, narrow);
         if (!string.IsNullOrWhiteSpace(pq.Search))
         {
             // The name always; the rest as the operator ticked it. Category, brand and attribute are matched by their NAMES (a category means itself and everything
             // below it), each turned into the products it holds — one more OR of the same query, never a second list to merge.
             var s = pq.Search!;
             var fields = pq.SearchFields ?? ShopSearchFields.Legacy(pq.SearchIn);
-            var where = new List<DataFilter> { new("title", DataOp.Contains, s) };
-            if (fields.Contains(ShopSearchFields.Sku)) { where.Add(new("sku", DataOp.Contains, s)); where.Add(new("gtin", DataOp.Contains, s)); }
-            if (fields.Contains(ShopSearchFields.Summary)) where.Add(new("summary", DataOp.Contains, s));
-            if (fields.Contains(ShopSearchFields.Tags)) where.Add(new("tags", DataOp.Contains, s));
-            if (fields.Contains(ShopSearchFields.Description)) where.Add(new("description", DataOp.Contains, s));
+            // Every text column is asked for a few spellings of the words ("überzug", "Überzug"): LIKE ignores the case of A–Z only.
+            var spellings = ShopSpelling.Variants(s);
+            var where = new List<DataFilter>();
+            void Like(string column) { foreach (var v in spellings) where.Add(new(column, DataOp.Contains, v)); }
+            Like("title");
+            if (fields.Contains(ShopSearchFields.Sku)) { Like("sku"); Like("gtin"); }
+            if (fields.Contains(ShopSearchFields.Summary)) Like("summary");
+            if (fields.Contains(ShopSearchFields.Tags)) Like("tags");
+            if (fields.Contains(ShopSearchFields.Description)) Like("description");
+            // On a page in another language the visitor types words of THAT language; the products' own columns hold the main language's. A translation that
+            // matches brings its product in (the translations table: kind, ref_id, locale and the translated texts).
+            if (_locale is not null)
+            {
+                var tr = new List<DataFilter>();
+                foreach (var v in spellings)
+                {
+                    tr.Add(new("title", DataOp.Contains, v));
+                    if (fields.Contains(ShopSearchFields.Summary)) tr.Add(new("summary", DataOp.Contains, v));
+                    if (fields.Contains(ShopSearchFields.Description)) tr.Add(new("description", DataOp.Contains, v));
+                }
+                var hit = (await T("translations").QueryAsync(DataQuery.Everything.Eq("kind", "product").Eq("locale", _locale).Either(tr.ToArray()).Page(0, 5000), ct))
+                    .Select(r => r.Int("ref_id")).Distinct().ToList();
+                if (hit.Count > 0) where.Add(new("id", DataOp.In, hit));
+            }
             if (fields.Contains(ShopSearchFields.Category))
             {
                 var allCats = await CategoriesAsync(ct);
@@ -187,7 +207,8 @@ internal sealed partial class ShopStore
             }
             if (fields.Contains(ShopSearchFields.Attributes))
             {
-                var hit = (await T("product_attrs").QueryAsync(DataQuery.Everything.Where("value", DataOp.Contains, s).Page(0, 5000), ct)).Select(r => r.Int("product_id")).Distinct().ToList();
+                var hit = (await T("product_attrs").QueryAsync(DataQuery.Everything.Either(spellings.Select(v => new DataFilter("value", DataOp.Contains, v)).ToArray()).Page(0, 5000), ct))
+                    .Select(r => r.Int("product_id")).Distinct().ToList();
                 if (hit.Count > 0) where.Add(new("id", DataOp.In, hit));
             }
             q = q.Either(where.ToArray());
@@ -277,9 +298,12 @@ internal sealed partial class ShopStore
             ["product_id"] = v.ProductId, ["name"] = v.Name, ["sku"] = v.Sku, ["gtin"] = v.Gtin, ["price_delta"] = v.PriceDeltaCents, ["track_stock"] = v.TrackStock,
             ["stock"] = v.Stock, ["active"] = v.Active, ["sort"] = v.Sort, ["image"] = v.Image
         };
-        if (v.Id == 0) return await T("variants").InsertAsync(values, ct);
-        await T("variants").UpdateAsync(v.Id, values, ct);
-        return v.Id;
+        var id = v.Id;
+        if (id == 0) id = await T("variants").InsertAsync(values, ct);
+        else await T("variants").UpdateAsync(id, values, ct);
+        // A variant's price and stock are part of its product as an ERP reads it (GET products?updated_since=): its product counts as changed.
+        await TouchProductAsync(v.ProductId, ct);
+        return id;
     }
 
     public Task<int> DeleteVariantAsync(long id, CancellationToken ct = default) => T("variants").DeleteAsync(id, ct);
@@ -398,6 +422,14 @@ internal sealed partial class ShopStore
         return true;
     }
 
+    /// <summary>Does the cart still hold exactly these lines? Asked inside the order's transaction: a cart whose lines an order took already holds none.</summary>
+    public async Task<bool> CartHoldsAsync(string token, IReadOnlyList<CartLine> lines, CancellationToken ct = default) =>
+        await CartAsync(token, ct) is { } cart && cart.Lines.SequenceEqual(lines);
+
+    /// <summary>Takes the lines out of a cart and keeps the row (its coupon, its reminder): what an order does to the cart it was placed from.</summary>
+    public Task<int> ClearCartLinesAsync(string token, CancellationToken ct = default) =>
+        T("carts").UpdateWhereAsync(DataQuery.Everything.Eq("token", token), new Dictionary<string, object?> { ["items"] = LinesJson(Array.Empty<CartLine>()) }, ct);
+
     public Task<int> DeleteCartAsync(string token, CancellationToken ct = default) => T("carts").DeleteWhereAsync(DataQuery.Everything.Eq("token", token), ct);
     public Task<int> DeleteExpiredCartsAsync(CancellationToken ct = default) => T("carts").DeleteWhereAsync(DataQuery.Everything.Where("expires", DataOp.Lt, DateTime.UtcNow), ct);
     public Task<int> DeleteCartsOfMemberAsync(long memberId, CancellationToken ct = default) => T("carts").DeleteWhereAsync(DataQuery.Everything.Eq("member_id", memberId), ct);
@@ -431,15 +463,17 @@ internal sealed partial class ShopStore
     public async Task<Order?> OrderByPaymentIntentAsync(string intent, CancellationToken ct = default) =>
         string.IsNullOrEmpty(intent) ? null : await T("orders").FindByAsync("payment_intent", intent, ct) is { } r ? OrderOf(r) : null;
 
-    public async Task<(IReadOnlyList<Order> Items, long Total)> OrdersAsync(string? status = null, string? search = null, long memberId = 0, string? email = null,
-        int skip = 0, int take = 0, CancellationToken ct = default)
+    /// <summary>Orders, newest first, with the total before paging. <paramref name="sinceUtc"/> (included) and <paramref name="untilUtc"/> (excluded) narrow by the time
+    /// of ordering in the query itself — a period must never mean "load every order and filter in memory".</summary>
+    public async Task<(IReadOnlyList<Order> Items, long Total)> OrdersAsync(string? status = null, string? search = null, long memberId = 0,
+        int skip = 0, int take = 0, CancellationToken ct = default, DateTime? sinceUtc = null, DateTime? untilUtc = null)
     {
         var q = DataQuery.Everything;
         if (!string.IsNullOrWhiteSpace(status)) q = q.Eq("status", status);
-        if (memberId > 0 && !string.IsNullOrWhiteSpace(email))
-            q = q.Either(new DataFilter("member_id", DataOp.Eq, memberId), new DataFilter("email", DataOp.Eq, email));
-        else if (memberId > 0) q = q.Eq("member_id", memberId);
-        else if (!string.IsNullOrWhiteSpace(email)) q = q.Eq("email", email);
+        if (sinceUtc is { } since) q = q.Where("created", DataOp.Ge, since);
+        if (untilUtc is { } until) q = q.Where("created", DataOp.Lt, until);
+        // By account number only: an order joins an account through its number (a guest order when the address is confirmed), never because an address matches.
+        if (memberId > 0) q = q.Eq("member_id", memberId);
         if (!string.IsNullOrWhiteSpace(search))
             q = q.Either(new DataFilter("number", DataOp.Contains, search), new DataFilter("email", DataOp.Contains, search), new DataFilter("name", DataOp.Contains, search),
                 new DataFilter("invoice_number", DataOp.Contains, search));
@@ -568,6 +602,11 @@ internal sealed partial class ShopStore
         T("addresses").DeleteWhereAsync(DataQuery.Everything.Eq("id", id).Eq("member_id", memberId), ct);
 
     public Task<int> DeleteAddressesOfMemberAsync(long memberId, CancellationToken ct = default) => T("addresses").DeleteWhereAsync(DataQuery.Everything.Eq("member_id", memberId), ct);
+
+    /// <summary>The e-mail addresses a cart reminder of this account's carts would go to — part of what the data export owes the customer.</summary>
+    public async Task<IReadOnlyList<string>> CartReminderAddressesOfMemberAsync(long memberId, CancellationToken ct = default) =>
+        memberId <= 0 ? Array.Empty<string>()
+            : (await T("carts").QueryAsync(DataQuery.Everything.Eq("member_id", memberId).Eq("remind", true), ct)).Select(r => r.Text("email")).Where(e => e.Length > 0).Distinct().ToList();
 
     // ---- shipping --------------------------------------------------------------------------------------
 
@@ -797,6 +836,9 @@ internal sealed partial class ShopStore
         }).OrderByDescending(c => c.LastOrderUtc).ToList();
     }
 
-    public async Task<IReadOnlyList<Order>> OrdersOfMemberAsync(long memberId, string email, CancellationToken ct = default) =>
-        (await OrdersAsync(memberId: memberId, email: email, ct: ct)).Items;
+    /// <summary>The orders LINKED to an account, newest first — by its number, never by its address: an order placed as a guest joins the account only when
+    /// its address is CONFIRMED (<c>host.member.confirmed</c> links it) — matching the address here let an account opened with somebody else's address (signed in at
+    /// once, unconfirmed) list and withdraw that person's guest orders. No account (0) has no orders; it must never mean "every order".</summary>
+    public async Task<IReadOnlyList<Order>> OrdersOfMemberAsync(long memberId, CancellationToken ct = default) =>
+        memberId <= 0 ? Array.Empty<Order>() : (await OrdersAsync(memberId: memberId, ct: ct)).Items;
 }

@@ -55,7 +55,7 @@ internal static class ShopBotData
         {
             var lines = await store.ItemsAsync(o.Id, ct);
             sb.Append("- ").Append(ctx.T("shop.orderNo", o.Number))
-              .Append(" · ").Append(o.CreatedUtc.ToLocalTime().ToString("dd.MM.yyyy", CultureInfo.InvariantCulture))
+              .Append(" · ").Append(ShopTime.Local(o.CreatedUtc).ToString("dd.MM.yyyy", CultureInfo.InvariantCulture))
               .Append(" · ").Append(ctx.T("shop.status." + o.Status))
               .Append(" · ").Append(Money.Format(o.TotalCents, o.Currency, ctx.Locale));
             if (o.RefundedCents > 0) sb.Append(" · ").Append(ctx.T("shop.bot.refunded", Money.Format(o.RefundedCents, o.Currency, ctx.Locale)));

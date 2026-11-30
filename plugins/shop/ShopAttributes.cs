@@ -120,12 +120,20 @@ internal static class ShopAttributes
             case AttributeKind.Bool: return yes;
             case AttributeKind.Number:
             {
-                var text = double.TryParse(vs[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var d)
-                    ? d.ToString("#,0.##", locale == "en" ? CultureInfo.GetCultureInfo("en-US") : CultureInfo.GetCultureInfo("de-DE")) : vs[0];
+                var text = double.TryParse(vs[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? FormatNumber(d, locale) : vs[0];
                 return a.Unit.Length > 0 ? text + " " + a.Unit : text;
             }
             default: return string.Join(", ", vs);
         }
+    }
+
+    /// <summary>A number as a page shows it: "1.234,5" in German, "1,234.5" in English, at most two decimals (<paramref name="grouped"/> false: no thousands mark —
+    /// a hint in a field one types into). Written invariant and the separators swapped by hand, like <see cref="Money.Format"/>: the image runs with invariant
+    /// globalization, where "de-DE" formats like English.</summary>
+    public static string FormatNumber(double d, string? locale, bool grouped = true)
+    {
+        var text = d.ToString(grouped ? "#,0.##" : "0.##", CultureInfo.InvariantCulture);
+        return locale == "en" ? text : string.Concat(text.Select(c => c switch { ',' => '.', '.' => ',', _ => c }));
     }
 
     // ---- filters ---------------------------------------------------------------------------------------

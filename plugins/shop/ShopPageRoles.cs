@@ -47,9 +47,9 @@ internal static class ShopPageRoles
         H("brand", "crumbs_html", "Brotkrumen-Navigation", "Breadcrumbs"), H("brand", "head_html", "Kopf: Logo, Name, Kurztext und Website", "Head: logo, name, short text and website"),
         H("brand", "logo_html", "Logo", "Logo"), H("brand", "image_html", "Titelbild", "Header picture"), H("brand", "website_html", "Link zur Website des Herstellers", "Link to the manufacturer's website"),
         H("brand", "details_html", "Details (nur auf dieser Seite)", "Details (only on this page)"), H("brand", "products_html", "Die Produkte der Marke", "The brand's products"),
-        H("brand", "pager_html", "Seitenzahlen", "Page numbers"), H("brand", "more_html", "Knopf „Alle im Shop filtern“", "Button “Filter the shop by it”"), H("brand", "nav_html", "Kleine Shop-Navigation", "The small shop navigation"),
+        H("brand", "pager_html", "Seitenzahlen", "Page numbers"), H("brand", "more_html", "Button „Alle im Shop filtern“", "Button “Filter the shop by it”"), H("brand", "nav_html", "Kleine Shop-Navigation", "The small shop navigation"),
         // ---- a product (/shop/{slug}) --------------------------------------------------------------------------
-        V("product", "title", "Name des Produkts", "The product's name"), V("product", "summary", "Kurzbeschreibung", "Short description"), V("product", "sku", "Artikelnummer", "Article number"),
+        V("product", "title", "Name des Produkts", "The product's name"), V("product", "summary", "Kurzbeschreibung", "Short description"), V("product", "sku", "Artikelnummer", "SKU"),
         V("product", "category", "Name der Kategorie", "Name of the category"), V("product", "brand", "Name der Marke", "Name of the brand"), V("product", "brand_url", "Adresse der Markenseite", "Address of the brand's page"),
         V("product", "brand_logo_url", "Logo der Marke (Adresse)", "The brand's logo (address)"), H("product", "brand_html", "Marke: Logo mit Link zur Markenseite", "Brand: logo linking to the brand's page"), V("product", "category_url", "Adresse der Kategorie", "Address of the category"), V("product", "url", "Adresse des Produkts", "Address of the product"),
         V("product", "image_url", "Hauptbild (Adresse)", "Main picture (address)"), V("product", "price", "Preis (z. B. „24,90 €“, bei Varianten „ab …“)", "Price (e.g. “€24.90”, “from …” with variants)"),
@@ -67,7 +67,7 @@ internal static class ShopPageRoles
         V("cart", "title", "Das Wort „Warenkorb“", "The word “Cart”"), V("cart", "pieces", "Anzahl der Artikel im Warenkorb", "Number of items in the cart"), V("cart", "pieces_text", "„3 Artikel“", "“3 items”"),
         V("cart", "has_items", "Gesetzt, wenn etwas im Warenkorb liegt", "Set when the cart holds something"), V("cart", "empty", "Gesetzt, wenn der Warenkorb leer ist", "Set when the cart is empty"),
         H("cart", "notices_html", "Hinweise (Gutschein, Preisänderungen)", "Notices (coupon, price changes)"), H("cart", "lines_html", "Die Positionen mit Menge und „Entfernen“", "The lines with quantity and “Remove”"),
-        H("cart", "summary_html", "Zusammenfassung mit Kasse-Knopf und Gutschein", "Summary with the checkout button and coupon box"), H("cart", "empty_html", "Der leere Warenkorb mit Wegen zurück in den Shop", "The empty cart with ways back into the shop"),
+        H("cart", "summary_html", "Zusammenfassung mit dem Button zur Kasse und dem Gutschein-Feld", "Summary with the checkout button and coupon box"), H("cart", "empty_html", "Der leere Warenkorb mit Wegen zurück in den Shop", "The empty cart with ways back into the shop"),
         H("cart", "nav_html", "Kleine Shop-Navigation", "The small shop navigation"),
         // ---- the checkout (/shop/checkout) ---------------------------------------------------------------------
         V("checkout", "title", "Das Wort „Kasse“", "The word “Checkout”"), V("checkout", "has_errors", "Gesetzt, wenn etwas zu korrigieren ist", "Set when something has to be corrected"),

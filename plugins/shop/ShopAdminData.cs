@@ -97,7 +97,7 @@ internal static class ShopAdminData
     private static async Task<PluginResult> ExportAsync(IPluginContext ctx, ShopStore store, ShopConfig cfg, string kind, Func<string, string> pick, CancellationToken ct)
     {
         var f = ShopCsv.Of(pick("format"));
-        var today = DateOnly.FromDateTime(DateTime.Now);
+        var today = DateOnly.FromDateTime(ShopTime.Local(DateTime.UtcNow));
         var period = ShopReports.Resolve(string.IsNullOrEmpty(pick("period")) ? "all" : pick("period"), pick("from"), pick("to"), today);
         var status = pick("status");
         var stamp = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);

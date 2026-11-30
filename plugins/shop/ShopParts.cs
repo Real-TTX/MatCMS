@@ -21,7 +21,7 @@ internal static class ShopParts
         {{brand_html}}
         <h1>{{title}}</h1>
         {{#if summary}}<p class="shop-muted">{{summary}}</p>{{/if}}
-        <p class="shop-price" style="font-size:1.5em">{{price_html}}</p>
+        <p class="shop-price shop-price-lg">{{price_html}}</p>
         <p class="shop-muted shop-small">{{tax_note}}</p>
         {{notice_html}}{{form_html}}
         {{#if digital_note}}<p class="shop-small shop-muted">{{digital_note}}</p>{{/if}}

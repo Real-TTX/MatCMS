@@ -115,13 +115,14 @@ internal static class ShopMenu
         return $"<style>{CardCss}{BlockCss}{extraCss}</style><section class=\"section\"><div class=\"container\"><div class=\"shop shop-block\">{heading}{inner}</div></div></section>";
     }
 
+    // The site's own --line stands behind the shop's --shop-line, as everywhere else in the shop's CSS, so these blocks follow a site's colours by themselves.
     private const string BlockCss = """
-        .shop-links{display:flex;gap:8px;flex-wrap:wrap}.shop-links a{padding:7px 14px;border:1px solid var(--shop-line,rgba(0,0,0,.2));border-radius:99px;text-decoration:none}
+        .shop-links{display:flex;gap:8px;flex-wrap:wrap}.shop-links a{padding:7px 14px;border:1px solid var(--shop-line,var(--line,rgba(0,0,0,.2)));border-radius:99px;text-decoration:none}
         .shop-links a span{opacity:.6;margin-left:4px;font-size:.85em}.shop-links a.big{border-radius:8px}
         .shop-linklist{list-style:none;padding:0;margin:0;display:grid;gap:6px}.shop-linklist a{text-decoration:none}
-        .shop-panel{border:1px solid var(--shop-line,rgba(0,0,0,.12));border-radius:10px;padding:16px 18px;max-width:520px}
-        .shop-panel table{width:100%;border-collapse:collapse;margin:8px 0}.shop-panel td{padding:5px 0;border-bottom:1px solid var(--shop-line,rgba(0,0,0,.08))}.shop-panel td.r{text-align:right}
-        .shop-searchbar{display:flex;gap:8px;max-width:520px}.shop-searchbar input{flex:1;padding:10px 12px;border:1px solid rgba(0,0,0,.25);border-radius:8px;font:inherit}
+        .shop-panel{border:1px solid var(--shop-line,var(--line,rgba(0,0,0,.12)));border-radius:10px;padding:16px 18px;max-width:520px}
+        .shop-panel table{width:100%;border-collapse:collapse;margin:8px 0}.shop-panel td{padding:5px 0;border-bottom:1px solid var(--shop-line,var(--line,rgba(0,0,0,.08)))}.shop-panel td.r{text-align:right}
+        .shop-searchbar{display:flex;gap:8px;max-width:520px}.shop-searchbar input{flex:1;padding:10px 12px;border:1px solid var(--shop-line,var(--line,rgba(0,0,0,.25)));border-radius:8px;font:inherit}
         """;
 
     public static void Register(IPluginBuilder b)
@@ -192,7 +193,8 @@ internal static class ShopMenu
             if (tagItems.Count == 0) return PluginResult.Fragment("");
             var asList = style == "list";
             sb.Append(asList ? "<ul class=\"shop-linklist\">" : "<div class=\"shop-links\">");
-            if (Field(ctx, "allLink") != "no") sb.Append(asList ? $"<li><a href=\"/shop\">{E(ctx.T("shop.allCategories"))}</a></li>" : $"<a href=\"/shop\">{E(ctx.T("shop.allCategories"))}</a>");
+            // Beside keywords, "Alle" (the categories' word) said nothing about where it leads: the shop without a keyword, all of its products.
+            if (Field(ctx, "allLink") != "no") sb.Append(asList ? $"<li><a href=\"/shop\">{E(ctx.T("shop.allProducts"))}</a></li>" : $"<a href=\"/shop\">{E(ctx.T("shop.allProducts"))}</a>");
             foreach (var (label, url, n) in tagItems)
                 sb.Append(asList ? $"<li><a href=\"{E(url)}\">{E(label)} {Count(n)}</a></li>" : $"<a href=\"{E(url)}\">{E(label)}{Count(n)}</a>");
             sb.Append(asList ? "</ul>" : "</div>");
@@ -242,7 +244,7 @@ internal static class ShopMenu
     private static Task<PluginResult> SearchAsync(IPluginContext ctx, CancellationToken ct)
     {
         var ph = Field(ctx, "placeholder") is { Length: > 0 } p ? p : ctx.T("shop.search");
-        return Task.FromResult(PluginResult.Fragment(Wrap(ctx, ShopSuggest.ScriptFor(ctx) + $"<form method=\"get\" action=\"/shop\" class=\"shop-searchbar\"><input type=\"search\" name=\"q\" placeholder=\"{E(ph)}\" aria-label=\"{E(ph)}\"><button class=\"shop-btn\" type=\"submit\">{E(ctx.T("shop.searchButton"))}</button></form>")));
+        return Task.FromResult(PluginResult.Fragment(Wrap(ctx, ShopSuggest.ScriptFor(ctx) + $"<form method=\"get\" action=\"{E(ctx.Site.LocalePrefix(ctx.Locale))}/shop\" class=\"shop-searchbar\"><input type=\"search\" name=\"q\" placeholder=\"{E(ph)}\" aria-label=\"{E(ph)}\"><button class=\"shop-btn\" type=\"submit\">{E(ctx.T("shop.searchButton"))}</button></form>")));
     }
 
     private static async Task<PluginResult> CartAsync(IPluginContext ctx, CancellationToken ct)
@@ -275,13 +277,13 @@ internal static class ShopMenu
             sb.Append($"<p>{E(ctx.T("shop.blocka.hello", member.DisplayName))}</p>");
             if (take > 0)
             {
-                var orders = (await new ShopStore(ctx.Data).OrdersOfMemberAsync(member.Id, member.Email, ct)).Take(take).ToList();
+                var orders = (await new ShopStore(ctx.Data).OrdersOfMemberAsync(member.Id, ct)).Take(take).ToList();
                 if (orders.Count == 0) sb.Append($"<p class=\"shop-muted\">{E(ctx.T("shop.blocka.noOrders"))}</p>");
                 else
                 {
                     sb.Append("<table>");
                     foreach (var o in orders)
-                        sb.Append($"<tr><td><a href=\"/shop/order/{E(Uri.EscapeDataString(o.Number))}\">{E(o.Number)}</a> <span class=\"shop-muted shop-small\">{o.CreatedUtc.ToLocalTime().ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)}</span></td><td>{E(ctx.T("shop.status." + o.Status))}</td><td class=\"r\">{E(Money.Format(o.TotalCents, o.Currency, ctx.Locale))}</td></tr>");
+                        sb.Append($"<tr><td><a href=\"/shop/order/{E(Uri.EscapeDataString(o.Number))}\">{E(o.Number)}</a> <span class=\"shop-muted shop-small\">{ShopTime.Local(o.CreatedUtc).ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)}</span></td><td>{E(ctx.T("shop.status." + o.Status))}</td><td class=\"r\">{E(Money.Format(o.TotalCents, o.Currency, ctx.Locale))}</td></tr>");
                     sb.Append("</table>");
                 }
             }

@@ -71,23 +71,12 @@ internal static class ShopOpsMore
 
     internal static JsonObject Undo(string name, JsonNode args) => new() { ["name"] = name, ["args"] = args };
     private static string? Str(JsonObject o, string key) => o[key] is JsonValue v ? (v.TryGetValue<string>(out var s) ? s : v.ToString()) : null;
-    private static bool? Flag(JsonObject o, string key) => o[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;
+    private static bool? Flag(JsonObject o, string key) => ShopArgs.Flag(o[key]);                // true/false, also as text ("false" must not be read as "not sent")
 
-    private static bool Whole(JsonNode? n, out long value)
-    {
-        value = 0;
-        if (n is not JsonValue v) return false;
-        if (v.TryGetValue<long>(out value)) return true;
-        if (v.TryGetValue<int>(out var i)) { value = i; return true; }
-        if (v.TryGetValue<double>(out var d) && d == Math.Floor(d)) { value = (long)d; return true; }
-        return v.TryGetValue<string>(out var s) && long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
-    }
+    private static bool Whole(JsonNode? n, out long value) => ShopArgs.Whole(n, out value);
 
-    private static long? Cents(JsonObject o, string centsKey, string moneyKey)
-    {
-        if (Whole(o[centsKey], out var c)) return c;
-        return o[moneyKey] is { } m && Money.TryParse(m.ToString(), out var parsed) ? parsed : null;
-    }
+    /// <summary>An amount (whole cents or money); null when none is sent or it is none — the sign is the caller's to check.</summary>
+    private static long? Cents(JsonObject o, string centsKey, string moneyKey) => ShopArgs.Cents(o, centsKey, moneyKey, out var c, allowNegative: true) == true ? c : null;
 
     private static string Day(DateTime? utc) => utc is null ? "" : utc.Value.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
@@ -126,20 +115,30 @@ internal static class ShopOpsMore
             if (!CouponKind.All.Contains(k)) return Answer("failed", "kind muss percent, fixed oder shipping sein.");
             n = n with { Kind = k, Value = k == c.Kind ? c.Value : 0 };
         }
+        // A value belongs to ONE kind: {percent: 10} on a fixed coupon used to make it worth 10 €. Changing the kind and its value together works (kind is read first).
         if (o["percent"] is { } pct)
         {
+            if (n.Kind != CouponKind.Percent) return Answer("failed", $"\"percent\" gilt nur für einen Prozent-Gutschein; {n.Code} ist „{n.Kind}“ (mit \"kind\": \"percent\" umstellen).");
             if (!Money.TryParsePercent(pct.ToString(), out var bp) || bp <= 0) return Answer("failed", "\"percent\" muss zwischen 0 und 100 liegen.");
             n = n with { Value = bp };
         }
-        if (Cents(o, "amount_cents", "amount") is { } amount)
+        switch (ShopArgs.Cents(o, "amount_cents", "amount", out var amount, allowNegative: true))
         {
-            if (amount <= 0) return Answer("failed", "Der Betrag muss größer als 0 sein.");
-            n = n with { Value = amount };
+            case false: return Answer("failed", "\"amount_cents\" / \"amount\" ist kein Betrag.");
+            case true:
+                if (n.Kind != CouponKind.Fixed) return Answer("failed", $"\"amount_cents\" gilt nur für einen Festbetrag-Gutschein; {n.Code} ist „{n.Kind}“ (mit \"kind\": \"fixed\" umstellen).");
+                if (amount <= 0) return Answer("failed", "Der Betrag muss größer als 0 sein.");
+                n = n with { Value = amount };
+                break;
         }
         if (n.Kind != CouponKind.Shipping && n.Value <= 0)
             return Answer("failed", n.Kind == CouponKind.Percent ? "Ein Prozent-Gutschein braucht \"percent\"." : "Ein Festbetrag-Gutschein braucht \"amount_cents\".");
         if (n.Kind == CouponKind.Shipping) n = n with { Value = 0 };
-        if (Cents(o, "min_order_cents", "min_order") is { } min) n = n with { MinOrderCents = Math.Max(0, min) };
+        switch (ShopArgs.Cents(o, "min_order_cents", "min_order", out var min, allowNegative: true))
+        {
+            case false: return Answer("failed", "min_order ist kein Betrag (min_order_cents in ganzen Cent oder min_order wie \"25,00\").");
+            case true: n = n with { MinOrderCents = Math.Max(0, min) }; break;
+        }
         if (Str(o, "category") is { } cat)
         {
             var slug = cat.Trim().Length == 0 ? "" : PluginText.Slugify(cat);
@@ -352,8 +351,10 @@ internal static class ShopOpsMore
         else if (existing is null) return Answer("failed", "Eine neue Versandart braucht price_cents.");
         if (o.ContainsKey("free_from_cents") || o.ContainsKey("free_from"))
         {
+            // null clears it; anything else must be an amount — an unreadable one is answered, never read as "none".
+            var cleared = (o["free_from_cents"] ?? o["free_from"]) is null;
             var free = Cents(o, "free_from_cents", "free_from");
-            if (free is < 0) return Answer("failed", "Kein gültiger Betrag für „versandkostenfrei ab“.");
+            if (!cleared && free is null || free is < 0) return Answer("failed", "Kein gültiger Betrag für „versandkostenfrei ab“.");
             r = r with { FreeFromCents = free ?? 0 };
         }
         if (o.ContainsKey("max_weight_grams")) r = r with { MaxWeightGrams = Whole(o["max_weight_grams"], out var w) && w > 0 ? (int)Math.Min(w, int.MaxValue) : 0 };

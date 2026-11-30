@@ -104,15 +104,16 @@ internal static class ShopWithdrawals
 
     // ---- the order a request may speak about --------------------------------------------------------------------------------
 
-    /// <summary>The order the visitor may see: his own as a member, or the one whose key the link carries. Null for anybody else — a guest never learns
+    /// <summary>The order the visitor may see: his own as a member (LINKED to his account — the same address is not enough: an account can be opened with
+    /// anybody's address and is signed in before it is confirmed), or the one whose key the link carries. Null for anybody else — a guest never learns
     /// whether a number exists.</summary>
     private static async Task<Order?> VisibleOrderAsync(IPluginContext ctx, ShopStore store, string number, string token, CancellationToken ct)
     {
         if (number.Length == 0) return null;
         var o = await store.OrderByNumberAsync(number, ct);
         if (o is null) return null;
-        if (ctx.Member is { } m && (o.MemberId == m.Id || o.MemberId == 0 && string.Equals(o.Email, m.Email, StringComparison.OrdinalIgnoreCase))) return o;
-        return token.Length > 0 && o.AccessToken.Length > 0 && string.Equals(o.AccessToken, token, StringComparison.Ordinal) ? o : null;
+        if (ctx.Member is { } m && o.MemberId > 0 && o.MemberId == m.Id) return o;
+        return ShopAccess.KeyMatches(o, token) ? o : null;
     }
 
     /// <summary>The withdrawal function for an order: the page with the order chosen (and its key, so a guest's link shows its items).</summary>
@@ -158,8 +159,11 @@ internal static class ShopWithdrawals
 
             if (errors.Count == 0 && ctx.Request.Action == "confirm")
             {
-                var (number, at) = await SaveAsync(ctx, store, f, order, chosen, what, ct);
-                await SendAsync(ctx, cfg, f, order, number, at, what, ct);
+                var (number, at, isNew) = await SaveAsync(ctx, f, order, chosen, what, ct);
+                // "Widerruf bestätigen" pressed twice (or the page sent again) is the same declaration: it is stored and confirmed once, the receipt page names it again.
+                // Once stored, the receipt goes out whatever happens to THIS request: a second click aborts the first request, and the second one finds the declaration
+                // stored (not new) and sends nothing — an aborted send would be a receipt the law requires that nobody ever gets.
+                if (isNew) await SendAsync(ctx, cfg, f, order, number, at, what, CancellationToken.None);
                 content.Append($"<div class=\"shop-card-box shop-wd-done\"><h2>{E(ctx.T("shop.wd.doneTitle"))}</h2><p>{E(ctx.T("shop.wd.done", Local(at).ToString("dd.MM.yyyy", CultureInfo.InvariantCulture), Local(at).ToString("HH:mm", CultureInfo.InvariantCulture), f.Email))}</p>");
                 content.Append(Summary(ctx, number, at, f, what));
                 content.Append($"<h3>{E(ctx.T("shop.wd.returnTitle"))}</h3><div class=\"shop-pre\">{E(ReturnInfo(ctx, cfg))}</div></div>");
@@ -191,8 +195,11 @@ internal static class ShopWithdrawals
     private static async Task<PluginResult> Draw(IPluginContext ctx, ShopConfig cfg, string title, string intro, string content)
     {
         var html = ctx.RenderPart("withdraw", new Dictionary<string, string> { ["title"] = title, ["intro_html"] = intro, ["content_html"] = content });
-        // Never cached, never indexed with a customer's data in it; the page itself is no secret.
-        return await ShopHtml.PageAsync(ctx, cfg, title, $"<div class=\"shop shop-wd\">{html}</div>{PickerScript}", ctx.T("shop.wd.description"), noIndex: ctx.Request.IsPost);
+        // Never cached, never indexed with a customer's data in it; the page itself is no secret. Opened with an order's key (?t=, the link on the order page),
+        // the address is the key to the order: no Referer carries it on, and it is kept out of every index like the order page.
+        var withKey = ctx.Request.Q("t").Length > 0;
+        var page = await ShopHtml.PageAsync(ctx, cfg, title, $"<div class=\"shop shop-wd\">{html}</div>{PickerScript}", ctx.T("shop.wd.description"), noIndex: ctx.Request.IsPost || withKey);
+        return withKey ? page.WithHeader("Referrer-Policy", "no-referrer").WithHeader("X-Robots-Tag", "noindex") : page;
     }
 
     /// <summary>A text from the settings: kept as written (line breaks), never as markup.</summary>
@@ -253,7 +260,7 @@ internal static class ShopWithdrawals
     {
         if (ctx.Member is not { } m) return PluginResult.Status(403);
         var store = ShopStore.Public(ctx);
-        var orders = (await store.OrdersOfMemberAsync(m.Id, m.Email, ct)).Where(Offered).OrderByDescending(o => o.CreatedUtc).Take(100).ToList();
+        var orders = (await store.OrdersOfMemberAsync(m.Id, ct: ct)).Where(Offered).OrderByDescending(o => o.CreatedUtc).Take(100).ToList();
         if (orders.Count == 0) return PluginResult.Fragment($"<p class=\"shop-muted\">{E(ctx.T("shop.wd.noOrders"))}</p>");
         var sb = new StringBuilder("<div class=\"shop-wd-orders\">");
         foreach (var o in orders)
@@ -284,32 +291,42 @@ internal static class ShopWithdrawals
     // ---- storing and telling ----------------------------------------------------------------------------------------------
 
     /// <summary>German time for what a customer reads (the shop is German law's business); UTC where the zone is unknown.</summary>
-    internal static DateTime Local(DateTime utc)
-    {
-        try { return TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin")); }
-        catch { return utc; }
-    }
+    internal static DateTime Local(DateTime utc) => ShopTime.Local(utc);
 
-    private static async Task<(string Number, DateTime At)> SaveAsync(IPluginContext ctx, ShopStore store, Form f, Order? order, IReadOnlyList<OrderItem> chosen, string what, CancellationToken ct)
+    /// <summary>How long the same declaration sent again counts as the one already received (a double click, a reload of the confirming post).</summary>
+    private static readonly TimeSpan RepeatWindow = TimeSpan.FromMinutes(10);
+
+    /// <summary>Stores the declaration — unless the same one (address, order, name, what, message) came in a moment ago: then that one is the answer, and
+    /// <c>IsNew</c> is false so no second receipt goes out. Looked up and written under the shop's write lock, so two clicks at once cannot both store.</summary>
+    private static async Task<(string Number, DateTime At, bool IsNew)> SaveAsync(IPluginContext ctx, Form f, Order? order, IReadOnlyList<OrderItem> chosen, string what, CancellationToken ct)
     {
         var at = DateTime.UtcNow;
         var items = new JsonArray(chosen.Select(i => (JsonNode)new JsonObject { ["id"] = i.Id, ["title"] = i.DisplayTitle, ["qty"] = i.Qty }).ToArray());
-        var id = await store.AddWithdrawalAsync(new Withdrawal
+        var w = new Withdrawal
         {
             OrderId = order?.Id ?? 0, OrderNumber = f.Order, MemberId = ctx.Member?.Id ?? 0, Name = f.Name, Email = f.Email, ItemsJson = items.ToJsonString(),
             ItemsText = chosen.Count > 0 ? "" : f.ItemsText, What = what, Message = f.Message, Status = Received, CreatedUtc = at
+        };
+        var (id, created, isNew) = await ctx.Data.InTransactionAsync(async d =>
+        {
+            var s = new ShopStore(d);
+            await s.LockForWriteAsync(ct);
+            var same = (await s.RecentWithdrawalsAsync(w.Email, w.OrderNumber, at - RepeatWindow, ct)).FirstOrDefault(x =>
+                x.OrderId == w.OrderId && x.MemberId == w.MemberId && x.Name == w.Name && x.What == w.What && x.ItemsText == w.ItemsText && x.Message == w.Message);
+            return same is not null ? (same.Id, same.CreatedUtc, false) : (await s.AddWithdrawalAsync(w, ct), at, true);
         }, ct);
-        var number = Withdrawal.NumberOf(id, at);
-        if (order is not null)
-            await store.AddEventAsync(order.Id, "withdrawal", $"Widerruf erklärt ({number}): {what}", ctx.Member is null ? "guest" : "customer", null, ct);
-        return (number, at);
+        var number = Withdrawal.NumberOf(id, created);
+        // Stored is stored: the history line must not fall away with an aborted request (a double click aborts the first one).
+        if (isNew && order is not null)
+            await new ShopStore(ctx.Data).AddEventAsync(order.Id, "withdrawal", $"Widerruf erklärt ({number}): {what}", ctx.Member is null ? "guest" : "customer", null, CancellationToken.None);
+        return (number, created, isNew);
     }
 
     private static async Task SendAsync(IPluginContext ctx, ShopConfig cfg, Form f, Order? order, string number, DateTime at, string what, CancellationToken ct)
     {
         var values = new Dictionary<string, string>
         {
-            ["withdrawal_number"] = number, ["received_at"] = Local(at).ToString("dd.MM.yyyy, HH:mm", CultureInfo.InvariantCulture) + " Uhr", ["order_number"] = f.Order, ["items"] = what,
+            ["withdrawal_number"] = number, ["received_at"] = ctx.T("shop.wd.atTime", Local(at).ToString("dd.MM.yyyy, HH:mm", CultureInfo.InvariantCulture)), ["order_number"] = f.Order, ["items"] = what,
             ["customer_name"] = f.Name, ["customer_email"] = f.Email, ["message"] = f.Message.Length > 0 ? ctx.T("shop.wd.message") + ": " + f.Message : "",
             ["return_info"] = ReturnInfo(ctx, cfg), ["site_name"] = ctx.Site.Name, ["matched"] = order is null ? ctx.T("shop.wd.unmatched") : "",
             ["admin_url"] = $"{ctx.Site.Origin}/admin/p/shop/withdrawals"

@@ -24,17 +24,56 @@ internal static class ShopMembership
         || ruleCats.Any(c => ShopCollectionRule.Matches(c.Rule, p, nowUtc));
 
     /// <summary>How many of <paramref name="products"/> each category holds — below it, further and by rule included (a product counts once per category).</summary>
+    /// <remarks>The same as asking <see cref="In"/> for every category, turned around: it runs on every page (the "Shop" menu element), and per category it
+    /// walked the tree and every product again. Now the tree is walked once, each product names the categories it stands in directly (main, further, every rule it
+    /// meets) and counts for each category that holds one of them.</remarks>
     public static Dictionary<string, int> Counts(IReadOnlyList<Category> cats, IReadOnlyList<Product> products, DateTime nowUtc)
     {
+        // Which categories hold a slug (a category holds itself and everything below it).
+        var holders = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var (slug, under) in ShopCategories.SlugsUnderAll(cats))
+            foreach (var s in under) (holders.TryGetValue(s, out var l) ? l : holders[s] = new List<string>()).Add(slug);
+        var rules = cats.Where(c => ShopCollectionRule.Any(c.Rule)).ToList();
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var c in cats)
+        var hit = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var p in products)
         {
-            var slugs = ShopCategories.SlugsUnder(cats, c.Slug).ToHashSet(StringComparer.Ordinal);
-            var rules = RuleCategories(cats, slugs);
-            var n = products.Count(p => In(p, slugs, rules, nowUtc));
-            if (n > 0) counts[c.Slug] = n;
+            hit.Clear();
+            void Stand(string slug) { if (holders.TryGetValue(slug, out var hs)) hit.UnionWith(hs); }
+            if (p.Category.Length > 0) Stand(p.Category);
+            if (p.ExtraCategories.Length > 0) foreach (var s in SplitSlugs(p.ExtraCategories)) Stand(s);
+            foreach (var r in rules) if (ShopCollectionRule.Matches(r.Rule, p, nowUtc)) Stand(r.Slug);
+            foreach (var h in hit) counts[h] = counts.GetValueOrDefault(h) + 1;
         }
         return counts;
+    }
+}
+
+/// <summary>Spellings of a search word for the database: SQLite's LIKE ignores the case of A–Z only, so "überzug" does not find "Überzug-Set" by itself.</summary>
+internal static class ShopSpelling
+{
+    public static bool IsAscii(string s)
+    {
+        foreach (var c in s) if (c > '\u007f') return false;
+        return true;
+    }
+
+    /// <summary>The term as typed, all lower case, all upper case, with its first letter and with every word's first letter upper case — each once. Plain ASCII
+    /// needs only itself.</summary>
+    public static IReadOnlyList<string> Variants(string term)
+    {
+        if (IsAscii(term)) return new[] { term };
+        var lower = term.ToLowerInvariant();
+        var list = new List<string> { term };
+        void Add(string v) { if (!list.Contains(v, StringComparer.Ordinal)) list.Add(v); }
+        Add(lower);
+        Add(term.ToUpperInvariant());
+        Add(lower.Length > 0 ? char.ToUpperInvariant(lower[0]) + lower[1..] : lower);
+        var words = lower.ToCharArray();
+        for (var i = 0; i < words.Length; i++)
+            if (i == 0 || !char.IsLetterOrDigit(words[i - 1])) words[i] = char.ToUpperInvariant(words[i]);
+        Add(new string(words));
+        return list;
     }
 }
 

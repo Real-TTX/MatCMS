@@ -43,16 +43,20 @@ internal static class ShopAiOps
         "Gutschein anlegen: kind percent (percent 0–100) oder fixed (amount_cents), optional Mindestwert, Kategorie, Ablaufdatum.",
         """{"code"?: "SOMMER10", "kind": "percent|fixed|shipping", "percent"?: 10, "amount_cents"?: 500, "min_order_cents"?: 2000, "category"?: "slug", "expires"?: "2026-12-31", "max_uses"?: 100, "note"?}""");
     public static readonly PluginOperationSpec VariantSet = new("variant.set",
-        "Varianten eines Produkts setzen (Größe, Farbe …): gleicher Name = aktualisiert, neuer = angelegt; replace schaltet fehlende ab.",
-        """{"product": "slug", "variants": [{"name": "S / Rot", "delta_cents"?: 0, "stock"?: 5, "sku"?, "image"?}], "options"?: {"Größe": ["S","M"], "Farbe": ["Rot"]}, "replace"?: false}""");
+        "Varianten eines Produkts setzen (Größe, Farbe …): gleicher Name = aktualisiert, neuer = angelegt; replace schaltet fehlende ab. Bei einer bestehenden Variante ändert sich nur, was angegeben ist (ein weggelassenes Feld bleibt, wie es ist); stock: null = Bestand nicht zählen.",
+        """{"product": "slug", "variants": [{"name": "S / Rot", "delta_cents"?: 0, "stock"?: 5|null, "sku"?, "image"?}], "options"?: {"Größe": ["S","M"], "Farbe": ["Rot"]}, "replace"?: false}""");
     public static readonly PluginOperationSpec AttributeCreate = new("attribute.create",
         "Neue Produkt-Eigenschaft (für Filter und Tabelle): kind choice|text|number|bool.",
         """{"name": "Farbe", "slug"?, "kind": "choice", "options"?: ["Rot","Blau"], "unit"?, "filterable"?: true, "category"?: "slug"}""");
     public static readonly PluginOperationSpec ProductAttributes = new("product.attributes",
         "Einem Produkt Eigenschaftswerte geben (Eigenschafts-slug → Wert; Auswahl darf eine Liste sein).",
         """{"product": "slug", "values": {"farbe": ["Rot"], "gewicht": 1.5}}""");
-    public static readonly PluginOperationSpec OrderList = new("order.list", "Bestellungen lesen.", """{"status"?, "number"?, "since"?, "limit"?}""", Writes: false, PersonalData: true);
-    public static readonly PluginOperationSpec OrderUpdate = new("order.update", "Bestellung weiterschalten.", """{"number", "action"}""", PersonalData: true);
+    public static readonly PluginOperationSpec OrderList = new("order.list",
+        "Bestellungen lesen, neueste zuerst – mit Kundendaten, Adressen und Positionen. number = genau EINE Bestellung über ihre Nummer; sonst filtern: status (awaiting_payment, paid, shipped, completed, cancelled, refunded), since = bestellt ab diesem Tag (yyyy-MM-dd, deutsche Zeit), limit = höchstens so viele (1–100, Standard 25). total = wie viele es mit diesen Filtern insgesamt gibt.",
+        """{"number"?: "1042", "status"?: "paid", "since"?: "2026-11-01", "limit"?: 25}""", Writes: false, PersonalData: true);
+    public static readonly PluginOperationSpec OrderUpdate = new("order.update",
+        "Eine Bestellung weiterschalten wie im Admin – nur erlaubte Schritte, sonst kommt der Grund zurück. action: paid (als bezahlt markieren), ship (versendet; tracking = Sendungsnummer, carrier = dhl|dhl-express|dpd|hermes|gls|ups|fedex|post-at|post-ch|custom, notify = Kunden benachrichtigen, Standard true), complete (abschließen), cancel (stornieren; notify = Kunden benachrichtigen, Standard false), note (interne Notiz in den Verlauf, text nötig), tracking (nur Sendungsnummer und Versanddienst speichern, ohne Statuswechsel).",
+        """{"number": "1042", "action": "paid|ship|complete|cancel|note|tracking", "tracking"?: "00340434161234567890", "carrier"?: "dhl", "notify"?: false, "text"?: "Per Telefon bestätigt"}""", PersonalData: true);
 
     public static readonly PluginOperationSpec ProductRestore = new("product.restore", "Stellt ein Produkt aus einer Rückgängig-Aufzeichnung wieder her.", Internal: true);
     public static readonly PluginOperationSpec ProductRemove = new("product.remove", "Entfernt ein eben angelegtes Produkt (Rückgängig).", Internal: true);
@@ -71,23 +75,9 @@ internal static class ShopAiOps
 
     private static JsonObject Undo(string name, JsonNode args) => new() { ["name"] = name, ["args"] = args };
     private static string? Str(JsonObject o, string key) => o[key] is JsonValue v ? (v.TryGetValue<string>(out var s) ? s : v.ToString()) : null;
-    private static bool? Flag(JsonObject o, string key) => o[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;
+    private static bool? Flag(JsonObject o, string key) => ShopArgs.Flag(o[key]);                // true/false, also as text ("false" must not be read as "not sent")
 
-    private static bool Whole(JsonNode? n, out long value)
-    {
-        value = 0;
-        if (n is not JsonValue v) return false;
-        if (v.TryGetValue<long>(out value)) return true;
-        if (v.TryGetValue<int>(out var i)) { value = i; return true; }
-        return v.TryGetValue<double>(out var d) && d == Math.Floor(d) && (value = (long)d) == d;
-    }
-
-    private static long? Cents(JsonObject o, string centsKey, string moneyKey)
-    {
-        if (Whole(o[centsKey], out var c)) return c;
-        return o[moneyKey] is { } m && Money.TryParse(m.ToString(), out var parsed) ? parsed : null;
-    }
-
+    private static bool Whole(JsonNode? n, out long value) => ShopArgs.Whole(n, out value);
 
     private static async Task<Product?> FindProductAsync(ShopStore store, JsonObject o, CancellationToken ct)
     {
@@ -142,10 +132,22 @@ internal static class ShopAiOps
         if (Str(o, "title") is { } t) { if (t.Trim().Length == 0) return Answer("failed", "Ein Produkt braucht einen Titel."); n = n with { Title = t.Trim() }; }
         if (Str(o, "summary") is { } su) n = n with { Summary = su.Trim() };
         if ((Str(o, "description_html") ?? Str(o, "descriptionHtml")) is { } d) n = n with { DescriptionHtml = ctx.Site.SanitizeHtml(d) };
-        if (Cents(o, "price_cents", "price") is { } price) { if (price < 0) return Answer("failed", "Der Preis darf nicht negativ sein."); n = n with { PriceCents = price }; }
-        if (Cents(o, "compare_cents", "compare_price") is { } cmp) n = n with { CompareCents = Math.Max(0, cmp) };
+        switch (ShopArgs.Cents(o, "price_cents", "price", out var price, allowNegative: true))
+        {
+            case false: return Answer("failed", "price_cents / price ist kein Preis (ganze Cent oder \"19,90\").");
+            case true: if (price < 0) return Answer("failed", "Der Preis darf nicht negativ sein."); n = n with { PriceCents = price }; break;
+        }
+        // A variant keeps its price as a difference to the product's: a lower product price must not take one below 0 (the checkout would give it away).
+        if (n.PriceCents != p.PriceCents && await ShopArgs.BelowZeroAsync(store, p.Id, n.PriceCents, ct) is { } low)
+            return Answer("failed", $"Mit diesem Preis würde die Variante „{low.Name}“ weniger als 0 kosten – erst ihren Aufpreis ändern (variant.set).");
+        switch (ShopArgs.Cents(o, "compare_cents", "compare_price", out var cmp, allowNegative: true))
+        {
+            case false: return Answer("failed", "compare_cents / compare_price ist kein Preis.");
+            case true: n = n with { CompareCents = Math.Max(0, cmp) }; break;
+        }
         if (o.ContainsKey("image")) n = n with { Image = ShopPublic.SafeUrl(Str(o, "image")) };
-        if (o["gallery"] is JsonArray g) n = n with { GalleryJson = new JsonArray(g.Select(x => ShopPublic.SafeUrl(x?.ToString())).Where(x => x.Length > 0).Take(30).Select(x => (JsonNode)x).ToArray()).ToJsonString() };
+        // The form's shape ({url, alt}); a read answers it, so read → update keeps the gallery (plain strings used to be stored, and the next admin save wiped them).
+        if (o["gallery"] is JsonArray g) n = n with { GalleryJson = ShopArgs.Gallery(g) };
         if (Str(o, "category") is { } cat)
         {
             var slug = cat.Trim();
@@ -163,9 +165,25 @@ internal static class ShopAiOps
             else return Answer("failed", $"Die Marke „{bt.Trim()}“ gibt es nicht – erst brand.save.");
         }
         if ((Flag(o, "active") ?? Flag(o, "publish")) is { } a) n = n with { Active = a };
-        if (o.ContainsKey("stock")) n = Whole(o["stock"], out var st) && st >= 0 ? n with { TrackStock = true, Stock = st } : n with { TrackStock = false };
-        if (Str(o, "sku") is { } sku) n = n with { Sku = sku.Trim() };
-        if (o["tax_percent"] is { } tp && Money.TryParsePercent(tp.ToString(), out var bp)) n = n with { TaxBp = bp };
+        // null = not counted; anything else must be a count — "5" used to switch counting OFF, and -1 too.
+        if (o.ContainsKey("stock"))
+        {
+            if (o["stock"] is null) n = n with { TrackStock = false };
+            else if (Whole(o["stock"], out var st) && st >= 0) n = n with { TrackStock = true, Stock = st };
+            else return Answer("failed", "stock muss eine ganze Zahl ≥ 0 oder null (nicht gezählt) sein.");
+        }
+        if (Str(o, "sku") is { } sku)
+        {
+            // The article number is the key an ERP finds the article by: never one another product or variant has (an unchanged one of an old duplicate still saves).
+            var clean = sku.Trim();
+            if (clean.Length > 0 && clean != p.Sku && await store.SkuTakenAsync(clean, p.Id, 0, ct)) return Answer("failed", $"Die Artikelnummer „{clean}“ hat schon ein anderer Artikel.");
+            n = n with { Sku = clean };
+        }
+        if (o["tax_percent"] is { } tp)
+        {
+            if (!Money.TryParsePercent(tp.ToString(), out var bp)) return Answer("failed", "tax_percent ist kein Steuersatz (z. B. 19 oder 7).");
+            n = n with { TaxBp = bp };
+        }
         if (Str(o, "seo_title") is { } stt) n = n with { SeoTitle = stt.Trim() };
         if (Str(o, "seo_description") is { } sd) n = n with { SeoDescription = sd.Trim() };
         await store.SaveProductAsync(n with { UpdatedUtc = DateTime.UtcNow }, ct);
@@ -181,11 +199,20 @@ internal static class ShopAiOps
         return Answer("applied", $"Produkt „{p.Title}“ wiederhergestellt.");
     }
 
+    /// <summary>The undo of a product made a moment ago. Deleted while nothing hangs off it; once an order holds it or a file was added to it since, it is only switched off
+    /// — an order keeps its source and a customer's download its file, as everywhere in the shop.</summary>
     public static async Task<JsonNode?> RemoveProductAsync(IPluginContext ctx, JsonNode? args, CancellationToken ct)
     {
         var o = args as JsonObject ?? new JsonObject();
         if (!Whole(o["id"], out var id)) return Answer("failed", "id fehlt.");
-        await new ShopStore(ctx.Data).DeleteProductAsync(id, ct);
+        var store = new ShopStore(ctx.Data);
+        if (await store.ProductAsync(id, ct) is not { } p) return Answer("applied", "Das Produkt gibt es schon nicht mehr.");
+        if (await store.ProductInOrdersAsync(id, ct) || (await store.FilesOfProductAsync(id, ct)).Count > 0)
+        {
+            await store.SwitchOffProductAsync(id, ct);
+            return Answer("applied", $"Produkt „{p.Title}“ abgeschaltet – es wurde inzwischen bestellt oder hat Dateien, darum bleibt es erhalten.");
+        }
+        await store.DeleteProductAsync(id, ct);
         return Answer("applied", "Produkt entfernt.");
     }
 
@@ -278,7 +305,11 @@ internal static class ShopAiOps
         if (await store.CategoryBySlugAsync(slug, ct) is not null) return Answer("skipped-exists", $"Die Kategorie „{slug}“ gibt es schon.");
         long parent = 0;
         if ((Str(o, "parent") ?? "").Trim() is { Length: > 0 } ps)
-            parent = (await store.CategoryBySlugAsync(ps, ct))?.Id ?? throw new InvalidOperationException($"Die Kategorie „{ps}“ gibt es nicht.");
+        {
+            // An answer, not an exception: the agent reads the reason and can make the parent first.
+            if (await store.CategoryBySlugAsync(ps, ct) is not { } pc) return Answer("failed", $"Die übergeordnete Kategorie „{ps}“ gibt es nicht – erst category.create.");
+            parent = pc.Id;
+        }
         var id = await store.SaveCategoryAsync(new Category
         {
             Slug = slug, Name = name, ParentId = parent, Image = ShopPublic.SafeUrl(Str(o, "image")), Description = (Str(o, "description") ?? "").Trim(),
@@ -301,7 +332,11 @@ internal static class ShopAiOps
         if (Str(o, "description") is { } d) n = n with { Description = d.Trim() };
         if (Str(o, "tags") is { } t) n = n with { Tags = t };
         if (Str(o, "parent") is { } ps)
-            n = n with { ParentId = ps.Trim().Length == 0 ? 0 : (await store.CategoryBySlugAsync(ps.Trim(), ct))?.Id ?? throw new InvalidOperationException($"Die Kategorie „{ps}“ gibt es nicht.") };
+        {
+            if (ps.Trim().Length == 0) n = n with { ParentId = 0 };
+            else if (await store.CategoryBySlugAsync(ps.Trim(), ct) is { } pc) n = n with { ParentId = pc.Id };
+            else return Answer("failed", $"Die übergeordnete Kategorie „{ps.Trim()}“ gibt es nicht – erst category.create.");
+        }
         await store.SaveCategoryAsync(n, ct);
         return Answer("applied", $"Kategorie „{n.Name}“ geändert.", CategoryJson(n), Undo("category.restore", before));
     }

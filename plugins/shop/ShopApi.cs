@@ -54,7 +54,7 @@ internal static class ShopApi
         });
         b.Api("POST", "orders/{number}/status", OrderStatusAsync, new ApiRouteOptions
         {
-            Access = ApiAccess.PersonalData, Summary = "Bezahlt, abgeschlossen oder storniert melden, oder eine Notiz: action = paid | complete | cancel | note.",
+            Access = ApiAccess.PersonalData, Summary = "Bezahlt, abgeschlossen oder storniert melden, oder eine Notiz: action = paid | complete | cancel | note (mit text). Bei cancel benachrichtigt notify: true den Kunden (Standard: nein).",
             Example = """{ "action": "paid" }"""
         });
     }
@@ -66,23 +66,16 @@ internal static class ShopApi
 
     private static string Str(JsonObject o, string k) => o[k] is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : o[k] is JsonValue n ? n.ToString().Trim() : "";
     private static bool Has(JsonObject o, string k) => o.ContainsKey(k);
-    private static bool? Flag(JsonObject o, string k) => o[k] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;
+    private static bool? Flag(JsonObject o, string k) => ShopArgs.Flag(o[k]);                    // true/false, also as text
 
-    private static bool Whole(JsonNode? n, out long value)
-    {
-        value = 0;
-        if (n is not JsonValue v) return false;
-        if (v.TryGetValue<long>(out value)) return true;
-        if (v.TryGetValue<double>(out var d) && Math.Abs(d - Math.Round(d)) < 1e-9) { value = (long)Math.Round(d); return true; }
-        return v.TryGetValue<string>(out var s) && long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
-    }
+    private static bool Whole(JsonNode? n, out long value) => ShopArgs.Whole(n, out value);
 
-    /// <summary>A price from <c>{key}_cents</c> (whole cents) or <c>{key}</c> ("19,90"); null when neither is sent, false when one is but is not a price.</summary>
+    /// <summary>A price from <c>{key}_cents</c> (whole cents) or <c>{key}</c> ("19,90" or the number 19.9); null when neither is sent, false when one is but is not a price.</summary>
     private static bool? Cents(JsonObject o, string key, out long cents)
     {
         cents = 0;
         if (o.ContainsKey(key + "_cents")) return Whole(o[key + "_cents"], out cents) && cents >= 0;
-        if (o.ContainsKey(key)) return Money.TryParse(o[key]?.ToString(), out cents) && cents >= 0;
+        if (o.ContainsKey(key)) return ShopArgs.Amount(o[key], out cents);
         return null;
     }
 
@@ -200,16 +193,18 @@ internal static class ShopApi
         if (Has(o, "weight_g")) { if (!Whole(o["weight_g"], out var w) || w < 0) return Fail(400, "weight_g muss eine ganze Zahl ≥ 0 sein."); p = p with { WeightGrams = (int)w }; }
         if (Has(o, "kind")) p = p with { Kind = ProductKind.Normalise(Str(o, "kind")) };
         if (Has(o, "image")) p = p with { Image = ShopPublic.SafeUrl(Str(o, "image")) };
-        if (o["gallery"] is JsonArray g)
-            p = p with { GalleryJson = new JsonArray(g.Select(x => ShopPublic.SafeUrl(x?.ToString() ?? "")).Where(x => x.Length > 0).Take(30).Select(x => (JsonNode)x).ToArray()).ToJsonString() };
+        // The form's shape ({url, alt}); a GET answers it, so GET → PUT keeps the gallery (plain strings used to be stored, and the next admin save wiped them).
+        if (o["gallery"] is JsonArray g) p = p with { GalleryJson = ShopArgs.Gallery(g) };
         if (o["tags"] is JsonArray ta) p = p with { Tags = ShopTags.Normalise(string.Join(", ", ta.Select(x => x?.ToString() ?? ""))) };
         else if (Has(o, "tags")) p = p with { Tags = ShopTags.Normalise(Str(o, "tags")) };
-        // The brand (manufacturer) by its address or name — an ERP knows the manufacturer's name; a new one is made. "" takes it off.
+        // The brand (manufacturer) by its address or name — an ERP knows the manufacturer's name; a new one is made, but only once the whole call is checked. "" takes it off.
+        string? newBrand = null;
         if (Has(o, "brand"))
         {
             var bt = Str(o, "brand");
             if (bt.Length == 0) p = p with { Brand = "" };
-            else if (await store.ResolveBrandAsync(bt, true, ct) is { } br) p = p with { Brand = br.Slug };
+            else if (await store.ResolveBrandAsync(bt, false, ct) is { } br) p = p with { Brand = br.Slug };
+            else if (PluginText.Slugify(bt).Length > 0) newBrand = bt;
             else return Fail(400, $"„{bt}“ ist kein brauchbarer Markenname.");
         }
         if (Has(o, "category"))
@@ -230,23 +225,26 @@ internal static class ShopApi
             p = p with { ExtraCategories = string.Join(",", slugs.Distinct().Where(s => s != p.Category)) };
         }
 
-        var id = await store.SaveProductAsync(p with { UpdatedUtc = DateTime.UtcNow }, ct);
-        p = p with { Id = id };
-
+        // Every variant is read and checked BEFORE anything is written: a bad fifth entry used to answer 400/409 with the product (even a new one) and the first four
+        // variants already saved.
+        var current = existing is null ? Array.Empty<Variant>() : await store.VariantsAsync(existing.Id, false, ct);
+        var replace = Flag(o, "variants_replace") == true;
+        var planned = new List<Variant>();
         if (o["variants"] is JsonArray vs)
         {
-            var current = await store.VariantsAsync(id, false, ct);
-            var seen = new HashSet<long>();
             var sort = current.Count == 0 ? 0 : current.Max(v => v.Sort) + 1;
+            var inBody = new HashSet<string>(StringComparer.Ordinal);
             foreach (var node in vs)
             {
                 if (node is not JsonObject vo) return Fail(400, "variants enthält einen Eintrag, der kein Objekt ist.");
                 var vsku = CleanSku(Str(vo, "sku"));
                 if (vsku.Length == 0) return Fail(400, "Jede Variante braucht eine Artikelnummer (sku).");
+                if (!inBody.Add(vsku)) return Fail(400, $"Die Variante „{vsku}“ steht zweimal in variants.");
                 var other = await store.VariantBySkuAsync(vsku, ct);
-                if (other is not null && other.ProductId != id) return Fail(409, $"Die Variante „{vsku}“ gehört zu einem anderen Produkt.");
-                if (await store.ProductBySkuAsync(vsku, ct) is not null) return Fail(409, $"„{vsku}“ ist schon die Artikelnummer eines Produkts.");
-                var v = other ?? new Variant { ProductId = id, Sku = vsku, Active = true, Sort = sort++ };
+                if (other is not null && other.ProductId != existing?.Id) return Fail(409, $"Die Variante „{vsku}“ gehört zu einem anderen Produkt.");
+                // (The product's own number too: a new product is not saved yet, so the lookup alone would not see it.)
+                if (vsku == sku || await store.ProductBySkuAsync(vsku, ct) is not null) return Fail(409, $"„{vsku}“ ist schon die Artikelnummer eines Produkts.");
+                var v = other ?? new Variant { Sku = vsku, Active = true, Sort = sort++ };
                 if (other is null && Str(vo, "name").Length == 0) return Fail(400, $"Die neue Variante „{vsku}“ braucht einen Namen (name).");
                 if (Has(vo, "name") && Str(vo, "name").Length > 0) v = v with { Name = Str(vo, "name") };
                 if (Has(vo, "price_delta_cents")) { if (!Whole(vo["price_delta_cents"], out var dl)) return Fail(400, $"price_delta_cents von „{vsku}“ ist keine ganze Zahl."); v = v with { PriceDeltaCents = dl }; }
@@ -260,10 +258,35 @@ internal static class ShopApi
                 if (Flag(vo, "active") is { } va) v = v with { Active = va };
                 if (Has(vo, "gtin")) v = v with { Gtin = Str(vo, "gtin") };
                 if (Has(vo, "image")) v = v with { Image = ShopPublic.SafeUrl(Str(vo, "image")) };
-                seen.Add(await store.SaveVariantAsync(v, ct));
+                // A variant keeps its price as a difference to the product's; below 0 the checkout would sell it for nothing. Checked when this call changes its final
+                // price (or brings it back) — a call that only sends the stock of a variant priced so earlier is not refused for it.
+                var priceMoves = other is null || !other.Active || other.PriceDeltaCents != v.PriceDeltaCents || existing is null || existing.PriceCents != p.PriceCents;
+                if (v.Active && priceMoves && p.PriceCents + v.PriceDeltaCents < 0) return Fail(400, $"Der Preis von „{vsku}“ läge unter 0 (price_delta_cents darf höchstens den Produktpreis abziehen).");
+                planned.Add(v);
             }
+        }
+        // A new product price moves the variants this call leaves alone too.
+        if (existing is not null && p.PriceCents != existing.PriceCents)
+        {
+            var keep = current.Where(v => v.Active && planned.All(x => x.Id != v.Id) && !(replace && o["variants"] is JsonArray)).ToList();
+            if (keep.FirstOrDefault(v => p.PriceCents + v.PriceDeltaCents < 0) is { } low)
+                return Fail(400, $"Mit diesem Preis läge die Variante „{(low.Sku.Length > 0 ? low.Sku : low.Name)}“ unter 0 – ihren Preis mitschicken (variants) oder zuerst ändern.");
+        }
+
+        if (newBrand is not null)
+        {
+            if (await store.ResolveBrandAsync(newBrand, true, ct) is not { } made) return Fail(400, $"„{newBrand}“ ist kein brauchbarer Markenname.");
+            p = p with { Brand = made.Slug };
+        }
+        var id = await store.SaveProductAsync(p with { UpdatedUtc = DateTime.UtcNow }, ct);
+        p = p with { Id = id };
+
+        if (o["variants"] is JsonArray)
+        {
+            var seen = new HashSet<long>();
+            foreach (var v in planned) seen.Add(await store.SaveVariantAsync(v with { ProductId = id }, ct));
             // "replace": what the ERP did not send any more is switched off — never deleted (orders refer to it).
-            if (Flag(o, "variants_replace") == true)
+            if (replace)
                 foreach (var gone in current.Where(v => !seen.Contains(v.Id) && v.Active))
                     await store.SaveVariantAsync(gone with { Active = false }, ct);
         }
@@ -283,13 +306,17 @@ internal static class ShopApi
 
     // ---- stock and prices in batches ----------------------------------------------------------------------------------
 
-    private static IEnumerable<JsonObject>? Items(IPluginContext ctx, out PluginResult? error)
+    /// <summary>The lines of a batch as they came. A line that is no object is answered as a refused line in ITS place — dropping it silently made every later answer
+    /// stand next to the wrong request line.</summary>
+    private static List<JsonNode?>? Items(IPluginContext ctx, out PluginResult? error)
     {
         error = null;
         if (ctx.Request.Json() is not JsonObject o || o["items"] is not JsonArray items) { error = Fail(400, "Erwartet wird { \"items\": [ … ] }."); return null; }
         if (items.Count > MaxBatch) { error = Fail(413, $"Höchstens {MaxBatch} Zeilen pro Aufruf."); return null; }
-        return items.OfType<JsonObject>().ToList();
+        return items.ToList();
     }
+
+    private static JsonObject NoObject() => new() { ["sku"] = "", ["ok"] = false, ["error"] = "die Zeile ist kein Objekt" };
 
     /// <summary>
     /// POST stock — every line on its own: <c>stock</c> sets the count (and counts from now on), <c>add</c> changes it by a number (atomically, never
@@ -302,8 +329,9 @@ internal static class ShopApi
         var store = new ShopStore(ctx.Data);
         var results = new JsonArray();
         int ok = 0, failed = 0;
-        foreach (var line in lines)
+        foreach (var node in lines)
         {
+            if (node is not JsonObject line) { results.Add(NoObject()); failed++; continue; }
             var sku = CleanSku(Str(line, "sku"));
             var r = new JsonObject { ["sku"] = sku };
             var (p, v) = await store.BySkuAsync(sku, ct);
@@ -333,43 +361,63 @@ internal static class ShopApi
         return PluginResult.Json(new JsonObject { ["ok"] = ok, ["failed"] = failed, ["items"] = results });
     }
 
-    /// <summary>POST prices — per line the GROSS price in cents (and the struck-through earlier price); a variant's price is its final price.</summary>
+    private sealed record PriceLine(int Index, Product Product, Variant? Variant, long? Price, long? Compare);
+
+    /// <summary>
+    /// POST prices — per line the GROSS price in cents (and the struck-through earlier price); a variant's price is its final price. A variant keeps its price as a
+    /// difference to its product's, so the PRODUCT lines are applied first and every variant line then means its final price with the product's price of this batch,
+    /// wherever the product's line stands (it used to be the difference to the price of that moment, and a product line further down moved the variant again).
+    /// The answers stay in the order of the request. Only the price columns are written — a batch never writes back a stock it read moments ago.
+    /// </summary>
     private static async Task<PluginResult> PricesAsync(IPluginContext ctx, CancellationToken ct)
     {
         var lines = Items(ctx, out var error);
         if (lines is null) return error!;
         var store = new ShopStore(ctx.Data);
-        var results = new JsonArray();
-        int ok = 0, failed = 0;
-        foreach (var line in lines)
+        var answers = new JsonObject[lines.Count];
+        var jobs = new List<PriceLine>();
+        for (var i = 0; i < lines.Count; i++)
         {
+            if (lines[i] is not JsonObject line) { answers[i] = NoObject(); continue; }
             var sku = CleanSku(Str(line, "sku"));
-            var r = new JsonObject { ["sku"] = sku };
+            answers[i] = new JsonObject { ["sku"] = sku };
             var (p, v) = await store.BySkuAsync(sku, ct);
-            string? why = null;
             var priceState = Cents(line, "price", out var price);
             var compareState = Cents(line, "compare", out var compare);
+            string? why = null;
             if (p is null) why = "unbekannte Artikelnummer";
             else if (priceState is false || compareState is false) why = "kein gültiger Preis";
             else if (priceState is null && compareState is null) why = "weder price_cents noch compare_cents";
-            else if (v is not null)
-            {
-                if (compareState is not null) why = "ein Streichpreis gilt für das Produkt, nicht für eine Variante";
-                else { await store.SaveVariantAsync(v with { PriceDeltaCents = price - p.PriceCents }, ct); r["price_cents"] = price; }
-            }
-            else
-            {
-                var n = p;
-                if (priceState is true) n = n with { PriceCents = price };
-                if (compareState is true) n = n with { CompareCents = compare };
-                await store.SaveProductAsync(n with { UpdatedUtc = DateTime.UtcNow }, ct);
-                r["price_cents"] = n.PriceCents; r["compare_cents"] = n.CompareCents;
-            }
-            r["ok"] = why is null;
-            if (why is not null) { r["error"] = why; failed++; } else ok++;
-            results.Add(r);
+            else if (v is not null && compareState is not null) why = "ein Streichpreis gilt für das Produkt, nicht für eine Variante";
+            if (why is not null) Refuse(answers[i], why);
+            else jobs.Add(new PriceLine(i, p!, v, priceState is true ? price : null, compareState is true ? compare : null));
         }
-        return PluginResult.Json(new JsonObject { ["ok"] = ok, ["failed"] = failed, ["items"] = results });
+
+        // The variants this batch prices itself follow their own line, not the product's new price.
+        var pricedHere = jobs.Where(j => j.Variant is not null).Select(j => j.Variant!.Id).ToHashSet();
+        foreach (var j in jobs.Where(j => j.Variant is null))
+        {
+            var now = await store.ProductAsync(j.Product.Id, ct) ?? j.Product;
+            var newPrice = j.Price ?? now.PriceCents;
+            if (newPrice != now.PriceCents && await ShopArgs.BelowZeroAsync(store, now.Id, newPrice, ct, pricedHere) is { } low)
+            {
+                Refuse(answers[j.Index], $"die Variante „{(low.Sku.Length > 0 ? low.Sku : low.Name)}“ läge damit unter 0");
+                continue;
+            }
+            await store.SetPriceAsync(now.Id, j.Price, j.Compare, ct);
+            answers[j.Index]["price_cents"] = newPrice; answers[j.Index]["compare_cents"] = j.Compare ?? now.CompareCents;
+            answers[j.Index]["ok"] = true;
+        }
+        foreach (var j in jobs.Where(j => j.Variant is not null))
+        {
+            var owner = await store.ProductAsync(j.Product.Id, ct) ?? j.Product;
+            await store.SetVariantDeltaAsync(j.Variant!, j.Price!.Value - owner.PriceCents, ct);
+            answers[j.Index]["price_cents"] = j.Price; answers[j.Index]["ok"] = true;
+        }
+        var ok = answers.Count(a => a["ok"]?.GetValue<bool>() == true);
+        return PluginResult.Json(new JsonObject { ["ok"] = ok, ["failed"] = answers.Length - ok, ["items"] = new JsonArray(answers.Select(a => (JsonNode)a).ToArray()) });
+
+        static void Refuse(JsonObject answer, string why) { answer["ok"] = false; answer["error"] = why; }
     }
 
     // ---- categories ---------------------------------------------------------------------------------------------------
@@ -451,6 +499,8 @@ internal static class ShopApi
         if (ctx.Request.Json() is not JsonObject o) return BadBody();
         var action = Str(o, "action").ToLowerInvariant();
         if (action is not ("paid" or "complete" or "cancel" or "note")) return Fail(400, "action muss paid, complete, cancel oder note sein (Versand: …/ship).");
+        // A note without text is a fault of the input (400), not a conflict with the order's state (409).
+        if (action == "note" && Str(o, "text").Length == 0) return Fail(400, "Eine Notiz braucht einen Text (text).");
         var args = new JsonObject
         {
             ["number"] = ctx.Request.R("number"), ["action"] = action, ["text"] = Str(o, "text"), ["notify"] = Flag(o, "notify") ?? false, ["by"] = "api:" + ctx.Request.ApiCaller

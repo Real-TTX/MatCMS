@@ -14,6 +14,9 @@ internal static class ShopBlocks
     private const string SvgBag = @"<path d=""M6 7h12l1 13H5L6 7z""/><path d=""M9 7a3 3 0 0 1 6 0""/>";
     private const string SvgOne = "<rect x=\"3\" y=\"4\" width=\"10\" height=\"10\" rx=\"1\"/><path d=\"M16 6h5M16 10h5M3 18h18\"/>";
 
+    /// <summary>The single product's larger price — a class, not an inline style, so a template's CSS can change it.</summary>
+    private const string FeatureCss = ".shop-feature .shop-price-lg{font-size:1.4em}";
+
     /// <summary>The categories as a block field offers them: in tree order, a subcategory with its path ("Kaffee › Bohnen").</summary>
     private static async Task<List<FieldOption>> CategoryOptionsAsync(IPluginContext ctx, CancellationToken ct)
     {
@@ -129,9 +132,11 @@ internal static class ShopBlocks
                 picked = ParseIds(Field(ctx, "products"));
                 pq = pq with { Ids = picked }; break;
         }
-        var (items, _) = await store.FindProductsAsync(pq, ct);
-        // A hand-picked list keeps the order the choice was stored in, unless another order was asked for.
-        if (picked is { Count: > 0 } && sort.Length == 0) items = items.OrderBy(p => picked.IndexOf(p.Id)).ToList();
+        // A hand-picked list keeps the order the choice was stored in, unless another order was asked for — so the limit is taken AFTER that order: in the database
+        // it would keep the products with the lowest sort numbers, not the first ones picked.
+        var keepPicked = picked is { Count: > 0 } && sort.Length == 0;
+        var (items, _) = await store.FindProductsAsync(keepPicked ? pq with { Take = 0 } : pq, ct);
+        if (keepPicked) items = items.OrderBy(p => picked!.IndexOf(p.Id)).Take(limit).ToList();
         if (items.Count == 0) return PluginResult.Fragment("");
 
         var variants = (await store.VariantsOfAsync(items.Select(p => p.Id), ct)).Where(v => v.Active).GroupBy(v => v.ProductId).ToDictionary(g => g.Key, g => g.ToList());
@@ -166,11 +171,11 @@ internal static class ShopBlocks
         var url = "/shop/" + Uri.EscapeDataString(p.Slug);
         var img = ShopPublic.SafeUrl(p.Image);
         var label = Field(ctx, "button") is { Length: > 0 } b ? b : ctx.T("shop.view");
-        var sb = new StringBuilder("<style>").Append(CardCss).Append("</style><section class=\"section\"><div class=\"container\"><div class=\"shop shop-block\"><div class=\"shop-feature\">");
+        var sb = new StringBuilder("<style>").Append(CardCss).Append(FeatureCss).Append("</style><section class=\"section\"><div class=\"container\"><div class=\"shop shop-block\"><div class=\"shop-feature\">");
         sb.Append(img.Length > 0 ? $"<a class=\"img\" href=\"{E(url)}\"{ShopImages.Style(ctx, cfg, p, ShopImages.Large)} aria-label=\"{E(p.Title)}\"></a>" : "<span></span>");
         sb.Append($"<div><h3>{E(p.Title)}</h3>");
         if (p.Summary.Length > 0) sb.Append($"<p class=\"shop-muted\">{E(p.Summary)}</p>");
-        sb.Append($"<p class=\"shop-price\" style=\"font-size:1.4em\">{E(ShopPublic.PriceText(ctx, cfg, p, variants))}{ShopPublic.WasHtml(ctx, cfg, p, variants)}</p>");
+        sb.Append($"<p class=\"shop-price shop-price-lg\">{E(ShopPublic.PriceText(ctx, cfg, p, variants))}{ShopPublic.WasHtml(ctx, cfg, p, variants)}</p>");
         if (ShopPublic.SoldOut(p, variants)) sb.Append($"<p><span class=\"shop-badge bad\">{E(ctx.T("shop.soldOut"))}</span></p>");
         sb.Append($"<p><a class=\"shop-btn\" href=\"{E(url)}\">{E(label)}</a></p></div></div></div></div></section>");
         return PluginResult.Fragment(sb.ToString());

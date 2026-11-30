@@ -572,3 +572,52 @@ What `docs/shop-vs-shopify.md` listed as missing, built and tested; the rules th
 - **Switch** `legal.guaranteeNotice` (Rechtstexte, default ON): off only for a shop that does not sell to consumers. Shop → Bedingungen → Rechtstexte shows it.
 - Not done: the EU **GARAN label** (a producer's free durability guarantee of more than two years, per product, with years/brand/model filled into the
   label) — it needs per-product fields and the label rendered with the Inter font.
+
+## Polish 2.5 (30 November 2026)
+
+A review of the whole plugin as a product (operator, visitor, ERP, agents), fixed without new features. The rules that came out of it:
+
+- **One cart makes one order.** `PlaceAsync` checks under the write lock that the cart still holds exactly the priced lines (`ShopStore.CartHoldsAsync`)
+  and empties them in the same transaction; a second click gets `PlaceResult.CartGone` and lands on the cart. A failed payment start puts the lines back.
+  The checkout form also sends a script that sends it only once.
+- **The customer pays the total they saw.** The checkout form carries `seen_total`; when it differs from the recomputed total, the page comes back with
+  `shop.err.totalChanged` instead of placing (also checked inside `PlaceAsync`). It never sets a price; a form without it behaves as before. The free-order
+  path asks the placed order's total.
+- **One price chain:** `ShopOrders.ChainAsync` (tax for the country → coupon → shipping → second pass for a pickup) is used by checkout, `PlaceAsync` and the
+  cart's shipping estimate. The estimate preselects like the checkout (`Pick`) and says nothing about free shipping for a pickup-only cart.
+- **Variants:** a cart line whose variant was switched off is removed with the "variant gone" note (it was priced as the base product); "Höchstmenge pro
+  Bestellung" counts the product over all its variants; a variant is offered as available by the cart's rule (its own stock, else the product's —
+  `ShopPublic.VariantAvailable`); a variant's final price may never fall below 0 (API, operations, CSV, `/prices`, which applies product lines first).
+- **Payments:** a Stripe `checkout.session.expired` acts only for the order's CURRENT session (after "pay again" the old one's expiry cancelled the live
+  order); a payment that settles later is held and logged once (`Payments.HeldFor`), and the maintenance job never cancels an order it just held; the
+  PayPal capture key is per PayPal order (`capture-{PaymentRef}`); `shop.payment.paid` pays only orders of the external provider (`Payments.ExternalProvider`)
+  and, when the payload carries them, only with the order's total and currency. A signed-in member always orders under the account's e-mail.
+- **Coupons:** a free-shipping coupon is refused for a pickup-only cart (`shop.coupon.pickupOnly`); when the chosen rate costs nothing, it is not attached and
+  its use is not counted. `coupon.update` refuses a percent for a fixed coupon and an amount for a percent one.
+- **Guest orders and accounts (security):** a member sees orders by ACCOUNT NUMBER only — the account pages, the withdrawal dialog and page, the
+  `shop_account` block, the bot. Matching by e-mail let an account with an unconfirmed address list and withdraw another person's guest orders; guest
+  orders join an account when its address is confirmed (`host.member.confirmed`). Order keys are compared in constant time (`ShopAccess.KeyMatches`);
+  pages that carry `?t=` send `Referrer-Policy: no-referrer`.
+- **Downloads** are counted after the file opened, and a Range request that continues a download (one range starting past byte 0) is not counted again; a
+  cancelled or refunded order's download says so (`shop.dl.gone`). A product that appears in orders is switched OFF instead of deleted (admin and the undo of
+  `product.create`) — its files are what customers paid for.
+- **Times** that a customer or operator reads on documents and pages are German time (`ShopTime.Local`; the image has no time zone, `ToLocalTime()` was UTC
+  there). Stored invoices are snapshots and stay as written.
+- **Documents:** PDF address lines wrap in their column; letters outside WinAnsi fold to their base letter (Ł → L, ő → o, ș → s) instead of "?", emoji and
+  soft hyphens are dropped (`PdfWriter.Printable`, a table — `Normalize(FormD)` does nothing under invariant globalization). Country names follow the order's
+  language (`Address.Lines(locale)`); an English order's PDF is named `Invoice-…`/`Credit-note-…`.
+- **Withdrawals:** the same declaration confirmed twice within ten minutes is stored and mailed once; once stored, the receipt is sent even if the request is
+  aborted (a double click aborts the first one).
+- **The data export** (account and `host.member.export`) also carries phone, note, shipping and payment method, tracking, the member's withdrawals and cart
+  reminder addresses.
+- **Search:** words with letters beyond ASCII are asked for in their spellings (SQLite's `LIKE` folds only ASCII), and on a page in another language the
+  translations are searched too. Search and filter pages are `noindex` (also as an `X-Robots-Tag` header: the host writes a plugin's robots entry as `<meta property="robots">`, which search engines do not read — a host fix is open); a page number past the end is a
+  404. German numbers in attribute tables and filters are written by hand (`ShopAttributes.FormatNumber`), as invariant globalization formats "de-DE" like English.
+- **ERP API and operations:** one argument reader (`ShopArgs`): a JSON number with more than two decimals is refused (24.995 was read as 24 995 €);
+  `variant.set` and the variants CSV change only what was sent; `PUT products/{sku}` validates everything before it writes; a variant change marks its
+  product as updated for `updated_since`; a SKU taken by another product or variant is refused everywhere (admin, API, operations, CSV — an unchanged SKU of an
+  existing duplicate still saves); galleries are stored as `{url, alt}`; the import strips the export's formula quote; order JSON gained `billingAddress`,
+  `phone`, `shippingMethod` and `productId`/`variantId` per line (additive).
+- **Back office:** a refund needs a valid amount (an empty field refunded everything) and carries the refunded total it was shown (a second click is
+  refused); an expired bank-transfer order can be marked paid again; "E-Mail erneut senden" offers only mails that fit the status; the orders list always
+  holds every open order; the category list counts like the storefront (`ShopMembership.Counts`); a missing record says "not found".

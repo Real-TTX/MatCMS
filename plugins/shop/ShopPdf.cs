@@ -6,7 +6,7 @@ namespace MatCMS.Plugin.Shop;
 /// <summary>
 /// A small PDF writer: A4 pages, text in Helvetica (regular and bold), lines and grey boxes — exactly what an invoice needs and nothing more. It writes a plain PDF 1.4 by hand
 /// (no library, no font files: Helvetica is one of the 14 fonts every PDF reader has) so the image carries no new dependency. Text is WinAnsi, i.e. Western European: German,
-/// French, Spanish … letters and the euro sign are right; a character outside it prints as <c>?</c>.
+/// French, Spanish … letters and the euro sign are right; other Latin letters lose their accent (<see cref="Printable"/>), anything else prints as <c>?</c>.
 /// </summary>
 internal sealed class PdfWriter
 {
@@ -60,16 +60,61 @@ internal sealed class PdfWriter
             'Ž' => 0x8E, '‘' => 0x91, '’' => 0x92, '“' => 0x93, '”' => 0x94, '•' => 0x95, '–' => 0x96, '—' => 0x97, '™' => 0x99, 'š' => 0x9A, '›' => 0x9B, 'œ' => 0x9C,
             'ž' => 0x9E, 'Ÿ' => 0x9F,
             '−' => (byte)'-',                                                       // the minus sign Money.Format writes
-            '\t' => (byte)' ', '­' => (byte)'-',
+            '\t' => (byte)' ',
             _ => (byte)'?'
         };
     }
 
-    /// <summary>The width of a text in points.</summary>
+    /// <summary>Whether a character prints as itself. The soft hyphen (U+00AD) is in WinAnsi's range but is only a hint where a word MAY break — printed, it shows as a hyphen in the middle of the word.</summary>
+    private static bool Prints(char c) => c != SoftHyphen && (c == '?' || WinAnsi(c) != (byte)'?');
+
+    private const char SoftHyphen = (char)0xAD, ExtendedAFirst = (char)0x100, ExtendedALast = (char)0x17F;
+
+    /// <summary>The base letter of Latin Extended-A (U+0100…U+017F), in order: Ā→A, ā→a, Ă→A … ſ→s. Names from all over Europe ("Łukasz", "Kőszegi", "Dvořák")
+    /// would otherwise print with a "?" for every such letter. A table, not <c>Normalize(FormD)</c>: the image runs with invariant globalization, where
+    /// normalising leaves the text as it is.</summary>
+    private const string LatinExtendedA = "AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiIiJjKkkLlLlLlLlLlNnNnNnnNnOoOoOoOoRrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";
+
+    /// <summary>
+    /// The text as Helvetica/WinAnsi can print it: letters with accents it does not have are written without them (Ł→L, ő→o, ș→s, ď→d), the soft hyphen and other
+    /// invisible format characters, combining accents and emoji are left out instead of each printing as "?" (an emoji is two chars — it printed as "??"), other
+    /// spaces become a space. What is left over (Greek, Cyrillic …) stays "?". Used for drawing AND measuring, so a wrapped line fits what is printed.
+    /// </summary>
+    internal static string Printable(string text)
+    {
+        if (string.IsNullOrEmpty(text) || text.All(Prints)) return text ?? "";
+        var sb = new StringBuilder(text.Length);
+        foreach (var c in text)
+        {
+            if (Prints(c)) { sb.Append(c); continue; }
+            if (char.IsSurrogate(c)) continue;                                      // emoji and other characters beyond the basic plane
+            var folded = c switch
+            {
+                'Ĳ' => "IJ", 'ĳ' => "ij",
+                >= ExtendedAFirst and <= ExtendedALast => LatinExtendedA[c - ExtendedAFirst].ToString(),
+                'Ș' => "S", 'ș' => "s", 'Ț' => "T", 'ț' => "t", 'ẞ' => "SS",                     // Romanian's comma letters (the cedilla ones are in the table)
+                '‐' or '‑' or '‒' or '―' => "-",
+                _ => null
+            };
+            if (folded is not null) { sb.Append(folded); continue; }
+            switch (CharUnicodeInfo.GetUnicodeCategory(c))
+            {
+                case UnicodeCategory.Format or UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.OtherSymbol:
+                    continue;                                                       // soft hyphen, zero-width joiner, a combining accent after its letter, ✓ ★ ☀
+                case UnicodeCategory.SpaceSeparator:
+                    sb.Append(' '); continue;
+                default:
+                    sb.Append('?'); continue;
+            }
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>The width of a text in points, as it is printed (<see cref="Printable"/>).</summary>
     public static double Width(string text, double size, bool bold)
     {
         double units = 0;
-        foreach (var raw in text)
+        foreach (var raw in Printable(text))
         {
             var c = BaseLetter(raw);
             if (c is >= ' ' and <= '~') units += (bold ? Bold : Regular)[c - ' '];
@@ -116,7 +161,7 @@ internal sealed class PdfWriter
     internal static string Literal(string text)
     {
         var sb = new StringBuilder("(");
-        foreach (var ch in text)
+        foreach (var ch in Printable(text))
         {
             var b = WinAnsi(ch);
             if (b is (byte)'(' or (byte)')' or (byte)'\\') sb.Append('\\').Append((char)b);
@@ -263,16 +308,18 @@ internal static class ShopPdf
         y = Math.Max(left, right) + 22;
 
         // ---- addresses ---------------------------------------------------------------------------------
+        // Each address keeps to its column: a long company or street line wraps instead of running into the shipping address or past the edge.
+        const double shipX = 300, columnGap = 16;
         var top = y;
         page.Text(Left, y, d.L("Rechnungsadresse", "Billing address"), 8.5, gray: 0.4);
         var by = y + 13;
-        foreach (var l in d.Billing.Split('\n')) { page.Text(Left, by, l.TrimEnd('\r'), 10); by += Line; }
+        foreach (var l in PdfWriter.Wrap(d.Billing, (d.Shipping.Length > 0 ? shipX - columnGap : Right) - Left, 10, false)) { page.Text(Left, by, l, 10); by += Line; }
         var sy = top;
         if (d.Shipping.Length > 0)
         {
-            page.Text(300, sy, d.L("Lieferadresse", "Shipping address"), 8.5, gray: 0.4);
+            page.Text(shipX, sy, d.L("Lieferadresse", "Shipping address"), 8.5, gray: 0.4);
             sy += 13;
-            foreach (var l in d.Shipping.Split('\n')) { page.Text(300, sy, l.TrimEnd('\r'), 10); sy += Line; }
+            foreach (var l in PdfWriter.Wrap(d.Shipping, Right - shipX, 10, false)) { page.Text(shipX, sy, l, 10); sy += Line; }
         }
         y = Math.Max(by, sy) + 14;
 

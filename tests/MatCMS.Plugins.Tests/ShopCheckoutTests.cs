@@ -552,11 +552,12 @@ public class ShopCheckoutTests : IClassFixture<AppFactory>, IAsyncLifetime
         Assert.Equal(new[] { "S", "M" }, variants.Select(v => v.Name));
         Assert.Equal(100, variants[1].PriceDeltaCents);
 
-        // The same title again: the address is made unique. A reserved word is not an address.
-        var again = await admin.PostAsync("/admin/p/shop/products/0", new FormUrlEncodedContent(Post("Adm Produkt", "1")));
+        // The same title again: the address is made unique. A reserved word is not an address. (Each with an article number of its own: a taken one is refused.)
+        var second = Post("Adm Produkt", "1"); second["sku"] = "SKU-2";
+        var again = await admin.PostAsync("/admin/p/shop/products/0", new FormUrlEncodedContent(second));
         var id2 = long.Parse(again.Headers.Location!.OriginalString.Split('/').Last());
         Assert.Equal("adm-produkt-2", (await _shop.ProductAsync(id2)).Slug);
-        var cart = Post("Cart", "1"); cart["slug"] = "cart";
+        var cart = Post("Cart", "1"); cart["slug"] = "cart"; cart["sku"] = "SKU-3";
         var reserved = await admin.PostAsync("/admin/p/shop/products/0", new FormUrlEncodedContent(cart));
         Assert.NotEqual("cart", (await _shop.ProductAsync(long.Parse(reserved.Headers.Location!.OriginalString.Split('/').Last()))).Slug);
 

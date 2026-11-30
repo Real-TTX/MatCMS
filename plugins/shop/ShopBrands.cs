@@ -112,7 +112,17 @@ internal static class ShopBrands
 
     /// <summary>The label a brand shows: its own, else — for a highlighted brand — the shop's ("Premium-Partner"; empty setting = none).</summary>
     internal static string BadgeOf(IPluginContext ctx, Brand x) =>
-        x.Badge.Length > 0 ? x.Badge : x.Featured ? CleanBadge(ctx.Settings.Get(Keys.BrandFeaturedBadge)) : "";
+        x.Badge.Length > 0 ? x.Badge : x.Featured ? CleanBadge(InPageLanguage(ctx, Keys.BrandFeaturedBadge, "shop.brands.featuredBadge")) : "";
+
+    /// <summary>
+    /// A setting whose default is German words: while it holds that default unchanged, the page shows the words in its own language (an English page said
+    /// "Premium-Partner"); what an operator typed stays as typed, and an emptied one stays empty (= none). The stored value is never rewritten.
+    /// </summary>
+    internal static string InPageLanguage(IPluginContext ctx, string key, string textKey)
+    {
+        var value = ctx.Settings.Get(key).Trim();
+        return value == ShopConfig.GermanDefault(key) ? ctx.T(textKey) : value;
+    }
 
     internal static string Tile(IPluginContext ctx, Brand x, bool card, bool name, int? count)
     {
@@ -161,7 +171,7 @@ internal static class ShopBrands
         var counts = await store.BrandCountsAsync(true, ct);
         var grid = new StringBuilder();
         // The highlighted brands in a section of their own on top (under the shop's heading, "Unsere Premium-Partner"), then all the others; an empty heading = one grid as before.
-        var heading = ctx.Settings.Get(Keys.BrandFeaturedHeading).Trim();
+        var heading = InPageLanguage(ctx, Keys.BrandFeaturedHeading, "shop.brands.featuredHeading");
         var featured = heading.Length > 0 ? brands.Where(x => x.Featured).ToList() : new List<Brand>();
         var rest = featured.Count > 0 ? brands.Where(x => !x.Featured).ToList() : brands.ToList();
         var featuredHtml = featured.Count == 0 ? ""
@@ -198,9 +208,12 @@ internal static class ShopBrands
     internal static async Task<PageView> BrandViewAsync(IPluginContext ctx, ShopStore store, Brand x, CancellationToken ct)
     {
         var cfg = ShopConfig.From(ctx.Settings);
-        var page = int.TryParse(ctx.Request.Q("page"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var pg) && pg > 0 ? pg : 1;
+        var page = ShopPublic.PageOf(ctx);
         var sort = ProductQuery.NormaliseSort(ctx.Request.Q("sort"));
         var (items, total) = await store.FindProductsAsync(new ProductQuery { Brands = new[] { x.Slug }, Sort = sort, Skip = (page - 1) * cfg.PerPage, Take = cfg.PerPage }, ct);
+        // A page past the end of the brand's products is not there (the brand's page itself, page 1, always is).
+        if (items.Count == 0 && total > 0 && page > 1)
+            return PageView.Done(await PageAsync(ctx, cfg, ctx.T("shop.notFound"), $"<h1>{E(ctx.T("shop.notFound"))}</h1><p><a href=\"{E(ShopUrls.Brand(x.Slug))}\">{E(x.Name)}</a></p>", status: 404, noIndex: true));
         var variants = (await store.VariantsOfAsync(items.Select(p => p.Id), ct)).Where(v => v.Active).GroupBy(v => v.ProductId).ToDictionary(g => g.Key, g => g.ToList());
         var url = ShopUrls.Brand(x.Slug);
 

@@ -61,7 +61,8 @@ internal sealed record InvoiceDoc
     public string L(string de, string en) => En ? en : de;
     public string M(long cents) => Money.Format(cents, Currency, Locale);
     public string Title => IsCredit ? L("Gutschrift", "Credit note") : L("Rechnung", "Invoice");
-    public static string D(DateTime d) => d.ToLocalTime().ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
+    /// <summary>A document's date in German time — an invoice paid at 00:30 on 1 January is dated 1 January (the image has no time zone: ToLocalTime would be UTC).</summary>
+    public static string D(DateTime d) => ShopTime.Local(d).ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
 }
 
 /// <summary>Builds the documents of an order and draws the invoice as an HTML page. The PDF is <see cref="ShopPdf"/>.</summary>
@@ -94,7 +95,7 @@ internal static class ShopInvoice
     {
         Kind = kind, Number = number, OrderNumber = o.Number, IssuedUtc = issuedUtc, PaidUtc = o.PaidUtc, En = o.Locale == "en", Currency = o.Currency,
         SellerName = cfg.SellerName, SellerAddress = cfg.SellerAddress, SellerEmail = cfg.SellerEmail, SellerPhone = cfg.SellerPhone, SellerVatId = cfg.SellerVatId,
-        SellerTaxNumber = cfg.SellerTaxNumber, Billing = o.Billing.Lines(), SmallBusiness = o.SmallBusiness, TaxNote = o.SmallBusiness ? "" : o.TaxNote, Footer = cfg.InvoiceFooter,
+        SellerTaxNumber = cfg.SellerTaxNumber, Billing = o.Billing.Lines(o.Locale), SmallBusiness = o.SmallBusiness, TaxNote = o.SmallBusiness ? "" : o.TaxNote, Footer = cfg.InvoiceFooter,
         Logo = cfg.SellerLogo, Accent = AccentOf(cfg.InvoiceAccent)
     };
 
@@ -115,7 +116,7 @@ internal static class ShopInvoice
             lines.Add(new DocLine(L("Versand", "Shipping") + (string.IsNullOrWhiteSpace(o.ShippingMethod) ? "" : " (" + o.ShippingMethod + ")"), "", 1, o.ShippingCents, o.SmallBusiness ? null : bp, o.ShippingCents));
         return Header(o, cfg, number, issuedUtc, InvoiceKinds.Invoice) with
         {
-            Shipping = items.Any(i => i.Kind == ProductKind.Physical) && o.Shipping.IsComplete ? o.Shipping.Lines() : "",
+            Shipping = items.Any(i => i.Kind == ProductKind.Physical) && o.Shipping.IsComplete ? o.Shipping.Lines(o.Locale) : "",
             Lines = lines, Groups = o.SmallBusiness ? Array.Empty<TaxGroup>() : Groups(o, items, cfg), TotalCents = o.TotalCents, BankInfo = bankInfo
         };
     }

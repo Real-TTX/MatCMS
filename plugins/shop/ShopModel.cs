@@ -294,12 +294,12 @@ internal sealed record Address
 
     public bool IsComplete => Name.Trim().Length > 0 && Line1.Trim().Length > 0 && Zip.Trim().Length > 0 && City.Trim().Length > 0 && Country.Trim().Length == 2;
 
-    /// <summary>The address as lines of text, for a mail or an invoice.</summary>
-    public string Lines()
+    /// <summary>The address as lines of text, for a mail or an invoice. The country is named in <paramref name="locale"/>'s language (German unless "en").</summary>
+    public string Lines(string locale = "de")
     {
         var sb = new StringBuilder();
         void Add(string s) { if (!string.IsNullOrWhiteSpace(s)) sb.AppendLine(s.Trim()); }
-        Add(Name); Add(Line1); Add(Line2); Add((Zip.Trim() + " " + City.Trim()).Trim()); Add(Countries.Name(Country));
+        Add(Name); Add(Line1); Add(Line2); Add((Zip.Trim() + " " + City.Trim()).Trim()); Add(Countries.Name(Country, locale == "en" ? "en" : "de"));
         return sb.ToString().TrimEnd();
     }
 }

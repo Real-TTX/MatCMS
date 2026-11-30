@@ -13,11 +13,16 @@ internal static class ShopAdminTranslations
     public static IReadOnlyList<string> Locales(IPluginContext ctx) =>
         ctx.Site.Locales.Where(l => !string.Equals(l, ctx.Site.DefaultCulture, StringComparison.OrdinalIgnoreCase)).ToList();
 
-    private static string NameOf(string locale)
+    /// <summary>
+    /// A language's own name, by hand: the image runs with invariant globalization, where <see cref="CultureInfo.NativeName"/> is "Invariant Language (Invariant Country)"
+    /// for every language. The content languages MatCMS offers (the CMS's own list), plus a few neighbours; anything else is its code.
+    /// </summary>
+    internal static string NameOf(string locale) => (locale ?? "").ToLowerInvariant() switch
     {
-        try { var n = CultureInfo.GetCultureInfo(locale).NativeName; return char.ToUpperInvariant(n[0]) + n[1..]; }
-        catch (CultureNotFoundException) { return locale.ToUpperInvariant(); }
-    }
+        "de" => "Deutsch", "en" => "English", "fr" => "Français", "it" => "Italiano", "es" => "Español", "nl" => "Nederlands", "pl" => "Polski",
+        "cs" => "Čeština", "hr" => "Hrvatski", "sk" => "Slovenčina", "da" => "Dansk", "pt" => "Português", "sv" => "Svenska", "hu" => "Magyar", "sl" => "Slovenščina",
+        var other => other.ToUpperInvariant()
+    };
 
     /// <summary>What the form posted, by language (empty ones are kept so a translation can be cleared).</summary>
     public static Dictionary<string, Translation> Read(IPluginContext ctx, RequestData f, IEnumerable<string> locales)

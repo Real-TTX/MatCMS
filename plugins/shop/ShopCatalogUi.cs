@@ -11,7 +11,10 @@ internal sealed record CatalogState(string Cat, string Tag, string Q, string Sor
 {
     /// <summary>The brands filtered by (slugs, any of them; <c>?brand=a,b</c>).</summary>
     public IReadOnlyList<string> BrandList => Brands ?? Array.Empty<string>();
-    public string Action => Cat.Length > 0 ? ShopUrls.Category(Cat) : ShopUrls.Root;
+    /// <summary>The page's language prefix ("/en"; "" for the language at the root): the page's own forms — search, sort, price — stay in its language, so a
+    /// search on /en/shop also looks at the English texts.</summary>
+    public string Prefix { get; init; } = "";
+    public string Action => Prefix + (Cat.Length > 0 ? ShopUrls.Category(Cat) : ShopUrls.Root);
     public bool HasPrice => PriceMin is not null || PriceMax is not null;
     /// <summary>The keywords filtered by (a product must carry all of them; <c>?tag=a,b</c>).</summary>
     public IReadOnlyList<string> TagList => ShopTags.Selection(Tag);
@@ -95,8 +98,10 @@ internal static class ShopCatalogUi
     /// <summary>The group key of the brand filter and of the keywords (an attribute's is its address key, <c>a.farbe</c>).</summary>
     public const string BrandKey = "brand", TagKey = "tag";
 
-    /// <summary>"Weitere …" and its dialog, on the site's own variables.</summary>
+    /// <summary>"Weitere …" and its dialog, on the site's own variables — and, as part of the shop pages' stylesheet, the few sizes and gaps of the product page that
+    /// were inline styles (a template's CSS could not change those).</summary>
     public const string MoreCss = """
+        .shop-price-lg{font-size:1.5em}.shop-ptags{margin-top:14px}
         .shop-fmore{display:inline-block;margin-top:8px;font-size:.9em;color:var(--shop-accent,var(--accent,inherit));text-decoration:underline;text-underline-offset:3px;cursor:pointer}
         .shop-tagsgroup .shop-fmore{display:block}
         .shop-fdialog{border:0;border-radius:var(--shop-radius,12px);padding:0;width:min(440px,92vw);max-height:80vh;background:var(--shop-bg,var(--bg,#fff));color:inherit;box-shadow:0 20px 60px rgba(0,0,0,.25)}
@@ -277,10 +282,12 @@ internal static class ShopCatalogUi
             if (a.Kind == AttributeKind.Number)
             {
                 if (fc.Min is not { } lo || fc.Max is not { } hi || (lo == hi && mine is null)) continue;
+                // The value of a number field is always invariant ("1.5" — what the browser posts back); the hint beside it is for reading, in the page's language.
                 string N(double d) => d.ToString("0.##", CultureInfo.InvariantCulture);
+                string Hint(double d) => ShopAttributes.FormatNumber(d, ctx.Locale, grouped: false);
                 sb.Append($"<details class=\"shop-fgroup\" open><summary>{title}</summary><form method=\"get\" action=\"{E(s.Action)}\" class=\"shop-frange\">{s.Hidden(withoutAttr: a.Id)}");
-                sb.Append($"<input type=\"number\" step=\"any\" name=\"{E(ShopAttributes.Key(a))}.min\" value=\"{(mine?.Min is { } mn ? N(mn) : "")}\" placeholder=\"{E(ctx.T("shop.attrFrom"))} {N(lo)}\" aria-label=\"{E(a.Name)} {E(ctx.T("shop.attrFrom"))}\">");
-                sb.Append($"<span aria-hidden=\"true\">–</span><input type=\"number\" step=\"any\" name=\"{E(ShopAttributes.Key(a))}.max\" value=\"{(mine?.Max is { } mx ? N(mx) : "")}\" placeholder=\"{E(ctx.T("shop.attrTo"))} {N(hi)}\" aria-label=\"{E(a.Name)} {E(ctx.T("shop.attrTo"))}\">");
+                sb.Append($"<input type=\"number\" step=\"any\" name=\"{E(ShopAttributes.Key(a))}.min\" value=\"{(mine?.Min is { } mn ? N(mn) : "")}\" placeholder=\"{E(ctx.T("shop.attrFrom"))} {E(Hint(lo))}\" aria-label=\"{E(a.Name)} {E(ctx.T("shop.attrFrom"))}\">");
+                sb.Append($"<span aria-hidden=\"true\">–</span><input type=\"number\" step=\"any\" name=\"{E(ShopAttributes.Key(a))}.max\" value=\"{(mine?.Max is { } mx ? N(mx) : "")}\" placeholder=\"{E(ctx.T("shop.attrTo"))} {E(Hint(hi))}\" aria-label=\"{E(a.Name)} {E(ctx.T("shop.attrTo"))}\">");
                 sb.Append($"<button class=\"shop-btn ghost\" type=\"submit\">{E(ctx.T("shop.attrApply"))}</button></form></details>");
                 continue;
             }
@@ -301,7 +308,7 @@ internal static class ShopCatalogUi
             chips.Add((ctx.T("shop.chip.brand", brandNames?.GetValueOrDefault(b) ?? b), s.Url(extra: s.WithBrands(s.BrandList.Where(x => x != b).ToList()))));
         if (s.Q.Length > 0) chips.Add((ctx.T("shop.chip.search", s.Q), s.Url(q: "")));
         foreach (var t in s.TagList) chips.Add((ctx.T("shop.chip.tag", t), s.Url(tag: ShopTags.Toggle(s.TagList, t))));
-        string N(double d) => d.ToString("0.##", CultureInfo.InvariantCulture);
+        string N(double d) => ShopAttributes.FormatNumber(d, ctx.Locale);
         foreach (var f in s.Filters)
         {
             var others = s.Extra(f.Attr.Id);

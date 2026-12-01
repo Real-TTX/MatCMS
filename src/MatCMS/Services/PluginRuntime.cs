@@ -357,7 +357,7 @@ public class PluginRunner
             foreach (var key in _registry.LoadedKeys.Where(k => !keep.Contains(k)).ToList()) UnloadCore(key);
             foreach (var p in plugins.Where(p => !p.Enabled)) _registry.ClearError(p.Id);
 
-            var options = ScriptOptionsFor();
+            var options = new Lazy<ScriptOptions>(ScriptOptionsFor);   // built only if a script is among them
             foreach (var p in plugins.Where(p => p.Enabled)) await LoadCoreAsync(p, options);
         }
         finally
@@ -376,7 +376,7 @@ public class PluginRunner
             var p = await _db.Plugins.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id);
             if (p is null) return;
             if (!p.Enabled) { UnloadCore(p.Key); _registry.ClearError(p.Id); return; }
-            await LoadCoreAsync(p, ScriptOptionsFor());
+            await LoadCoreAsync(p, new Lazy<ScriptOptions>(ScriptOptionsFor));
         }
         finally
         {
@@ -526,11 +526,15 @@ public class PluginRunner
         }
     }
 
-    // Reference every loaded assembly so scripts can use the framework + app types.
+    // Reference every assembly the HOST loaded so scripts can use the framework + app types. Only the default load context: a native
+    // plugin's own DLLs live in a collectible context of their own and are no business of a script (plugins talk through events, never
+    // shared types). Referencing them made every compile read those files from disk — a restore or import writing the same DLL at that
+    // moment failed with "access denied", and with several sites in one process (the tests) every reload read every other site's plugins.
     private static ScriptOptions ScriptOptionsFor()
     {
         var refs = AppDomain.CurrentDomain.GetAssemblies()
-            .Where(a => !a.IsDynamic && !string.IsNullOrWhiteSpace(a.Location))
+            .Where(a => !a.IsDynamic && !a.IsCollectible && !string.IsNullOrWhiteSpace(a.Location)
+                        && System.Runtime.Loader.AssemblyLoadContext.GetLoadContext(a) == System.Runtime.Loader.AssemblyLoadContext.Default)
             .ToList();
         return ScriptOptions.Default
             .WithReferences(refs)
@@ -539,7 +543,7 @@ public class PluginRunner
                          "MatCMS.Plugin");
     }
 
-    private async Task LoadCoreAsync(Models.Plugin p, ScriptOptions options)
+    private async Task LoadCoreAsync(Models.Plugin p, Lazy<ScriptOptions> options)
     {
         if (Models.PluginKind.Normalize(p.Kind) == Models.PluginKind.Native) { await LoadNativeAsync(p); return; }
         if (Models.PluginKind.Normalize(p.Kind) == Models.PluginKind.BuiltIn) { await LoadBuiltInAsync(p); return; }
@@ -555,7 +559,7 @@ public class PluginRunner
             var files = PluginFileResolver.Parse(p.FilesJson);
             // Sprachdateien (strings/de.json …) gelten vor dem Code: was das Skript selbst mit Plugin.Strings anmeldet, überschreibt sie.
             PluginStringFiles.FromFiles(slice, files, msg => _registry.AddLog(p.Key, "Sprachdatei: " + msg));
-            var opts = files.Count == 0 ? options : options.WithSourceResolver(new PluginFileResolver(files));
+            var opts = files.Count == 0 ? options.Value : options.Value.WithSourceResolver(new PluginFileResolver(files));
             // Ordner mit der Rolle „Include“ werden vor der Einstiegsdatei geladen, ohne dass
             // jemand sie von Hand einbindet. Ohne solchen Ordner kommt der Code unverändert
             // zurück — ein Plugin ohne gesetzte Rolle läuft damit exakt wie vorher.

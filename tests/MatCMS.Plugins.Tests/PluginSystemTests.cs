@@ -177,6 +177,36 @@ public class PluginSystemTests
     }
 
     [Fact]
+    public async Task A_script_is_compiled_against_the_host_only_never_against_a_running_native_plugins_dll()
+    {
+        using var h = new Harness();
+        var native = h.AddNative("ref-native");
+        await h.Runner.ReloadAsync(native.Id);
+        Assert.True(h.Native.IsLoaded("ref-native"));
+
+        // It used to reference every assembly of the process, a native plugin's collectible one included (of this site, or of every other
+        // site in the same test process): every reload of ANY plugin read those DLLs from disk, and a restore or import writing one of them
+        // at that moment failed with "access denied" (ShopSwitchAndBackupTests in the full suite), or the compile failed with "in use".
+        Assert.DoesNotContain(PluginReferenceNames(), n => n.StartsWith("RefPlugin", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(PluginReferenceNames(), n => n == "MatCMS.Plugin.Abstractions");
+
+        var script = h.AddScript("nebenbei", "var x = 1;");
+        await h.Runner.ReloadAsync(script.Id);
+        Assert.Empty(h.Registry.Errors);
+        Assert.DoesNotContain(MatCMS.Services.PluginRunner.Check("var x = 1;", null, null), d => d.Severity == "error");
+        Assert.True(h.Native.Unload("ref-native", h.Registry));
+    }
+
+    /// <summary>The names of the assemblies a script is compiled against (the runner's own list, by reflection — it is private on purpose).</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static List<string> PluginReferenceNames()
+    {
+        var m = typeof(MatCMS.Services.PluginRunner).GetMethod("ScriptOptionsFor", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        var options = (Microsoft.CodeAnalysis.Scripting.ScriptOptions)m.Invoke(null, null)!;
+        return options.MetadataReferences.Select(r => Path.GetFileNameWithoutExtension(r.Display ?? "")).ToList();
+    }
+
+    [Fact]
     public async Task A_plugin_can_be_loaded_again_after_it_was_unloaded()
     {
         using var h = new Harness();

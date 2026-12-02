@@ -313,6 +313,8 @@ internal static class MomentsStrings
         ("moments.review.nothing", "Nichts wartet auf Freigabe.", "Nothing is awaiting approval."), ("moments.review.uploaded", "hochgeladen {0}", "uploaded {0}"),
         ("moments.review.deleteConfirm", "Dieses Foto löschen? Der Gast sieht es dann auch nicht mehr.", "Delete this photo? The guest won’t see it any more either."),
         ("moments.review.viewLarge", "Groß ansehen", "View large"),
+        ("moments.review.close", "Schließen", "Close"),
+        ("moments.review.actionFailed", "Das hat nicht geklappt. Bitte die Seite neu laden und es noch einmal versuchen.", "That didn’t work. Please reload the page and try again."),
         ("moments.tab.all", "Alle", "All"), ("moments.tab.visible", "Sichtbar", "Visible"), ("moments.tab.waiting", "Warten auf Freigabe", "Awaiting approval"), ("moments.tab.hidden", "Ausgeblendet", "Hidden"),
         ("moments.photos.intro", "Alle Fotos im Gästebereich – ausblenden, als Highlight markieren, Personen und Stichworte setzen", "All photos in the guest area – hide them, mark highlights, add people and keywords"),
         ("moments.photos.noHighlight", "Kein Highlight", "No highlight"),

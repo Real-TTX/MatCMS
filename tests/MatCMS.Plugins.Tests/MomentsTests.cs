@@ -419,6 +419,61 @@ public class MomentsTests : IClassFixture<MomentsApp>
         Assert.DoesNotContain("Familie Vielfoto · ", Text(await admin.GetStringAsync("/admin/p/moments/review")));
     }
 
+    [Fact]
+    public async Task The_review_opens_a_waiting_photo_large_and_plays_a_waiting_video_on_the_page()
+    {
+        var admin = await _app.AdminAsync();
+        await PostFormAsync(admin, "/admin/p/moments/_settings?group=moments.set.groupFiles", new Dictionary<string, string>
+        {
+            ["action"] = "save-settings", ["s_guestUpload"] = "true", ["s_maxUploadMb"] = "25", ["s_videos"] = "true", ["s_maxVideoMb"] = "500", ["s_downloads"] = "original",
+            ["s_uploadTags.count"] = "0", ["s_uploadTagsLabel"] = ""
+        });
+        var (_, code) = await GuestAsync("Familie Film", "Fiona");
+        var guest = await SignedInAsync(code);
+        await UploadAsync(guest, Jpeg(), "Foto.jpg"); var photo = LastPhoto();
+        Assert.True((await UploadVideoAsync(guest, Film(2000), "IMG_9789.mov"))["ok"]!.GetValue<bool>()); var video = LastPhoto();
+        Assert.Equal("pending", StatusOf(video));
+
+        var review = await admin.GetStringAsync("/admin/p/moments/review");
+        // the square picture is the way into the large view (and, without the script, still a link to the guests' page)
+        Assert.Matches("<a class=\"mo-rv\" href=\"/moments/foto/" + photo + "\"[^>]*data-mo-lb=\"" + photo + "\" data-kind=\"photo\" data-large=\"/moments/bild/" + photo + "/v\"", review);
+        Assert.Matches("data-mo-lb=\"" + video + "\" data-kind=\"video\" data-large=\"/moments/bild/" + video + "/v\" data-video=\"/moments/video/" + video + "\"", review);
+        Assert.Contains("data-mo-lb-open=\"" + video + "\"", review);
+        Assert.Contains("mo-rv-play", review);                     // a video shows that it is one
+        Assert.Contains("<div data-mo-lb-root", review);
+        Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(review, "<div data-mo-lb-root").Count);
+        Assert.DoesNotMatch("<a class=\"btn[^\"]*\" href=\"/moments/foto/[0-9]+\" target=\"_blank\"", review);   // no more zoom button off to the guests' page in another tab
+        // the background POST says it is one: a session that ran out then answers 401 instead of a redirect the browser follows to the
+        // sign-in page (which a fetch would read as "done" and drop the tile although nothing happened)
+        Assert.Contains("'X-Requested-With':'XMLHttpRequest'", review);
+        using var stranger = _app.App.Browser();
+        using (var expired = new HttpRequestMessage(HttpMethod.Post, "/admin/p/moments/review") { Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["action"] = "approve", ["id"] = video.ToString() }) })
+        {
+            expired.Headers.Add("X-Requested-With", "XMLHttpRequest");
+            // 401 (no session) or 400 (the antiforgery check, which runs first) — never a redirect a fetch would follow, never a success
+            var answer = (int)(await stranger.SendAsync(expired)).StatusCode;
+            Assert.True(answer is 400 or 401, "expected 400/401, got " + answer);
+        }
+        Assert.Equal("pending", StatusOf(video));
+        // the large view's buttons send the tile's own forms — they must be there with action + id
+        Assert.Matches("name=\"action\" value=\"approve\" /><input type=\"hidden\" name=\"id\" value=\"" + video + "\"", review);
+
+        // what the large view loads is served to the admin although nobody approved it yet
+        var large = await admin.GetAsync("/moments/bild/" + photo + "/v");
+        Assert.Equal(HttpStatusCode.OK, large.StatusCode);
+        Assert.Equal("image/jpeg", large.Content.Headers.ContentType?.MediaType);
+        var film = await admin.GetAsync("/moments/video/" + video);
+        Assert.True(film.IsSuccessStatusCode, "video " + film.StatusCode);
+
+        // approving from the large view is the tile's form posted in the background: same handler, the video is out of the list
+        var res = await PostFormAsync(admin, "/admin/p/moments/review", new Dictionary<string, string> { ["action"] = "approve", ["id"] = video.ToString() });
+        Assert.Equal(HttpStatusCode.Redirect, res.StatusCode);
+        Assert.Equal("approved", StatusOf(video));
+        var after = await admin.GetStringAsync("/admin/p/moments/review");
+        Assert.DoesNotContain("data-mo-lb=\"" + video + "\"", after);
+        Assert.Contains("data-mo-lb=\"" + photo + "\"", after);
+    }
+
     private long GuestOf(long photo) => _app.Db(db => db.Database.SqlQueryRaw<long>("select guest_id as Value from p_moments_photos where id = {0}", photo).AsEnumerable().Single());
     private string StatusOf(long photo) => _app.Db(db => db.Database.SqlQueryRaw<string>("select status as Value from p_moments_photos where id = {0}", photo).AsEnumerable().Single());
 

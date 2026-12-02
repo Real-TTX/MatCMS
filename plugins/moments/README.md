@@ -65,6 +65,9 @@ Paket: `./pack-native.ps1 -Path ./moments` → `dist/moments-<version>.zip`. Lä
 - **Freigabe**: Fotos der Gäste sehen die anderen erst nach Freigabe (Admin → Moments → Freigabe, Zähler im Menü und Hinweis auf dem
   Dashboard). Seit 1.12 eine Karte je Gast (Haushalt), der mit den meisten Fotos zuerst, darin kleine quadratische Vorschauen mit Freigeben,
   Löschen und Groß-Ansehen als Symbol – und „Alle n freigeben“ für genau diesen Gast (vorher eine große Karte je Foto in Upload-Reihenfolge).
+  Seit 1.14 öffnet ein Klick auf die Vorschau (oder die Lupe) das Foto groß bzw. das Video im Player direkt auf der Seite – mit Pfeilen
+  (Tasten, Wischen) durch alles Wartende und Freigeben/Löschen darin, das gleich zum nächsten springt; vorher öffnete nur die Lupe die
+  Gästeseite in einem neuen Tab, ein Video ließ sich vor der Freigabe nicht ansehen.
   Kommentare optional ebenfalls. Ein Gast, dessen Fotos noch warten, liest das auf der Startseite (mit Link zu „Meine Fotos“) –
   sie stehen in keiner Galerieansicht. Personen und Stichworte, die nur an wartenden oder ausgeblendeten Fotos hängen, erscheinen nirgends
   (weder als Filter noch im Vorschlagsfeld), bis ein Foto mit ihnen freigegeben ist.

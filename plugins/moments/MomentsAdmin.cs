@@ -152,7 +152,7 @@ public static class MomentsAdmin
                 pending.Count > 1 ? Act(ctx.T("moments.review.approveAll", M.N(pending.Count)), new Dictionary<string, string> { ["action"] = "approveall" }, UiButtonKind.Primary, ctx.T("moments.review.approveAllConfirm"), "ti-checks") : null),
             pending.Count == 0
                 ? Ui.Empty(ctx.T("moments.review.nothing"))
-                : Ui.Stack(ByGuest(pending, guests, ctx).Select(g => (UiNode?)ReviewGroup(ctx, g.Name, g.GuestId, g.Photos)).ToArray())
+                : Ui.Stack(ByGuest(pending, guests, ctx).Select(g => (UiNode?)ReviewGroup(ctx, g.Name, g.GuestId, g.Photos)).Append(Ui.Html(ReviewLightbox(ctx))).ToArray())
         ), ctx.T("moments.nav.review"));
     }
 
@@ -168,14 +168,122 @@ public static class MomentsAdmin
             photos.Count > 1
                 ? Ui.Inline(Act(ctx.T("moments.review.approveAll", M.N(photos.Count)), new Dictionary<string, string> { ["action"] = "approveguest", ["guest"] = M.N(guestId) }, UiButtonKind.Primary, icon: "ti-checks"))
                 : null,
-            Ui.Grid(150, photos.Select(p => (UiNode?)Ui.Stack(
-                Ui.Img(Thumb(p.Id), p.FileName) with { Size = 140 },
+            Ui.Grid(150, photos.Select(p =>
+            {
                 // only the time: the photos are of one party, and the full date broke into two lines under a small picture
-                M.TryTaken(p.Taken, out var taken) ? Ui.Muted(taken.ToString("HH:mm", CultureInfo.InvariantCulture)) : null,
-                Ui.Inline(
-                    Ui.Action(ctx.T("moments.approve"), Do("approve", p.Id), UiButtonKind.Primary, icon: "ti-check"),
-                    Ui.Action(ctx.T("moments.delete"), Do("delete", p.Id), UiButtonKind.Danger, ctx.T("moments.review.deleteConfirm"), "ti-trash"),
-                    Ui.Button(ctx.T("moments.review.viewLarge"), B + "/foto/" + p.Id, UiButtonKind.Ghost, "ti-zoom-in") with { NewTab = true, Small = true, IconOnly = true }))).ToArray()));
+                var time = M.TryTaken(p.Taken, out var taken) ? taken.ToString("HH:mm", CultureInfo.InvariantCulture) : "";
+                return (UiNode?)Ui.Stack(
+                    Ui.Html(ReviewTile(ctx, p, name, time)),
+                    time.Length > 0 ? Ui.Muted(time) : null,
+                    Ui.Inline(
+                        Ui.Action(ctx.T("moments.approve"), Do("approve", p.Id), UiButtonKind.Primary, icon: "ti-check"),
+                        Ui.Action(ctx.T("moments.delete"), Do("delete", p.Id), UiButtonKind.Danger, ctx.T("moments.review.deleteConfirm"), "ti-trash"),
+                        Ui.Html("<button type=\"button\" class=\"btn btn-sm btn-ghost btn-icon\" data-mo-lb-open=\"" + p.Id + "\" title=\"" + M.H(ctx.T("moments.review.viewLarge"))
+                            + "\" aria-label=\"" + M.H(ctx.T("moments.review.viewLarge")) + "\"><i class=\"ti ti-zoom-in\" aria-hidden=\"true\"></i></button>")));
+            }).ToArray()));
+
+    /// <summary>
+    /// A waiting photo or video in the review grid: the square picture is a link that opens it LARGE on the page (<see cref="ReviewLightbox"/>) —
+    /// the picture, or the video in a player. It used to be a picture that did nothing and a small zoom button that opened the guests' page in
+    /// another tab, so a video could not be watched before approving it. Without the script the link still opens the guests' page.
+    /// </summary>
+    internal static string ReviewTile(IPluginContext ctx, Photo p, string guest, string time)
+    {
+        var label = ctx.T("moments.review.viewLarge");
+        var sb = new StringBuilder("<a class=\"mo-rv\" href=\"").Append(B).Append("/foto/").Append(p.Id).Append("\" target=\"_blank\" rel=\"noopener\" data-mo-lb=\"").Append(p.Id)
+            .Append("\" data-kind=\"").Append(p.IsVideo ? "video" : "photo").Append("\" data-large=\"").Append(B).Append("/bild/").Append(p.Id).Append("/v\"");
+        if (p.IsVideo) sb.Append(" data-video=\"").Append(B).Append("/video/").Append(p.Id).Append('"');
+        sb.Append(" data-name=\"").Append(M.H(guest)).Append("\" data-time=\"").Append(M.H(time)).Append("\" title=\"").Append(M.H(label))
+            .Append("\" aria-label=\"").Append(M.H(label + ": " + p.FileName)).Append("\"><img src=\"").Append(Thumb(p.Id)).Append("\" alt=\"").Append(M.H(p.FileName))
+            .Append("\" loading=\"lazy\" width=\"140\" height=\"140\">");
+        if (p.IsVideo) sb.Append("<span class=\"mo-rv-play\" aria-hidden=\"true\"><i class=\"ti ti-player-play-filled\"></i></span>");
+        return sb.Append("</a>").ToString();
+    }
+
+    /// <summary>
+    /// The large view of the review page: one dialog over the whole window with the picture or a playing video, the guest and the time, arrows
+    /// (and the arrow keys, and a swipe on a phone) through every waiting item, and Approve / Delete for the one shown. Those two send the
+    /// tile's OWN form in the background (same fields, same antiforgery token, same handler) and go on to the next item, so a whole party can
+    /// be looked through in one go; closing after a change reloads the page for the counts. A dialog in the top layer, so MatUi's delete
+    /// question (a dialog too) opens above it. Dark on purpose in both schemes — it shows pictures.
+    /// </summary>
+    internal static string ReviewLightbox(IPluginContext ctx) =>
+        "<div data-mo-lb-root hidden data-title=\"" + M.H(ctx.T("moments.review.viewLarge")) + "\" data-approve=\"" + M.H(ctx.T("moments.approve"))
+        + "\" data-delete=\"" + M.H(ctx.T("moments.delete")) + "\" data-confirm=\"" + M.H(ctx.T("moments.review.deleteConfirm"))
+        + "\" data-close=\"" + M.H(ctx.T("moments.review.close")) + "\" data-prev=\"" + M.H(ctx.T("moments.photo.prev")) + "\" data-next=\"" + M.H(ctx.T("moments.photo.next"))
+        + "\" data-fail=\"" + M.H(ctx.T("moments.review.actionFailed")) + "\"></div>" + LightboxAssets;
+
+    private const string LightboxAssets = """
+<style>
+.mo-rv{position:relative;display:block;width:140px;height:140px;border-radius:6px;overflow:hidden;cursor:zoom-in;flex:none}
+.mo-rv img{display:block;width:140px;height:140px;max-width:none;object-fit:cover}
+.mo-rv-play{position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-size:36px;background:rgba(0,0,0,.18);pointer-events:none}
+.mo-rv-play i{filter:drop-shadow(0 1px 3px rgba(0,0,0,.6))}
+.mo-rv:hover img{filter:brightness(.92)}
+.mo-rv:focus-visible{outline:2px solid var(--mat-accent,#2563eb);outline-offset:2px}
+dialog.mo-lb{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;border-radius:0;background:rgba(12,12,14,.96);color:#fff;overflow:hidden}
+dialog.mo-lb[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+dialog.mo-lb::backdrop{background:rgba(0,0,0,.7)}
+.mo-lb-top{display:flex;align-items:center;gap:12px;padding:10px 12px 10px 18px;font-size:14px}
+.mo-lb-meta{flex:1;min-width:0;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mo-lb-x,.mo-lb-nav{border:0;color:#fff;cursor:pointer;display:grid;place-items:center;padding:0}
+.mo-lb-x{width:40px;height:40px;border-radius:50%;background:none;font-size:24px}
+.mo-lb-x:hover{background:rgba(255,255,255,.12)}
+.mo-lb-stage{position:relative;min-height:0;display:grid;place-items:center;padding:0 64px}
+.mo-lb-media{width:100%;height:100%;min-height:0;display:flex;align-items:center;justify-content:center}
+.mo-lb-media img,.mo-lb-media video{display:block;width:auto;height:auto;max-width:100%;max-height:100%;object-fit:contain;background:#000}
+.mo-lb-nav{position:absolute;top:50%;transform:translateY(-50%);width:46px;height:46px;border-radius:50%;background:rgba(255,255,255,.12);font-size:24px}
+.mo-lb-nav:hover{background:rgba(255,255,255,.24)}
+.mo-lb-nav[disabled]{opacity:.2;cursor:default}
+.mo-lb-nav.prev{left:10px}.mo-lb-nav.next{right:10px}
+.mo-lb-foot{display:flex;justify-content:center;gap:10px;padding:12px 14px calc(12px + env(safe-area-inset-bottom,0px))}
+dialog.mo-lb.busy .mo-lb-foot .btn{opacity:.5;pointer-events:none}
+@media (max-width:600px){.mo-lb-stage{padding:0}.mo-lb-nav{background:rgba(0,0,0,.45)}}
+</style>
+<script>(function(){var root=document.querySelector('[data-mo-lb-root]');if(!root||root.getAttribute('data-on'))return;root.setAttribute('data-on','1');
+function T(k){return root.getAttribute('data-'+k)||'';}
+function el(tag,cls,html){var e=document.createElement(tag);if(cls)e.className=cls;if(html)e.innerHTML=html;return e;}
+var d=el('dialog','mo-lb'),top=el('div','mo-lb-top'),meta=el('span','mo-lb-meta'),x=el('button','mo-lb-x','<i class="ti ti-x" aria-hidden="true"></i>'),
+stage=el('div','mo-lb-stage'),media=el('div','mo-lb-media'),pv=el('button','mo-lb-nav prev','<i class="ti ti-chevron-left" aria-hidden="true"></i>'),
+nx=el('button','mo-lb-nav next','<i class="ti ti-chevron-right" aria-hidden="true"></i>'),foot=el('div','mo-lb-foot'),
+ok=el('button','btn','<i class="ti ti-check" aria-hidden="true"></i> '),del=el('button','btn btn-danger','<i class="ti ti-trash" aria-hidden="true"></i> ');
+[x,pv,nx,ok,del].forEach(function(b){b.type='button';});
+d.setAttribute('aria-label',T('title'));x.setAttribute('aria-label',T('close'));x.title=T('close');pv.setAttribute('aria-label',T('prev'));nx.setAttribute('aria-label',T('next'));
+ok.appendChild(document.createTextNode(T('approve')));del.appendChild(document.createTextNode(T('delete')));
+top.appendChild(meta);top.appendChild(x);stage.appendChild(pv);stage.appendChild(media);stage.appendChild(nx);foot.appendChild(ok);foot.appendChild(del);
+d.appendChild(top);d.appendChild(stage);d.appendChild(foot);document.body.appendChild(d);
+var cur=null,dirty=false;
+function items(){return Array.prototype.slice.call(document.querySelectorAll('[data-mo-lb]'));}
+function stop(){var v=media.querySelector('video');if(v){try{v.pause();v.removeAttribute('src');v.load();}catch(e){}}media.textContent='';}
+function show(i){var list=items();if(!list.length){d.close();return;}i=Math.max(0,Math.min(i,list.length-1));cur=list[i];stop();
+var a=cur.getAttribute.bind(cur),m;
+if(a('data-kind')==='video'){m=document.createElement('video');m.controls=true;m.playsInline=true;m.setAttribute('playsinline','');m.preload='metadata';m.poster=a('data-large');m.src=a('data-video');m.autoplay=true;}
+else{m=document.createElement('img');m.src=a('data-large');m.alt=cur.querySelector('img')?cur.querySelector('img').alt:'';}
+media.appendChild(m);
+meta.textContent=(i+1)+' / '+list.length+(a('data-name')?' · '+a('data-name'):'')+(a('data-time')?' · '+a('data-time'):'');
+pv.disabled=i===0;nx.disabled=i===list.length-1;}
+function idx(){return items().indexOf(cur);}
+function open(id){var list=items();for(var i=0;i<list.length;i++)if(list[i].getAttribute('data-mo-lb')===id){if(!d.open)d.showModal();show(i);return;}}
+function form(act,id){var fs=document.querySelectorAll('form');for(var k=0;k<fs.length;k++){var f=fs[k],a=f.querySelector('input[name=action]'),n=f.querySelector('input[name=id]');
+if(a&&n&&a.value===act&&n.value===id&&!d.contains(f))return f;}return null;}
+function send(act){if(!cur)return;var id=cur.getAttribute('data-mo-lb'),f=form(act,id);if(!f)return;d.classList.add('busy');
+fetch(location.href,{method:'POST',body:new FormData(f),credentials:'same-origin'}).then(function(r){if(!r.ok)throw 0;dirty=true;
+var i=idx(),cell=cur.closest('.ui-stack')||cur;cell.parentNode.removeChild(cell);cur=null;
+if(!items().length){d.close();return;}show(i);}).catch(function(){var msg=T('fail');if(window.MatDialog)MatDialog.alert(msg);}).then(function(){d.classList.remove('busy');});}
+ok.addEventListener('click',function(){send('approve');});
+del.addEventListener('click',function(){if(!window.MatDialog)return;var v=media.querySelector('video');if(v)v.pause();
+MatDialog.confirm(T('confirm'),{danger:true}).then(function(y){if(y)send('delete');});});
+pv.addEventListener('click',function(){show(idx()-1);});nx.addEventListener('click',function(){show(idx()+1);});
+x.addEventListener('click',function(){d.close();});
+stage.addEventListener('click',function(e){if(e.target===stage||e.target===media)d.close();});
+d.addEventListener('keydown',function(e){if(e.target&&e.target.tagName==='VIDEO')return;if(e.key==='ArrowLeft'){e.preventDefault();show(idx()-1);}else if(e.key==='ArrowRight'){e.preventDefault();show(idx()+1);}});
+var sx=null;stage.addEventListener('touchstart',function(e){sx=e.touches.length===1?e.touches[0].clientX:null;},{passive:true});
+stage.addEventListener('touchend',function(e){if(sx===null)return;var dx=e.changedTouches[0].clientX-sx;sx=null;if(Math.abs(dx)>60)show(idx()+(dx<0?1:-1));});
+d.addEventListener('close',function(){stop();cur=null;if(dirty)location.reload();});
+document.addEventListener('click',function(e){if(e.defaultPrevented||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
+var t=e.target.closest&&e.target.closest('[data-mo-lb],[data-mo-lb-open]');if(!t||d.contains(t))return;e.preventDefault();
+open(t.getAttribute('data-mo-lb')||t.getAttribute('data-mo-lb-open'));});})();</script>
+""";
 
     // ---- photos -------------------------------------------------------------------------------------------------
 

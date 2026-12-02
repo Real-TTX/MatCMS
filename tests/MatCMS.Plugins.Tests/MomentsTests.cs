@@ -945,6 +945,69 @@ public class MomentsTests : IClassFixture<MomentsApp>
         Assert.False(foreign["ok"]!.GetValue<bool>());
     }
 
+    /// <summary>1.13 — IMG_9789.mov came from an iPhone without a poster: the back office showed the placeholder (a play sign) as a picture that did
+    /// nothing. Now it plays the film there, and the hosts take a frame as the poster, which replaces the placeholder everywhere.</summary>
+    [Fact]
+    public async Task The_back_office_plays_a_video_and_gives_one_without_a_poster_a_picture_of_it()
+    {
+        var admin = await _app.AdminAsync();
+        await PostFormAsync(admin, "/admin/p/moments/_settings?group=moments.set.groupFiles", new Dictionary<string, string>
+        {
+            ["action"] = "save-settings", ["s_guestUpload"] = "true", ["s_maxUploadMb"] = "25", ["s_videos"] = "true", ["s_maxVideoMb"] = "500", ["s_downloads"] = "original",
+            ["s_uploadTags.count"] = "0", ["s_uploadTagsLabel"] = ""
+        });
+        var (_, code) = await GuestAsync("iPhone Familie", "Ivo");
+        var guest = await SignedInAsync(code);
+        Assert.True((await UploadVideoAsync(guest, Film(2000), "IMG_9789.mov"))["ok"]!.GetValue<bool>());
+        var id = LastPhoto();
+        var placeholder = await guest.GetAsync($"/moments/bild/{id}/t");
+        Assert.Equal("image/svg+xml", placeholder.Content.Headers.ContentType?.MediaType);
+        Assert.True(placeholder.Headers.CacheControl?.NoCache);   // a poster may come later — the placeholder is not kept
+
+        // the back office: a real player, the note that the picture is missing, the button that takes one
+        var page = await admin.GetStringAsync("/admin/p/moments/photos/" + id);
+        Assert.Contains("<video controls playsinline", page);
+        Assert.Contains("src=\"/moments/video/" + id + "\"", page);
+        Assert.Contains("data-mo-poster-take", page);
+        Assert.Contains("data-mo-poster-state", page);
+        Assert.True(page.Contains("no preview picture") || page.Contains("fehlt das Vorschaubild"));
+
+        async Task<HttpResponseMessage> Poster(byte[]? picture)
+        {
+            var token = AppFactory.Token(await admin.GetStringAsync("/admin/p/moments/photos/" + id))!;
+            using var form = new MultipartFormDataContent { { new StringContent(token), "__RequestVerificationToken" }, { new StringContent("poster"), "action" },
+                { new StringContent("2160"), "w" }, { new StringContent("3840"), "h" } };
+            if (picture is not null) { form.Add(new ByteArrayContent(picture), "view", "poster.jpg"); form.Add(new ByteArrayContent(picture), "thumb", "poster-t.jpg"); }
+            return await admin.PostAsync("/admin/p/moments/photos/" + id, form);
+        }
+
+        // nothing that is a picture: refused, nothing changed
+        Assert.Equal(HttpStatusCode.Redirect, (await Poster(Encoding.ASCII.GetBytes("no picture"))).StatusCode);
+        Assert.Equal("", _app.Db(db => db.Database.SqlQueryRaw<string>("select view as Value from p_moments_photos where id = {0}", id).AsEnumerable().Single()));
+
+        // a frame: stored as view + tile, with the film's size, served to the guests instead of the placeholder
+        Assert.Equal(HttpStatusCode.Redirect, (await Poster(Jpeg(gps: false))).StatusCode);
+        var view = _app.Db(db => db.Database.SqlQueryRaw<string>("select view as Value from p_moments_photos where id = {0}", id).AsEnumerable().Single());
+        Assert.StartsWith("p/", view);
+        Assert.Equal(3840, _app.Db(db => db.Database.SqlQueryRaw<int>("select height as Value from p_moments_photos where id = {0}", id).AsEnumerable().Single()));
+        Assert.Equal("image/jpeg", (await guest.GetAsync($"/moments/bild/{id}/t")).Content.Headers.ContentType?.MediaType);
+        Assert.Equal("image/jpeg", (await guest.GetAsync($"/moments/bild/{id}/v")).Content.Headers.ContentType?.MediaType);
+        var after = await admin.GetStringAsync("/admin/p/moments/photos/" + id);
+        Assert.DoesNotContain("no preview picture", after);
+        Assert.Contains("/v?r=" + Path.GetFileNameWithoutExtension(view), after);
+
+        // a second frame replaces the first under a fresh name; the old files are gone
+        Assert.Equal(HttpStatusCode.Redirect, (await Poster(Jpeg(gps: false))).StatusCode);
+        var second = _app.Db(db => db.Database.SqlQueryRaw<string>("select view as Value from p_moments_photos where id = {0}", id).AsEnumerable().Single());
+        Assert.NotEqual(view, second);
+        Assert.Equal(HttpStatusCode.OK, (await guest.GetAsync($"/moments/bild/{id}/v")).StatusCode);
+
+        // a guest cannot do this (the back office is the admin's)
+        var refused = await guest.PostAsync("/admin/p/moments/photos/" + id, new FormUrlEncodedContent(new Dictionary<string, string> { ["action"] = "poster" }));
+        Assert.NotEqual(HttpStatusCode.OK, refused.StatusCode);
+        Assert.Equal(second, _app.Db(db => db.Database.SqlQueryRaw<string>("select view as Value from p_moments_photos where id = {0}", id).AsEnumerable().Single()));
+    }
+
     private static async Task UploadTaggedAsync(HttpClient c, string tag)
     {
         var page = await c.GetStringAsync("/moments/hochladen");

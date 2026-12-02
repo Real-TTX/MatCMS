@@ -169,21 +169,8 @@ public static class MomentsVideo
             }
 
             // the poster: what the browser drew (only a picture the server recognises), else none
-            async Task<string> Poster(string field, string suffix, long max)
-            {
-                if (r.File(field) is not { Length: > 0 } f || f.Length > max) return "";
-                using var ms = new MemoryStream();
-                using (var fs = f.OpenRead()) await fs.CopyToAsync(ms, ct);
-                var bytes = ms.ToArray();
-                var e = MomentsImage.Sniff(bytes);
-                if (e.Length == 0) return "";
-                var name = "p/" + key + suffix + e;
-                ms.Position = 0;
-                await ctx.Files.SaveAsync(name, ms, ct);
-                return name;
-            }
-            var view = await Poster("view", "-v", MomentsUpload.MaxView);
-            var thumb = await Poster("thumb", "-t", MomentsUpload.MaxThumb);
+            var view = await SavePosterAsync(ctx, "view", key + "-v", MomentsUpload.MaxView, ct);
+            var thumb = await SavePosterAsync(ctx, "thumb", key + "-t", MomentsUpload.MaxThumb, ct);
 
             int.TryParse(r.F("w"), NumberStyles.None, CultureInfo.InvariantCulture, out var w);
             int.TryParse(r.F("h"), NumberStyles.None, CultureInfo.InvariantCulture, out var h);
@@ -210,6 +197,46 @@ public static class MomentsVideo
     }
 
     private static JsonObject Error(string text) => new() { ["ok"] = false, ["error"] = text };
+
+    /// <summary>A poster the browser drew, stored as <c>p/{name}{ext}</c> — only a picture the server recognises (the type from the bytes); "" when
+    /// none came or it is not one.</summary>
+    internal static async Task<string> SavePosterAsync(IPluginContext ctx, string field, string name, long max, CancellationToken ct)
+    {
+        if (ctx.Request.File(field) is not { Length: > 0 } f || f.Length > max) return "";
+        using var ms = new MemoryStream();
+        using (var fs = f.OpenRead()) await fs.CopyToAsync(ms, ct);
+        var e = MomentsImage.Sniff(ms.ToArray());
+        if (e.Length == 0) return "";
+        ms.Position = 0;
+        var file = "p/" + name + e;
+        await ctx.Files.SaveAsync(file, ms, ct);
+        return file;
+    }
+
+    /// <summary>1.13: a poster drawn later — by the hosts' browser on the back office's player — for a video whose guest's browser could not draw one
+    /// (an iPhone's Safari, IMG_9789.mov at Nadine &amp; Christian) or whose picture is a bad moment. Replaces the old poster under a fresh name, so
+    /// no cache keeps the old one. False when no picture came.</summary>
+    public static async Task<bool> SetPosterAsync(IPluginContext ctx, MomentsStore store, Photo p, CancellationToken ct)
+    {
+        if (!p.IsVideo) return false;
+        var key = Guid.NewGuid().ToString("N");
+        var view = await SavePosterAsync(ctx, "view", key + "-v", MomentsUpload.MaxView, ct);
+        var thumb = await SavePosterAsync(ctx, "thumb", key + "-t", MomentsUpload.MaxThumb, ct);
+        if (view.Length == 0 || thumb.Length == 0)
+        {
+            if (view.Length > 0) await ctx.Files.DeleteAsync(view, ct);
+            if (thumb.Length > 0) await ctx.Files.DeleteAsync(thumb, ct);
+            return false;
+        }
+        int.TryParse(ctx.Request.F("w"), NumberStyles.None, CultureInfo.InvariantCulture, out var w);
+        int.TryParse(ctx.Request.F("h"), NumberStyles.None, CultureInfo.InvariantCulture, out var h);
+        var change = new Dictionary<string, object?> { ["view"] = view, ["thumb"] = thumb };
+        if (w > 0 && h > 0) { change["width"] = Math.Clamp(w, 0, 20000); change["height"] = Math.Clamp(h, 0, 20000); }
+        await store.Photos.UpdateAsync(p.Id, change, ct);
+        foreach (var old in new[] { p.View, p.Thumb })
+            if (old.StartsWith("p/", StringComparison.Ordinal)) await ctx.Files.DeleteAsync(old, ct);
+        return true;
+    }
 
     private static async Task DropAsync(IPluginFiles files, MomentsStore store, long rowId, string id, int parts, CancellationToken ct)
     {

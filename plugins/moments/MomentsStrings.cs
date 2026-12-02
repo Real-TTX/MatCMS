@@ -243,6 +243,13 @@ internal static class MomentsStrings
         // ---- videos (1.8) ----
         ("moments.video", "Video", "Video"),
         ("moments.video.open", "Video öffnen", "Open the video"),
+        ("moments.video.posterTake", "Dieses Bild als Vorschaubild", "Use this frame as the preview picture"),
+        ("moments.video.posterHint", "Video an die gewünschte Stelle spulen, dann übernehmen.", "Move the video to the moment you want, then take it."),
+        ("moments.video.posterMissing", "Für dieses Video fehlt das Vorschaubild – der Browser des Gastes konnte beim Hochladen keines zeichnen. Bis dahin sehen alle einen Platzhalter.",
+            "This video has no preview picture – the guest's browser could not draw one when uploading. Until then everyone sees a placeholder."),
+        ("moments.video.posterBusy", "Vorschaubild wird gespeichert …", "Saving the preview picture …"),
+        ("moments.video.posterSaved", "Vorschaubild gespeichert.", "Preview picture saved."),
+        ("moments.video.posterFailed", "Das Vorschaubild konnte nicht gezeichnet werden – bitte das Video kurz abspielen und noch einmal versuchen.", "The preview picture could not be drawn – please play the video briefly and try again."),
         ("moments.video.off", "Videos sind hier ausgeschaltet.", "Videos are switched off here."),
         ("moments.video.format", "„{0}“ ist kein Video, das wir annehmen können (MP4, MOV oder WebM).", "“{0}” is not a video we can accept (MP4, MOV or WebM)."),
         ("moments.video.tooBig", "„{0}“ ist zu groß – höchstens {1} pro Video.", "“{0}” is too large – at most {1} per video."),

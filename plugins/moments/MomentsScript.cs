@@ -7,6 +7,9 @@ public static class MomentsScript
     /// Picks → a tile at once, then per photo (one after the other, so a phone never holds forty decoded pictures): decode with the photo's own
     /// orientation, draw the 2048 px view and the 640 px tile into a canvas, show the tile, send original + view + tile with a progress bar. A photo the
     /// browser cannot decode goes as it is when the server can take it (JPEG/PNG/WebP), else the tile says why.
+    /// <para>A video's poster (1.13): the player is put into the page off-screen with muted/playsinline as ATTRIBUTES, and nudged with play() when the
+    /// seek does not come — an iPhone's Safari loads no frame of a detached video that never played (IMG_9789.mov came without a poster). The frame is
+    /// drawn once it is presented (requestVideoFrameCallback, else a short wait). What still fails, the hosts heal in the back office.</para>
     /// </summary>
     public const string Upload = """
 <script>(function(){var f=document.querySelector('form[data-mo-up]');if(!f||f.dataset.ready)return;f.dataset.ready='1';
@@ -25,11 +28,20 @@ window.addEventListener('beforeunload',function(e){if(busy||queue.length){e.prev
 function fail(it,msg){bad++;it.tile.classList.add('bad');var m=document.createElement('span');m.className='mo-up-err';m.textContent=msg;it.tile.appendChild(m);
 var li=document.createElement('li');li.textContent=(it.file.name&&msg.indexOf(it.file.name)<0?it.file.name+': ':'')+msg;errs.appendChild(li);busy=false;next();}
 function isVideo(file){return /^video\//.test(file.type||'')||/\.(mp4|mov|m4v|webm|qt)$/i.test(file.name||'');}
-function poster(file){return new Promise(function(res){var u=URL.createObjectURL(file),v=document.createElement('video'),done=false;v.muted=true;v.playsInline=true;v.preload='auto';
-function end(r){if(done)return;done=true;clearTimeout(t);URL.revokeObjectURL(u);res(r);}var t=setTimeout(function(){end({dur:v.duration||0});},12000);
-v.onerror=function(){end({});};v.onloadedmetadata=function(){var d=v.duration||0;try{v.currentTime=Math.min(1,d/3||0);}catch(e){end({dur:d});}};
-v.onseeked=function(){var w=v.videoWidth,h=v.videoHeight,d=v.duration||0;if(!w||!h){end({dur:d});return;}var o={src:v,w:w,h:h,close:function(){}};
-scale(o,2048,0.86).then(function(view){return scale(o,640,0.8).then(function(th){end({view:view,thumb:th,w:w,h:h,dur:d});});},function(){end({dur:d});});};v.src=u;});}
+function poster(file){return new Promise(function(res){var u=URL.createObjectURL(file),v=document.createElement('video'),done=false,drawn=false,k=0;
+v.muted=true;v.defaultMuted=true;v.setAttribute('muted','');v.playsInline=true;v.setAttribute('playsinline','');v.setAttribute('webkit-playsinline','');v.preload='auto';
+v.style.cssText='position:fixed;left:-10000px;top:0;width:4px;height:4px;opacity:0;pointer-events:none';
+function end(r){if(done)return;done=true;clearTimeout(t);clearTimeout(k);try{v.pause();v.removeAttribute('src');v.load();}catch(e){}if(v.parentNode)v.parentNode.removeChild(v);URL.revokeObjectURL(u);res(r);}
+var t=setTimeout(function(){end({dur:v.duration||0});},15000);
+function at(){var d=v.duration||0;return Math.min(1,d/3||0);}
+function draw(){if(drawn)return;drawn=true;var w=v.videoWidth,h=v.videoHeight,d=v.duration||0;if(!w||!h){end({dur:d});return;}var o={src:v,w:w,h:h,close:function(){}};
+scale(o,2048,0.86).then(function(view){return scale(o,640,0.8).then(function(th){end({view:view,thumb:th,w:w,h:h,dur:d});});},function(){end({dur:d});});}
+function frame(){if(v.requestVideoFrameCallback){var f=false;v.requestVideoFrameCallback(function(){f=true;draw();});setTimeout(function(){if(!f)draw();},500);}else setTimeout(draw,200);}
+v.onerror=function(){end({});};
+v.onloadedmetadata=function(){try{v.currentTime=at();}catch(e){}
+k=setTimeout(function(){var p;try{p=v.play();}catch(e){}if(p&&p.then)p.then(function(){v.pause();try{v.currentTime=at();}catch(e){frame();}},frame);else frame();},2500);};
+v.onseeked=function(){clearTimeout(k);frame();};
+document.body.appendChild(v);v.src=u;try{v.load();}catch(e){}});}
 function post(fd,prog){return new Promise(function(res){var x=new XMLHttpRequest();x.open('POST',f.getAttribute('action'));if(prog)x.upload.onprogress=prog;
 x.onload=function(){var r={};try{r=JSON.parse(x.responseText);}catch(e){r={ok:false,error:x.status===413?w('tooBig'):w('error'),retry:x.status>=500};}res(r);};x.onerror=function(){res({ok:false,error:w('offline'),retry:true});};x.send(fd);});}
 function base(a){var fd=new FormData(),tok=f.querySelector('input[name=__RequestVerificationToken]');if(tok)fd.append(tok.name,tok.value);fd.append('action',a);fd.append('ajax','1');return fd;}

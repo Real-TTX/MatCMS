@@ -132,7 +132,9 @@ public static class UiRenderer
                     _sb.Append("<img src=\"").Append(E(SafeUrl(im.Src))).Append("\" alt=\"").Append(E(im.Alt)).Append("\" loading=\"lazy\"");
                     if (im.Size > 0)
                         _sb.Append(" width=\"").Append(im.Size).Append("\" height=\"").Append(im.Size)
-                           .Append("\" style=\"object-fit:cover;border-radius:6px;vertical-align:middle;flex:none;min-width:").Append(im.Size).Append("px;max-width:none\"");
+                           // the height as a style too: site.css's img { height: auto } outweighs the attribute, so a portrait picture stood taller than the
+                           // square UiImg.Size promises (Moments' review grid had pictures of every height)
+                           .Append("\" style=\"object-fit:cover;border-radius:6px;vertical-align:middle;flex:none;min-width:").Append(im.Size).Append("px;max-width:none;height:").Append(im.Size).Append("px\"");
                     else _sb.Append(" style=\"max-width:100%\"");
                     _sb.Append(" />"); break;
                 }

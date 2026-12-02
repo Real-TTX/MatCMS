@@ -387,6 +387,42 @@ public class MomentsTests : IClassFixture<MomentsApp>
     }
 
     [Fact]
+    public async Task The_review_groups_the_waiting_photos_by_guest_with_small_pictures_and_releases_one_guest_at_once()
+    {
+        var (_, manyCode) = await GuestAsync("Familie Vielfoto", "Vera, Viktor");
+        var (_, oneCode) = await GuestAsync("Einzelfoto", "Ella");
+        var many = await SignedInAsync(manyCode);
+        var one = await SignedInAsync(oneCode);
+        await UploadAsync(many, Jpeg(), "A.jpg"); var a1 = LastPhoto();
+        await UploadAsync(one, Jpeg(), "B.jpg"); var b1 = LastPhoto();
+        await UploadAsync(many, Jpeg(), "C.jpg"); var a2 = LastPhoto();
+
+        var admin = await _app.AdminAsync();
+        var review = Text(await admin.GetStringAsync("/admin/p/moments/review"));
+        // one card per guest, the guest with more photos first, its photos together although B was uploaded between them
+        var manyHead = review.IndexOf("<h2>Familie Vielfoto · 2 ", StringComparison.Ordinal);   // "Fotos" / "photos" by the admin's language
+        var oneHead = review.IndexOf("<h2>Einzelfoto · 1 ", StringComparison.Ordinal);
+        Assert.True(manyHead >= 0 && oneHead > manyHead, "groups missing or out of order: " + string.Join(" | ", System.Text.RegularExpressions.Regex.Matches(review, "<h2[^>]*>.*?</h2>").Select(m => m.Value)));
+        var manyCard = review[manyHead..oneHead];
+        Assert.Contains("/moments/bild/" + a1 + "/t", manyCard);
+        Assert.Contains("/moments/bild/" + a2 + "/t", manyCard);
+        Assert.DoesNotContain("/moments/bild/" + b1 + "/t", manyCard);
+        // small square pictures, not the card's full width
+        Assert.Matches("<img src=\"/moments/bild/" + a1 + "/t\"[^>]*width=\"140\"", review);
+
+        // "Alle 2 freigeben" releases exactly that guest's photos
+        var res = await PostFormAsync(admin, "/admin/p/moments/review", new Dictionary<string, string> { ["action"] = "approveguest", ["guest"] = GuestOf(a1).ToString() });
+        Assert.Equal(HttpStatusCode.Redirect, res.StatusCode);
+        Assert.Equal("approved", StatusOf(a1));
+        Assert.Equal("approved", StatusOf(a2));
+        Assert.Equal("pending", StatusOf(b1));
+        Assert.DoesNotContain("Familie Vielfoto · ", Text(await admin.GetStringAsync("/admin/p/moments/review")));
+    }
+
+    private long GuestOf(long photo) => _app.Db(db => db.Database.SqlQueryRaw<long>("select guest_id as Value from p_moments_photos where id = {0}", photo).AsEnumerable().Single());
+    private string StatusOf(long photo) => _app.Db(db => db.Database.SqlQueryRaw<string>("select status as Value from p_moments_photos where id = {0}", photo).AsEnumerable().Single());
+
+    [Fact]
     public async Task The_original_loses_its_location_and_keeps_its_date()
     {
         var (_, code) = await GuestAsync("Ramona & Reiner", "Ramona, Reiner");

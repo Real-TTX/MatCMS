@@ -84,6 +84,14 @@ public static class MomentsAdmin
             foreach (var x in pending) await store.SetStatusAsync(x, MomentsStore.Approved, ct);
             return PluginResult.Redirect(back, M.Count(ctx, pending.Count, "moments.flash.approvedCount."));
         }
+        // One guest's (household's) waiting photos at once — the review page is grouped by guest. Only what is still waiting:
+        // a photo the couple hid meanwhile stays hidden.
+        if (ctx.Request.Action == "approveguest" && long.TryParse(ctx.Request.F("guest"), NumberStyles.None, CultureInfo.InvariantCulture, out var guestId))
+        {
+            var theirs = (await store.PhotosAsync(MomentsStore.Pending, ct)).Where(x => x.GuestId == guestId).ToList();
+            foreach (var x in theirs) await store.SetStatusAsync(x, MomentsStore.Approved, ct);
+            return PluginResult.Redirect(back, M.Count(ctx, theirs.Count, "moments.flash.approvedCount."));
+        }
         if (!long.TryParse(ctx.Request.F("id"), out var id) || await store.PhotoAsync(id, ct) is not Photo p) return null;
         switch (ctx.Request.Action)
         {
@@ -121,7 +129,7 @@ public static class MomentsAdmin
                 Ui.Stat(ctx.T("moments.admin.signedIn"), ctx.T("moments.admin.xOfY", M.N(signedIn), M.N(guests.Count)), M.Count(ctx, guests.Sum(g => g.PeopleList.Count), "moments.count.person."), href: Root + "guests"),
                 Ui.Stat(ctx.T("moments.comments"), M.N(comments.Count(c => c.Visible)), M.Count(ctx, hearts, "moments.count.heart."), href: Root + "comments")),
             pending.Count == 0 ? null : Ui.Card(ctx.T("moments.admin.waiting"),
-                Ui.Grid(150, pending.Take(8).Select(p => (UiNode?)Ui.Stack(Ui.Img(Thumb(p.Id), p.FileName, 0), Ui.Muted(MomentsPublic.AuthorName(ctx, p.GuestId, byGuest)))).ToArray()),
+                Ui.Grid(110, pending.Take(12).Select(p => (UiNode?)Ui.Stack(Ui.Img(Thumb(p.Id), p.FileName) with { Size = 96 }, Ui.Muted(MomentsPublic.AuthorName(ctx, p.GuestId, byGuest)))).ToArray()),
                 Ui.Inline(Ui.Button(M.Count(ctx, pending.Count, "moments.admin.reviewAll."), Root + "review", UiButtonKind.Primary, "ti-checks"))),
             comments.Count == 0 ? null : Ui.Card(ctx.T("moments.admin.latestComments"),
                 Ui.Table(new[] { Ui.Column(ctx.T("moments.col.from")), Ui.Column(ctx.T("moments.comment")), NotOnPhone(Ui.Column(ctx.T("moments.col.when"))) },
@@ -143,16 +151,30 @@ public static class MomentsAdmin
                 pending.Count > 1 ? Act(ctx.T("moments.review.approveAll", M.N(pending.Count)), new Dictionary<string, string> { ["action"] = "approveall" }, UiButtonKind.Primary, ctx.T("moments.review.approveAllConfirm"), "ti-checks") : null),
             pending.Count == 0
                 ? Ui.Empty(ctx.T("moments.review.nothing"))
-                : Ui.Grid(220, pending.Select(p => (UiNode?)Ui.Card(
-                    Ui.Img(Thumb(p.Id), p.FileName, 0),
-                    Ui.Text(MomentsPublic.AuthorName(ctx, p.GuestId, guests)),
-                    Ui.Muted(M.Taken(ctx, p.Taken) + " · " + ctx.T("moments.review.uploaded", M.Ago(ctx, p.Created))),
-                    Ui.Inline(
-                        Act(ctx.T("moments.approve"), Do("approve", p.Id), UiButtonKind.Primary, icon: "ti-check"),
-                        Act(ctx.T("moments.delete"), Do("delete", p.Id), UiButtonKind.Danger, ctx.T("moments.review.deleteConfirm"), "ti-trash"),
-                        Ui.Button(ctx.T("moments.review.viewLarge"), B + "/foto/" + p.Id, UiButtonKind.Ghost, "ti-zoom-in") with { NewTab = true }))).ToArray())
+                : Ui.Stack(ByGuest(pending, guests, ctx).Select(g => (UiNode?)ReviewGroup(ctx, g.Name, g.GuestId, g.Photos)).ToArray())
         ), ctx.T("moments.nav.review"));
     }
+
+    /// <summary>The waiting photos one card per guest (household), the guest with the most first, then by name; inside a group in upload order.
+    /// It used to be one big card per photo in upload order — after a party a long scroll where one family's twenty pictures lay between everybody else's.</summary>
+    private static IEnumerable<(long GuestId, string Name, List<Photo> Photos)> ByGuest(List<Photo> pending, IReadOnlyDictionary<long, Guest> guests, IPluginContext ctx) =>
+        pending.GroupBy(p => p.GuestId)
+            .Select(g => (GuestId: g.Key, Name: MomentsPublic.AuthorName(ctx, g.Key, guests), Photos: g.OrderBy(p => p.Created).ToList()))
+            .OrderByDescending(g => g.Photos.Count).ThenBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase);
+
+    private static UiCard ReviewGroup(IPluginContext ctx, string name, long guestId, List<Photo> photos) =>
+        Ui.Card(name + " · " + M.Count(ctx, photos.Count, "moments.count.photo."),
+            photos.Count > 1
+                ? Ui.Inline(Act(ctx.T("moments.review.approveAll", M.N(photos.Count)), new Dictionary<string, string> { ["action"] = "approveguest", ["guest"] = M.N(guestId) }, UiButtonKind.Primary, icon: "ti-checks"))
+                : null,
+            Ui.Grid(150, photos.Select(p => (UiNode?)Ui.Stack(
+                Ui.Img(Thumb(p.Id), p.FileName) with { Size = 140 },
+                // only the time: the photos are of one party, and the full date broke into two lines under a small picture
+                M.TryTaken(p.Taken, out var taken) ? Ui.Muted(taken.ToString("HH:mm", CultureInfo.InvariantCulture)) : null,
+                Ui.Inline(
+                    Ui.Action(ctx.T("moments.approve"), Do("approve", p.Id), UiButtonKind.Primary, icon: "ti-check"),
+                    Ui.Action(ctx.T("moments.delete"), Do("delete", p.Id), UiButtonKind.Danger, ctx.T("moments.review.deleteConfirm"), "ti-trash"),
+                    Ui.Button(ctx.T("moments.review.viewLarge"), B + "/foto/" + p.Id, UiButtonKind.Ghost, "ti-zoom-in") with { NewTab = true, Small = true, IconOnly = true }))).ToArray()));
 
     // ---- photos -------------------------------------------------------------------------------------------------
 

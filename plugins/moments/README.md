@@ -61,7 +61,9 @@ Paket: `./pack-native.ps1 -Path ./moments` → `dist/moments-<version>.zip`. Lä
   (Range), eine MOV-Datei als `video/mp4` (Chrome spielt QuickTime nur unter diesem Namen). Ein Video ist eine Zeile der Fototabelle mit `kind = video` –
   Alben, Stichworte, Herzen, Kommentare und Freigabe gelten wie für Fotos. Was ein geschlossener Browser an Stücken liegen lässt, räumt ein stündlicher Job ab.
 - **Freigabe**: Fotos der Gäste sehen die anderen erst nach Freigabe (Admin → Moments → Freigabe, Zähler im Menü und Hinweis auf dem
-  Dashboard). Kommentare optional ebenfalls. Ein Gast, dessen Fotos noch warten, liest das auf der Startseite (mit Link zu „Meine Fotos“) –
+  Dashboard). Seit 1.12 eine Karte je Gast (Haushalt), der mit den meisten Fotos zuerst, darin kleine quadratische Vorschauen mit Freigeben,
+  Löschen und Groß-Ansehen als Symbol – und „Alle n freigeben“ für genau diesen Gast (vorher eine große Karte je Foto in Upload-Reihenfolge).
+  Kommentare optional ebenfalls. Ein Gast, dessen Fotos noch warten, liest das auf der Startseite (mit Link zu „Meine Fotos“) –
   sie stehen in keiner Galerieansicht. Personen und Stichworte, die nur an wartenden oder ausgeblendeten Fotos hängen, erscheinen nirgends
   (weder als Filter noch im Vorschlagsfeld), bis ein Foto mit ihnen freigegeben ist.
 - **Hochladen mit wackligem WLAN** (1.11): ein Foto, das wegen eines Netzfehlers nicht ganz hinausging, wird bis zu dreimal neu geschickt

@@ -442,7 +442,19 @@ public class MomentsTests : IClassFixture<MomentsApp>
         Assert.Contains("mo-rv-play", review);                     // a video shows that it is one
         Assert.Contains("<div data-mo-lb-root", review);
         Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(review, "<div data-mo-lb-root").Count);
-        Assert.DoesNotContain("target=\"_blank\" class=\"btn", review);   // no more zoom button off to the guests' page in another tab
+        Assert.DoesNotMatch("<a class=\"btn[^\"]*\" href=\"/moments/foto/[0-9]+\" target=\"_blank\"", review);   // no more zoom button off to the guests' page in another tab
+        // the background POST says it is one: a session that ran out then answers 401 instead of a redirect the browser follows to the
+        // sign-in page (which a fetch would read as "done" and drop the tile although nothing happened)
+        Assert.Contains("'X-Requested-With':'XMLHttpRequest'", review);
+        using var stranger = _app.App.Browser();
+        using (var expired = new HttpRequestMessage(HttpMethod.Post, "/admin/p/moments/review") { Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["action"] = "approve", ["id"] = video.ToString() }) })
+        {
+            expired.Headers.Add("X-Requested-With", "XMLHttpRequest");
+            // 401 (no session) or 400 (the antiforgery check, which runs first) — never a redirect a fetch would follow, never a success
+            var answer = (int)(await stranger.SendAsync(expired)).StatusCode;
+            Assert.True(answer is 400 or 401, "expected 400/401, got " + answer);
+        }
+        Assert.Equal("pending", StatusOf(video));
         // the large view's buttons send the tile's own forms — they must be there with action + id
         Assert.Matches("name=\"action\" value=\"approve\" /><input type=\"hidden\" name=\"id\" value=\"" + video + "\"", review);
 

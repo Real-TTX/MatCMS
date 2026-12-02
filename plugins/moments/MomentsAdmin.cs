@@ -252,7 +252,7 @@ d.setAttribute('aria-label',T('title'));x.setAttribute('aria-label',T('close'));
 ok.appendChild(document.createTextNode(T('approve')));del.appendChild(document.createTextNode(T('delete')));
 top.appendChild(meta);top.appendChild(x);stage.appendChild(pv);stage.appendChild(media);stage.appendChild(nx);foot.appendChild(ok);foot.appendChild(del);
 d.appendChild(top);d.appendChild(stage);d.appendChild(foot);document.body.appendChild(d);
-var cur=null,dirty=false;
+var cur=null,dirty=false,busy=false;
 function items(){return Array.prototype.slice.call(document.querySelectorAll('[data-mo-lb]'));}
 function stop(){var v=media.querySelector('video');if(v){try{v.pause();v.removeAttribute('src');v.load();}catch(e){}}media.textContent='';}
 function show(i){var list=items();if(!list.length){d.close();return;}i=Math.max(0,Math.min(i,list.length-1));cur=list[i];stop();
@@ -263,22 +263,33 @@ media.appendChild(m);
 meta.textContent=(i+1)+' / '+list.length+(a('data-name')?' · '+a('data-name'):'')+(a('data-time')?' · '+a('data-time'):'');
 pv.disabled=i===0;nx.disabled=i===list.length-1;}
 function idx(){return items().indexOf(cur);}
-function open(id){var list=items();for(var i=0;i<list.length;i++)if(list[i].getAttribute('data-mo-lb')===id){if(!d.open)d.showModal();show(i);return;}}
+function go(k){if(!busy&&cur)show(idx()+k);}
+function shut(){if(!busy)d.close();}
+function open(id){if(busy)return;var list=items();for(var i=0;i<list.length;i++)if(list[i].getAttribute('data-mo-lb')===id){if(!d.open)d.showModal();show(i);return;}}
 function form(act,id){var fs=document.querySelectorAll('form');for(var k=0;k<fs.length;k++){var f=fs[k],a=f.querySelector('input[name=action]'),n=f.querySelector('input[name=id]');
 if(a&&n&&a.value===act&&n.value===id&&!d.contains(f))return f;}return null;}
-function send(act){if(!cur)return;var id=cur.getAttribute('data-mo-lb'),f=form(act,id);if(!f)return;d.classList.add('busy');
-fetch(location.href,{method:'POST',body:new FormData(f),credentials:'same-origin'}).then(function(r){if(!r.ok)throw 0;dirty=true;
-var i=idx(),cell=cur.closest('.ui-stack')||cur;cell.parentNode.removeChild(cell);cur=null;
-if(!items().length){d.close();return;}show(i);}).catch(function(){var msg=T('fail');if(window.MatDialog)MatDialog.alert(msg);}).then(function(){d.classList.remove('busy');});}
-ok.addEventListener('click',function(){send('approve');});
-del.addEventListener('click',function(){if(!window.MatDialog)return;var v=media.querySelector('video');if(v)v.pause();
-MatDialog.confirm(T('confirm'),{danger:true}).then(function(y){if(y)send('delete');});});
-pv.addEventListener('click',function(){show(idx()-1);});nx.addEventListener('click',function(){show(idx()+1);});
-x.addEventListener('click',function(){d.close();});
-stage.addEventListener('click',function(e){if(e.target===stage||e.target===media)d.close();});
-d.addEventListener('keydown',function(e){if(e.target&&e.target.tagName==='VIDEO')return;if(e.key==='ArrowLeft'){e.preventDefault();show(idx()-1);}else if(e.key==='ArrowRight'){e.preventDefault();show(idx()+1);}});
-var sx=null;stage.addEventListener('touchstart',function(e){sx=e.touches.length===1?e.touches[0].clientX:null;},{passive:true});
-stage.addEventListener('touchend',function(e){if(sx===null)return;var dx=e.changedTouches[0].clientX-sx;sx=null;if(Math.abs(dx)>60)show(idx()+(dx<0?1:-1));});
+function failed(){if(window.MatDialog)MatDialog.alert(T('fail'));}
+function idle(){busy=false;d.classList.remove('busy');ok.disabled=del.disabled=false;}
+// The item the action is FOR is passed in and kept: the answer must remove that tile, not whatever is shown when it arrives. While a request
+// runs, nothing moves (arrows, swipe, close, Escape, a second press) — and an answer that is not the review page again (a sign-in page after
+// the session ran out, a 2FA gate) is a failure, never "done". X-Requested-With makes an expired session a 401 instead of a followed redirect.
+function send(tile,act){if(busy||!tile)return;var f=form(act,tile.getAttribute('data-mo-lb'));if(!f)return;busy=true;d.classList.add('busy');ok.disabled=del.disabled=true;
+fetch(location.href,{method:'POST',body:new FormData(f),credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'}}).then(function(r){
+if(!r.ok||(r.redirected&&new URL(r.url,location.href).pathname!==location.pathname)){failed();return;}
+dirty=true;var i=items().indexOf(tile),cell=tile.closest('.ui-stack')||tile;if(cell.parentNode)cell.parentNode.removeChild(cell);
+if(!d.open){location.reload();return;}
+idle();if(!items().length){d.close();return;}if(cur===tile){cur=null;show(i);}else show(idx());},failed).then(idle,idle);}
+ok.addEventListener('click',function(){send(cur,'approve');});
+del.addEventListener('click',function(){if(busy||!cur||!window.MatDialog)return;var tile=cur,v=media.querySelector('video');if(v)v.pause();
+MatDialog.confirm(T('confirm'),{danger:true}).then(function(y){if(y)send(tile,'delete');});});
+pv.addEventListener('click',function(){go(-1);});nx.addEventListener('click',function(){go(1);});
+x.addEventListener('click',shut);
+stage.addEventListener('click',function(e){if(e.target===stage||e.target===media)shut();});
+d.addEventListener('cancel',function(e){if(busy)e.preventDefault();});
+d.addEventListener('keydown',function(e){if(e.target&&e.target.tagName==='VIDEO')return;if(e.key==='ArrowLeft'){e.preventDefault();go(-1);}else if(e.key==='ArrowRight'){e.preventDefault();go(1);}});
+// a swipe only off the player: dragging along the video's own timeline must not jump to the next item
+var sx=null;stage.addEventListener('touchstart',function(e){var t=e.target;sx=e.touches.length===1&&!(t&&t.closest&&t.closest('video'))?e.touches[0].clientX:null;},{passive:true});
+stage.addEventListener('touchend',function(e){if(sx===null)return;var dx=e.changedTouches[0].clientX-sx;sx=null;if(Math.abs(dx)>60)go(dx<0?1:-1);});
 d.addEventListener('close',function(){stop();cur=null;if(dirty)location.reload();});
 document.addEventListener('click',function(e){if(e.defaultPrevented||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
 var t=e.target.closest&&e.target.closest('[data-mo-lb],[data-mo-lb-open]');if(!t||d.contains(t))return;e.preventDefault();
@@ -357,7 +368,7 @@ b.addEventListener('click',function(){b.disabled=true;st.textContent=box.getAttr
 ready().then(function(){if(!v.videoWidth||!v.videoHeight)throw 0;return Promise.all([shot(2048,0.86),shot(640,0.8)]);}).then(function(r){if(!r[0]||!r[1])throw 0;
 var fd=new FormData(),t=document.querySelector('input[name=__RequestVerificationToken]');if(t)fd.append(t.name,t.value);fd.append('action','poster');
 fd.append('view',r[0],'poster.jpg');fd.append('thumb',r[1],'poster-t.jpg');fd.append('w',String(v.videoWidth));fd.append('h',String(v.videoHeight));
-return fetch(location.pathname,{method:'POST',body:fd,credentials:'same-origin'});}).then(function(x){if(!x.ok)throw 0;location.reload();}).catch(fail);});})();</script>
+return fetch(location.pathname,{method:'POST',body:fd,credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'}});}).then(function(x){if(!x.ok||(x.redirected&&new URL(x.url,location.href).pathname!==location.pathname))throw 0;location.reload();}).catch(fail);});})();</script>
 """;
 
     private static async Task<PluginResult> PhotoAsync(IPluginContext ctx, CancellationToken ct)

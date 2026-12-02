@@ -31,6 +31,17 @@ public class UiRendererTests
         }
     }
 
+    [Fact]
+    public void A_sized_picture_is_a_square_even_where_the_page_says_img_height_auto()
+    {
+        // site.css has img { height: auto }, which beats the height ATTRIBUTE — only a style keeps the promised square
+        var html = Admin(Ui.Img("/a.png", "a", 140));
+        Assert.Contains("width=\"140\" height=\"140\"", html);
+        Assert.Contains("height:140px", html);
+        Assert.Contains("object-fit:cover", html);
+        Assert.Contains("style=\"max-width:100%\"", Admin(Ui.Img("/a.png", "a", 0)));   // natural size stays natural
+    }
+
     [Theory]
     [InlineData("javascript:alert(1)")]
     [InlineData("JaVaScRiPt:alert(1)")]

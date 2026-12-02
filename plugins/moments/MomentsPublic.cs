@@ -962,12 +962,13 @@ public static class MomentsPublic
             return PluginResult.NotFound();
         if (p.IsVideo)
         {
-            // the poster — never the film under a picture's name; without one the placeholder
+            // the poster — never the film under a picture's name; without one the placeholder, NOT cached: the hosts may take a poster later (1.13),
+            // and a browser that kept the placeholder for an hour went on showing it under the same address
             if (ctx.Request.R("size") is not ("t" or "v")) return PluginResult.NotFound();
             var poster = ctx.Request.R("size") == "t" ? (p.Thumb.Length > 0 ? p.Thumb : p.View) : (p.View.Length > 0 ? p.View : p.Thumb);
             if (poster.Length > 0) return await ServeAsync(ctx, poster, null, ct);
             return PluginResult.File(MomentsVideo.Placeholder, "image/svg+xml").WithHeader("X-Content-Type-Options", "nosniff")
-                .WithHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox").WithHeader("Cache-Control", "private, max-age=3600");
+                .WithHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox").WithHeader("Cache-Control", "private, no-cache");
         }
         var file = ctx.Request.R("size") switch
         {

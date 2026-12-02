@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json.Nodes;
 
 namespace MatCMS.Plugin.Moments;
@@ -218,6 +219,39 @@ public static class MomentsAdmin
         ), ctx.T("moments.photos"));
     }
 
+    /// <summary>
+    /// The back office's player of a video (1.13) and the way to give it a poster: the hosts spool to a moment and take it — the frame is drawn into a
+    /// canvas IN THEIR browser (the image has no video library) and posted as view + tile, exactly what an upload sends. That heals a video whose
+    /// guest's browser could not draw a poster (an iPhone), which otherwise shows the placeholder everywhere. Without the script it is a plain player.
+    /// </summary>
+    internal static string VideoPlayer(IPluginContext ctx, Photo p)
+    {
+        // a fresh poster has a fresh file name; the address carries it so the reload after taking one does not show the cached old picture
+        var stamp = p.View.Length > 0 ? Path.GetFileNameWithoutExtension(p.View) : "0";
+        var sb = new StringBuilder("<div data-mo-poster data-busy=\"").Append(M.H(ctx.T("moments.video.posterBusy"))).Append("\" data-fail=\"")
+            .Append(M.H(ctx.T("moments.video.posterFailed"))).Append("\">");
+        sb.Append("<video controls playsinline preload=\"metadata\" style=\"display:block;width:100%;max-height:70vh;background:black;border-radius:var(--mat-radius-lg,8px)\" poster=\"")
+            .Append(B).Append("/bild/").Append(p.Id).Append("/v?r=").Append(M.H(stamp)).Append("\" src=\"").Append(B).Append("/video/").Append(p.Id).Append("\"></video>")
+            .Append("<p style=\"margin:.75rem 0 0;display:flex;gap:.75rem;align-items:center;flex-wrap:wrap\"><button type=\"button\" class=\"btn btn-sm\" data-mo-poster-take>")
+            .Append("<i class=\"ti ti-photo-check\" aria-hidden=\"true\"></i> ").Append(M.H(ctx.T("moments.video.posterTake"))).Append("</button><small class=\"muted\" data-mo-poster-state>")
+            .Append(M.H(ctx.T("moments.video.posterHint"))).Append("</small></p></div>")
+            .Append(PosterScript);
+        return sb.ToString();
+    }
+
+    private const string PosterScript = """
+<script>(function(){var box=document.querySelector('[data-mo-poster]');if(!box)return;var v=box.querySelector('video'),b=box.querySelector('[data-mo-poster-take]'),st=box.querySelector('[data-mo-poster-state]');
+function ready(){return v.readyState>=2?Promise.resolve():new Promise(function(r){var t=setTimeout(r,8000);function go(){clearTimeout(t);r();}v.addEventListener('loadeddata',go,{once:true});v.addEventListener('seeked',go,{once:true});try{v.currentTime=Math.max(v.currentTime,Math.min(1,(v.duration||3)/3));}catch(e){}});}
+function shot(edge,q){var w=v.videoWidth,h=v.videoHeight,s=Math.min(1,edge/Math.max(w,h)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(w*s));c.height=Math.max(1,Math.round(h*s));
+var g=c.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(v,0,0,c.width,c.height);return new Promise(function(r){c.toBlob(r,'image/jpeg',q);});}
+function fail(){b.disabled=false;st.textContent=box.getAttribute('data-fail');}
+b.addEventListener('click',function(){b.disabled=true;st.textContent=box.getAttribute('data-busy');v.pause();
+ready().then(function(){if(!v.videoWidth||!v.videoHeight)throw 0;return Promise.all([shot(2048,0.86),shot(640,0.8)]);}).then(function(r){if(!r[0]||!r[1])throw 0;
+var fd=new FormData(),t=document.querySelector('input[name=__RequestVerificationToken]');if(t)fd.append(t.name,t.value);fd.append('action','poster');
+fd.append('view',r[0],'poster.jpg');fd.append('thumb',r[1],'poster-t.jpg');fd.append('w',String(v.videoWidth));fd.append('h',String(v.videoHeight));
+return fetch(location.pathname,{method:'POST',body:fd,credentials:'same-origin'});}).then(function(x){if(!x.ok)throw 0;location.reload();}).catch(fail);});})();</script>
+""";
+
     private static async Task<PluginResult> PhotoAsync(IPluginContext ctx, CancellationToken ct)
     {
         var store = new MomentsStore(ctx.Data);
@@ -229,6 +263,10 @@ public static class MomentsAdmin
             return PluginResult.Redirect(Root + "photos", ctx.T("moments.flash.deleted"));
         }
         if (await PhotoActionAsync(ctx, store, here, ct) is PluginResult done) return done;
+        if (ctx.Request.IsPost && ctx.Request.Action == "poster" && p.IsVideo)
+            return await MomentsVideo.SetPosterAsync(ctx, store, p, ct)
+                ? PluginResult.Redirect(here, ctx.T("moments.video.posterSaved"))
+                : PluginResult.Redirect(here, ctx.T("moments.video.posterFailed"), isError: true);
         if (ctx.Request.IsPost && ctx.Request.Action is "hidecomment" or "showcomment" or "deletecomment"
             && long.TryParse(ctx.Request.F("comment"), out var cid) && await store.CommentAsync(cid, ct) is Comment cm && cm.PhotoId == p.Id)
         {
@@ -268,7 +306,10 @@ public static class MomentsAdmin
             Ui.Columns(
                 new UiNode?[]
                 {
-                    Ui.Card(Ui.Img(B + "/bild/" + p.Id + "/v", p.Caption, 0)),
+                    // a video is PLAYED here (1.13: its poster with a play sign looked like a player and did nothing)
+                    p.IsVideo
+                        ? Ui.Card(p.View.Length == 0 ? Ui.Alert(ctx.T("moments.video.posterMissing"), UiTone.Warning) : null, Ui.Html(VideoPlayer(ctx, p)))
+                        : Ui.Card(Ui.Img(B + "/bild/" + p.Id + "/v", p.Caption, 0)),
                     Ui.Card(ctx.T("moments.photo.details"), Ui.Form(
                         Ui.Hidden("action", "save"),
                         Ui.Input("caption", ctx.T("moments.caption"), p.Caption) with { MaxLength = 200 },

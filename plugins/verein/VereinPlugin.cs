@@ -55,6 +55,12 @@ public sealed class VereinPlugin : IPlugin
             if (id > 0) await new VereinStore(ctx.Data).EraseMemberAsync(id, ctx.Files);
         });
         b.On(HostEvents.MemberExport, ExportAsync);
+        // Other plugins (the document store "Ablage") ask which roles an account holds in the club — the convention member.roles {member_id} → {roles}, so
+        // neither knows the other. The club's own roles of the ACTIVE person behind the account, plus "mitglied" for every active member and "vorstand" for
+        // the board — whoever leaves the club or the board loses them at once, without anybody touching the other plugin.
+        b.On("member.roles", MemberRolesAsync);
+        b.On("member.roles.list", (ctx, _, _) =>
+            Task.FromResult<JsonNode?>(new JsonObject { ["roles"] = new JsonArray(VereinSettings.RoleList(ctx).Append(MemberRole).Append(BoardRole).Select(r => (JsonNode)JsonValue.Create(r)!).ToArray()) }));
 
         // A new club starts with templates to adapt — once: a marker row says it happened, so a deleted template stays deleted. On LOAD, not install:
         // a plugin that arrives with a restored backup counts as installed already and would never get them.
@@ -77,6 +83,24 @@ public sealed class VereinPlugin : IPlugin
     }
 
     private static long IdOf(JsonNode? payload) => payload?["id"] is JsonValue v && v.TryGetValue<long>(out var id) ? id : 0;
+
+    /// <summary>The role every active club member holds for other plugins (<c>member.roles</c>).</summary>
+    public const string MemberRole = "mitglied";
+    /// <summary>The role the board holds for other plugins (<c>member.roles</c>) — whatever the club calls its board roles.</summary>
+    public const string BoardRole = "vorstand";
+
+    /// <summary><c>member.roles</c> {member_id} → {roles}: the club roles of the active person behind the account; nothing for a former member or no person.</summary>
+    private static async Task<JsonNode?> MemberRolesAsync(IPluginContext ctx, JsonNode? payload, CancellationToken ct)
+    {
+        var id = payload?["member_id"] is JsonValue v && v.TryGetValue<long>(out var n) ? n : 0;
+        if (id <= 0) return null;
+        var p = await new VereinStore(ctx.Data).PersonOfMemberAsync(id, ct);
+        if (p is null || !p.Active || p.Child) return null;
+        var roles = p.Roles.Append(MemberRole).ToList();
+        var board = VereinSettings.BoardList(ctx);
+        if (p.Roles.Any(r => board.Contains(r, StringComparer.OrdinalIgnoreCase))) roles.Add(BoardRole);
+        return new JsonObject { ["roles"] = new JsonArray(roles.Distinct(StringComparer.OrdinalIgnoreCase).Select(r => (JsonNode)JsonValue.Create(r)!).ToArray()) };
+    }
 
     /// <summary>The block: upcoming PUBLIC events only (a block is drawn for every visitor; internal dates stay in the member area).</summary>
     private static async Task<PluginResult> EventsBlockAsync(IPluginContext ctx, CancellationToken ct)

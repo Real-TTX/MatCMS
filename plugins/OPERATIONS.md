@@ -28,6 +28,7 @@ Angesprochen wird eine Operation als `{Plugin-Key}.{Name}` (`leserstimmen.review
 | `cookie-consent` | keine | Nur Einstellungen (Kategorien, Texte, eingefügter Code je Kategorie); die Wahl der Besucher liegt in deren Cookie. Eingefügter Skript-Code gehört nicht in die Hand eines Agenten |
 | `store-einblick` | keine | Zeigt nur den öffentlichen Katalog einer MatCMS-Cloud an; kein eigener Inhalt |
 | `store-einblick-native` | keine | Wie `store-einblick` (dieselbe Code-Datei, als DLL) |
+| `ablage` | eigene Operationen (siehe Plugin; Dateien = PersonalData) | |
 | `blog` | eigene Operationen (siehe Plugin) | |
 | `booking` | eigene Operationen (siehe Plugin) | |
 | `bot` | eigene Operationen (siehe Plugin) | |

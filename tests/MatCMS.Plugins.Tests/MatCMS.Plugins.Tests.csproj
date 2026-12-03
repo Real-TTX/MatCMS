@@ -42,6 +42,9 @@
     <!-- Docs / Wiki (plugins/docs), native: DocsTests run it inside the whole application. The test assembly also compiles against it (its Markdown
          and search are pure functions, tested on their own), so the application loads its own copy next to this one. -->
     <ProjectReference Include="..\..\plugins\docs\Docs.csproj" />
+    <!-- The document store (plugins/ablage), native: AblageTests run it inside the whole application; the test assembly also compiles against it
+         (its rights and file checks are pure functions, tested on their own). -->
+    <ProjectReference Include="..\..\plugins\ablage\Ablage.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -99,6 +102,10 @@
       <DocsFiles Include="$(MSBuildProjectDirectory)\..\..\plugins\docs\bin\$(Configuration)\net10.0\Docs.dll" />
     </ItemGroup>
     <Copy SourceFiles="@(DocsFiles)" DestinationFolder="$(OutDir)fixtures\docs" />
+    <ItemGroup>
+      <AblageFiles Include="$(MSBuildProjectDirectory)\..\..\plugins\ablage\bin\$(Configuration)\net10.0\Ablage.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(AblageFiles)" DestinationFolder="$(OutDir)fixtures\ablage" />
   </Target>
 
 </Project>

@@ -221,10 +221,15 @@ public class AblageStringsTests
             Assert.Contains(m.Groups[1].Value + "n", rows);
         }
         // every action written to the log: LogAsync(store, who, "<action>", …)
-        foreach (Match m in Regex.Matches(code, @"LogAsync\([^,]+,\s*[^,]+,\s*(?:isNew \? )?""([a-z.]+)""(?:\s*:\s*""([a-z.]+)"")?"))
+        foreach (Match m in Regex.Matches(code, @"LogAsync\([^,]+,\s*[^,]+,\s*(?:\w+ \? )?""([a-z.]+)""(?:\s*:\s*""([a-z.]+)"")?"))
             for (var g = 1; g <= 2; g++)
                 if (m.Groups[g].Success) Assert.Contains("ablage.log." + m.Groups[g].Value, rows);
-        foreach (var msg in new[] { "uploaded", "versionUploaded", "versionRestored", "folderCreated", "saved", "trashed", "restored", "nothing" })
+        // what a new file is logged as when it was not uploaded: UploadAsync(…, ct, "<action>")
+        foreach (Match m in Regex.Matches(code, @"\bct,\s*""([a-z]+\.[a-z]+)""\)"))
+            Assert.Contains("ablage.log." + m.Groups[1].Value, rows);
+        foreach (var action in new[] { "upload", "version", "doc.create", "doc.pdf" }) Assert.Contains("ablage.log." + action, rows);
+        foreach (var msg in new[] { "uploaded", "versionUploaded", "versionRestored", "folderCreated", "saved", "trashed", "restored", "nothing",
+                                    "docCreated", "docSaved", "docUnchanged", "pdfStored" })
             Assert.Contains("ablage.msg." + msg, rows);
     }
 }

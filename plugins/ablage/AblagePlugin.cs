@@ -23,6 +23,7 @@ public sealed class AblagePlugin : IPlugin
         AblageStrings.Register(b);
         AblageStore.Declare(b.Data);
         AblageSettings.Declare(b.Settings);
+        AblagePrint.Declare(b.Settings);
         AblagePublic.Register(b);
         AblageAdmin.Register(b);
         AblageOps.Register(b);

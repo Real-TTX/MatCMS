@@ -51,6 +51,22 @@ public static class AblageOps
         "Das Protokoll der Ablage, neueste zuerst: wann, wer (Name), was (upload, version, rename, move, edit, trash, restore, purge, folder.*), welcher Ordner/welche Datei. " +
         "Optional file oder folder (id) und limit (Standard 100, max 1000).", """{"limit":50}""", Writes: false, PersonalData: true);
 
+    public static readonly PluginOperationSpec TemplateList = new("template.list",
+        "Die Vorlagen für neue Dokumente (Markdown-Dateien in Ordnern, die als Vorlagen-Ordner markiert sind): id, name, folder, path.", "{}", Writes: false, PersonalData: true);
+    public static readonly PluginOperationSpec DocRead = new("doc.read",
+        "Der Text eines geschriebenen Dokuments (Datei mit Endung .md, id) als Markdown, mit version (für doc.update als base_version). Optional version für eine ältere Fassung.",
+        """{"id":12}""", Writes: false, PersonalData: true);
+    public static readonly PluginOperationSpec DocCreate = new("doc.create",
+        "Schreibt ein neues Dokument in einen Ordner: folder (id), title (wird auch der Dateiname, „Titel.md“), text (Markdown: # Überschrift, **fett**, *kursiv*, " +
+        "- Liste, 1. Liste, - [ ] Aufgabe, > Zitat, [Text](https://…), Tabellen mit |, ---) ODER template (id aus template.list; Platzhalter wie {{datum}} werden " +
+        "gefüllt). Gibt es den Namen im Ordner schon, wird nichts angelegt.",
+        """{"folder":5,"title":"Protokoll 12.03.2026","template":31}""", PersonalData: true);
+    public static readonly PluginOperationSpec DocUpdate = new("doc.update",
+        "Speichert einen neuen Text für ein Dokument (id) als nächste Version (die alte bleibt): text (Markdown, der GANZE Text), optional note (Notiz zur Version) und " +
+        "base_version (die Version, die gelesen wurde — hat inzwischen jemand anderes gespeichert, wird nichts geschrieben).",
+        """{"id":12,"text":"# Protokoll\n\n…","base_version":3,"note":"Beschlüsse ergänzt"}""", PersonalData: true);
+    public static readonly PluginOperationSpec DocRevert = new("doc.revert", "Macht eine frühere Version eines Dokuments wieder aktuell (Rückgängig).", Internal: true, PersonalData: true);
+
     public const long MaxCreateBytes = 10 * 1024 * 1024;
 
     public static void Register(IPluginBuilder b)
@@ -69,6 +85,11 @@ public static class AblageOps
         b.Operation(FileRemove, (ctx, a, ct) => FileRemoveAsync(ctx, a as JsonObject ?? new JsonObject(), ct));
         b.Operation(FileRestore, (ctx, a, ct) => FileRestoreAsync(ctx, a as JsonObject ?? new JsonObject(), ct));
         b.Operation(ActivityList, (ctx, a, ct) => ActivityListAsync(ctx, a as JsonObject ?? new JsonObject(), ct));
+        b.Operation(TemplateList, (ctx, _, ct) => TemplateListAsync(ctx, ct));
+        b.Operation(DocRead, (ctx, a, ct) => DocReadAsync(ctx, a as JsonObject ?? new JsonObject(), ct));
+        b.Operation(DocCreate, (ctx, a, ct) => DocCreateAsync(ctx, a as JsonObject ?? new JsonObject(), ct));
+        b.Operation(DocUpdate, (ctx, a, ct) => DocUpdateAsync(ctx, a as JsonObject ?? new JsonObject(), ct));
+        b.Operation(DocRevert, (ctx, a, ct) => DocRevertAsync(ctx, a as JsonObject ?? new JsonObject(), ct));
     }
 
     // ---- answers ------------------------------------------------------------------------------------------------------
@@ -354,5 +375,77 @@ public static class AblageOps
             ["at"] = Iso(x.At), ["by"] = x.ByName, ["action"] = x.Action, ["kind"] = x.Kind, ["id"] = x.ItemId, ["item"] = x.ItemName, ["detail"] = x.Detail
         }).ToArray());
         return Answer("applied", $"{list.Count} Einträge", new JsonObject { ["activity"] = list });
+    }
+
+    // ---- written documents --------------------------------------------------------------------------------------------
+
+    private static async Task<JsonNode?> TemplateListAsync(IPluginContext ctx, CancellationToken ct)
+    {
+        var store = new AblageStore(ctx.Data);
+        var tree = await store.TreeAsync(ct);
+        var list = (await AblageDocs.TemplatesAsync(store, tree, Viewer.Backoffice, ct))
+            .Select(t => (JsonNode)new JsonObject { ["id"] = t.Id, ["name"] = AblagePrint.StripExt(t.Shown), ["folder"] = t.FolderId, ["path"] = tree.PathText(t.FolderId) }).ToArray();
+        return Answer("applied", $"{list.Length} Vorlage(n)", new JsonObject { ["templates"] = new JsonArray(list) });
+    }
+
+    private static async Task<JsonNode?> DocReadAsync(IPluginContext ctx, JsonObject a, CancellationToken ct)
+    {
+        var store = new AblageStore(ctx.Data);
+        var f = await store.FileAsync(Num(a, "id"), ct);
+        if (f is null) return Failed("Diese Datei gibt es nicht.");
+        if (!AblageDocs.IsDoc(f)) return Failed($"„{f.Name}“ ist kein geschriebenes Dokument (.md) — der Inhalt anderer Dateien wird nicht gelesen.");
+        var version = Num(a, "version");
+        var text = await AblageDocs.ReadTextAsync(ctx, store, f, version, ct);
+        if (text is null) return Failed("Diese Version gibt es nicht.");
+        return Answer("applied", f.Name, new JsonObject
+        {
+            ["id"] = f.Id, ["name"] = f.Name, ["title"] = f.Title, ["folder"] = f.FolderId, ["version"] = version > 0 ? version : f.Version,
+            ["current_version"] = f.Version, ["updated"] = Iso(f.Updated), ["updated_by"] = f.UpdatedName, ["text"] = text
+        });
+    }
+
+    private static async Task<JsonNode?> DocCreateAsync(IPluginContext ctx, JsonObject a, CancellationToken ct)
+    {
+        var store = new AblageStore(ctx.Data);
+        var tree = await store.TreeAsync(ct);
+        var folder = Num(a, "folder");
+        if (!tree.Exists(folder) || tree.IsGone(folder)) return Failed("Diesen Ordner gibt es nicht.");
+        var title = AblageText.Line(Str(a, "title"), 120);
+        if (title.Length == 0) return Failed("title fehlt.");
+        var name = AblageDocs.NameFor(ctx, title);
+        if (await store.FileByNameAsync(folder, name, ct) is { } existing)
+            return Answer("skipped-exists", $"„{existing.Name}“ gibt es in diesem Ordner schon (id {existing.Id}).", new JsonObject { ["id"] = existing.Id });
+        var who = Actor.Op(ctx);
+        (FileItem? Doc, string? Error) r = Str(a, "template").Trim().Length > 0
+            ? await AblagePublic.NewDocAsync(ctx, store, tree, Viewer.Backoffice, who, folder, title, Str(a, "template"), ct)
+            : await AblageDocs.CreateAsync(ctx, store, who, folder, title, Str(a, "text"), ct);
+        if (r.Error is not null || r.Doc is null) return Failed(r.Error ?? "Das Dokument konnte nicht angelegt werden.");
+        return Answer("applied", $"Dokument „{r.Doc.Name}“ angelegt (id {r.Doc.Id}).", new JsonObject { ["id"] = r.Doc.Id, ["version"] = r.Doc.Version },
+            FileRemove.Name, new JsonObject { ["id"] = r.Doc.Id });
+    }
+
+    private static async Task<JsonNode?> DocUpdateAsync(IPluginContext ctx, JsonObject a, CancellationToken ct)
+    {
+        var store = new AblageStore(ctx.Data);
+        var f = await store.FileAsync(Num(a, "id"), ct);
+        if (f is null) return Failed("Diese Datei gibt es nicht.");
+        if (f.IsTrashed) return Failed($"„{f.Name}“ liegt im Papierkorb.");
+        if (!Has(a, "text")) return Failed("text fehlt (der ganze neue Text).");
+        var before = f.Version;
+        var r = await AblageDocs.SaveAsync(ctx, store, Actor.Op(ctx), f, Str(a, "text"), Num(a, "base_version"), Str(a, "note"), ct);
+        if (r.Error is not null) return Failed(r.Error);
+        if (!r.Changed) return Answer("skipped-exists", $"Der Text von „{f.Name}“ ist unverändert.", new JsonObject { ["id"] = f.Id, ["version"] = f.Version });
+        return Answer("applied", $"„{f.Name}“ gespeichert (Version {r.File!.Version}).", new JsonObject { ["id"] = f.Id, ["version"] = r.File.Version },
+            DocRevert.Name, new JsonObject { ["id"] = f.Id, ["version"] = before });
+    }
+
+    private static async Task<JsonNode?> DocRevertAsync(IPluginContext ctx, JsonObject a, CancellationToken ct)
+    {
+        var store = new AblageStore(ctx.Data);
+        var f = await store.FileAsync(Num(a, "id"), ct);
+        if (f is null) return Failed("Diese Datei gibt es nicht mehr.");
+        if (f.IsTrashed) return Failed($"„{f.Name}“ liegt im Papierkorb – erst zurückholen.");
+        var error = await AblageActions.RestoreVersionAsync(ctx, store, Actor.Op(ctx), f, Num(a, "version"), ct);
+        return error is null ? Answer("applied", $"Version {Num(a, "version")} von „{f.Name}“ ist wieder aktuell.") : Failed(error);
     }
 }

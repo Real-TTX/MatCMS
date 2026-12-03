@@ -18,7 +18,7 @@ public sealed class AblageStore
         b.Table(TFolders, t => t.Int("parent_id", required: true, def: "0").Text("name", required: true, def: "").Text("description").Int("sort", def: "0")
             .Text("read_mode").Text("read_roles").Text("write_mode").Text("write_roles")
             .Timestamp("created").Text("created_by").Text("created_name").Timestamp("updated")
-            .Timestamp("deleted").Text("deleted_by").Text("deleted_name")
+            .Timestamp("deleted").Text("deleted_by").Text("deleted_name").Int("templates", def: "0")
             .Index("parent_id"));
         b.Table(TFiles, t => t.Int("folder_id", required: true, def: "0").Text("name", required: true, def: "").Text("title").Text("description").Text("tags")
             .Text("ext").Text("type").Int("size", def: "0").Text("sha256").Int("version", def: "0").Int("last_version", def: "0").Int("downloads", def: "0")
@@ -36,7 +36,7 @@ public sealed class AblageStore
 
     public static Folder FolderOf(DataRow r) => new(r.Id, r.Int("parent_id"), r.Text("name"), r.Text("description"), r.Int("sort"),
         AblageRights.CleanRead(r.Text("read_mode")), r.Text("read_roles"), AblageRights.CleanWrite(r.Text("write_mode")), r.Text("write_roles"),
-        r.Timestamp("created"), r.Text("created_by"), r.Text("created_name"), r.Timestamp("updated"), r.Timestamp("deleted"), r.Text("deleted_by"), r.Text("deleted_name"));
+        r.Timestamp("created"), r.Text("created_by"), r.Text("created_name"), r.Timestamp("updated"), r.Timestamp("deleted"), r.Text("deleted_by"), r.Text("deleted_name"), r.Int("templates") == 1);
 
     public static FileItem FileOf(DataRow r) => new(r.Id, r.Int("folder_id"), r.Text("name"), r.Text("title"), r.Text("description"), r.Text("tags"),
         r.Text("ext"), r.Text("type"), r.Int("size"), r.Text("sha256"), r.Int("version"), r.Int("downloads"),

@@ -29,9 +29,20 @@ Key `ablage`, Mitgliederbereich unter `/ablage`, gebaut nur gegen `MatCMS.Plugin
 - **Einbindung**: Link-Auswahl (`/ablage` und Ordner), Website-Suche (nur öffentliche Ordner), Dashboard-Kachel, Datenschutz-Löschen/-Export,
   Einstellung „Zwei-Faktor verlangen“ (zum Schreiben / für alles außer Öffentlichem).
 
+**Dokumente schreiben (0.2)**
+
+- **Neues Dokument schreiben** im Ordner (leer oder aus einer Vorlage): eine Datei `Titel.md` in Markdown, gespeichert als Version wie jedes Hochladen.
+- **Editor** im Mitgliederbereich und im Backoffice: Text, Vorschau (vom Server, derselbe Renderer wie die Ansicht), Notiz zur Version, Formatierungshilfe.
+  Hat inzwischen jemand anderes gespeichert, wird nichts überschrieben – der Text bleibt im Editor, ein zweites „Speichern“ legt ihn als neue Version darüber.
+- **Ansicht** gerendert auf der Dateiseite: Überschriften, fett/kursiv, Listen, Aufgaben, Zitate, Code, Tabellen, Links (nur http(s), mailto, lokal). Kein HTML.
+- **Als PDF** mit Briefkopf (Einstellungen → Briefkopf: Logo, Zeilen oben rechts, Fußzeile, Farbe; leer = Logo/Name der Website) und **Als PDF ablegen**
+  (`Titel.pdf` daneben, beim nächsten Mal als neue Version).
+- **Vorlagen**: Ordner mit Häkchen „Vorlagen-Ordner“; Platzhalter `{{datum}}`, `{{uhrzeit}}`, `{{jahr}}`, `{{titel}}`, `{{name}}`, `{{seite}}` werden beim
+  Anlegen gefüllt. „Beispielvorlagen anlegen“ (Backoffice → Ordner) bringt Protokoll, Einladung und Rundschreiben.
+
 **Operationen (KI/MCP)** (`AblageOps.cs`, Aufruf als `ablage.<name>`): `folder.list`, `folder.create`, `folder.update`, `folder.delete` (Papierkorb);
-`file.list`, `file.read`, `file.create` (Base64, ≤ 10 MB), `file.update`, `file.delete`; `activity.list`; intern `folder.remove`, `folder.restore`,
-`file.remove`, `file.restore`. **Dateien und Protokoll sind `PersonalData`** (Vorstandsunterlagen handeln oft von Menschen): der KI-Assistent legt
+`file.list`, `file.read`, `file.create` (Base64, ≤ 10 MB), `file.update`, `file.delete`; `activity.list`; (0.2) `template.list`, `doc.read`, `doc.create`,
+`doc.update`; intern `folder.remove`, `folder.restore`, `file.remove`, `file.restore`, `doc.revert`. **Dateien und Protokoll sind `PersonalData`** (Vorstandsunterlagen handeln oft von Menschen): der KI-Assistent legt
 Ordner an, sieht aber keine Dateien; ein MCP-Schlüssel braucht `ablage:personal`.
 
 **Bauen und paketieren**: `./pack-native.ps1 -Path ./ablage` → `dist/ablage-<version>.zip`, für den Store mit `tools/StoreSign` signieren.

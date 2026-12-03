@@ -3,7 +3,7 @@ namespace MatCMS.Plugin.Ablage;
 /// <summary>A folder of the tree. <see cref="ReadMode"/>/<see cref="WriteMode"/> empty = inherited from the parent.</summary>
 public sealed record Folder(long Id, long ParentId, string Name, string Description, long Sort,
     string ReadMode, string ReadRoles, string WriteMode, string WriteRoles,
-    DateTime? Created, string CreatedBy, string CreatedName, DateTime? Updated, DateTime? Deleted, string DeletedBy, string DeletedName)
+    DateTime? Created, string CreatedBy, string CreatedName, DateTime? Updated, DateTime? Deleted, string DeletedBy, string DeletedName, bool Templates = false)
 {
     /// <summary>The folder itself was put into the trash (not: one of its parents).</summary>
     public bool IsTrashed => Deleted is not null;

@@ -117,6 +117,14 @@ public static class AblageActions
         return null;
     }
 
+    /// <summary>Marks a folder as a template folder (its documents are offered under "Neues Dokument") or takes the mark away.</summary>
+    public static async Task SetTemplatesAsync(AblageStore store, Actor who, long folderId, bool on, CancellationToken ct = default)
+    {
+        if (await store.FolderAsync(folderId, ct) is not { } f || f.Templates == on) return;
+        await store.Folders.UpdateAsync(folderId, new Dictionary<string, object?> { ["templates"] = on ? 1L : 0L }, ct);
+        await LogAsync(store, who, on ? "folder.templates" : "folder.notemplates", "folder", f.Id, f.Name, "", ct);
+    }
+
     public static async Task TrashFolderAsync(AblageStore store, Actor who, Folder f, CancellationToken ct = default)
     {
         await store.Folders.UpdateAsync(f.Id, new Dictionary<string, object?> { ["deleted"] = DateTime.UtcNow, ["deleted_by"] = who.By, ["deleted_name"] = who.Name }, ct);
@@ -158,7 +166,7 @@ public static class AblageActions
     /// allowed type by name AND by its first bytes, the size limit, and it is hashed on the way.
     /// </summary>
     public static async Task<UploadResult> UploadAsync(IPluginContext ctx, AblageStore store, Actor who, long folderId, string fileName, Stream content,
-        FileItem? intoFile = null, string note = "", long maxBytes = 0, CancellationToken ct = default)
+        FileItem? intoFile = null, string note = "", long maxBytes = 0, CancellationToken ct = default, string createdAction = "upload")
     {
         var name = AblageText.CleanName(fileName);
         var ext = AblageText.AllowedExt(name);
@@ -194,7 +202,7 @@ public static class AblageActions
             ["name"] = shownName, ["ext"] = ext, ["type"] = AblageText.TypeOf(ext), ["size"] = stored.Version!.Size, ["sha256"] = stored.Version.Sha256,
             ["version"] = stored.Version.Version, ["updated"] = now, ["updated_by"] = who.By, ["updated_name"] = who.Name
         }, ct);
-        await LogAsync(store, who, isNew ? "upload" : "version", "file", fileId, shownName,
+        await LogAsync(store, who, isNew ? createdAction : "version", "file", fileId, shownName,
             isNew ? tree.PathText(folder) : "v" + AblageText.I(stored.Version.Version) + (note.Length > 0 ? " · " + note : ""), ct);
         return new(await store.FileAsync(fileId, ct), !isNew, null);
     }
@@ -244,6 +252,7 @@ public static class AblageActions
     /// <summary>An older version becomes the newest again — as a NEW version with its content (nothing is overwritten, the history stays).</summary>
     public static async Task<string?> RestoreVersionAsync(IPluginContext ctx, AblageStore store, Actor who, FileItem file, long version, CancellationToken ct = default)
     {
+        if (file.IsTrashed) return ctx.T("ablage.err.noFile");          // a version written into the trash would be invisible
         var old = await store.VersionAsync(file.Id, version, ct);
         if (old is null) return ctx.T("ablage.err.noVersion");
         await using var stream = await ctx.Files.OpenAsync(old.Store, ct);

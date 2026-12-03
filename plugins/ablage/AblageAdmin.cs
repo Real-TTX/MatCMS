@@ -13,6 +13,8 @@ public static class AblageAdmin
     public const string Section = "/admin/p/ablage";
     public static string FolderUrl(long id) => Section + "/folders/" + I(id);
     public static string FileUrl(long id) => Section + "/files/" + I(id);
+    private static string EditUrl(long id) => FileUrl(id) + "/edit";
+    private static string PdfUrl(long id) => FileUrl(id) + "/pdf";
     private static string DownloadUrl(long id, long version = 0) => FileUrl(id) + "/download" + (version > 0 ? "?v=" + I(version) : "");
 
     public static void Register(IPluginBuilder b)
@@ -22,10 +24,12 @@ public static class AblageAdmin
             .Page("folders/{id}", null, FolderAsync)
             .Page("files/{id}", null, FileAsync)
             .Page("files/{id}/download", null, DownloadAsync)
+            .Page("files/{id}/edit", null, EditAsync)
+            .Page("files/{id}/pdf", null, PdfAsync)
             .Page("search", null, SearchAsync)
             .Page("trash", null, TrashAsync)
             .Page("log", null, LogAsync)
-            .Link("ablage.admin.folders", "folders", "ti-folders", also: new[] { "folders/{id}", "files/{id}" })
+            .Link("ablage.admin.folders", "folders", "ti-folders", also: new[] { "folders/{id}", "files/{id}", "files/{id}/edit" })
             .Link("ablage.admin.search", "search", "ti-search")
             .Link("ablage.admin.trash", "trash", "ti-trash")
             .Link("ablage.admin.log", "log", "ti-history")
@@ -48,6 +52,12 @@ public static class AblageAdmin
     {
         var store = new AblageStore(ctx.Data);
         var tree = await store.TreeAsync(ct);
+        if (ctx.Request.IsPost && ctx.Request.Action == "starters")
+        {
+            var (folderId, created) = await AblageDocs.CreateStartersAsync(ctx, store, Actor.Of(ctx), ct);
+            return folderId == 0 ? PluginResult.Redirect(Section + "/folders", ctx.T("ablage.admin.startersFailed"), true)
+                : PluginResult.Redirect(FolderUrl(folderId), ctx.T("ablage.admin.startersCreated", created));
+        }
         if (ctx.Request.IsPost && long.TryParse(ctx.Request.F("id"), out var pid) && tree.Get(pid) is { } target)
         {
             var who = Actor.Of(ctx);
@@ -93,7 +103,9 @@ public static class AblageAdmin
         };
         return PluginResult.Page(Ui.Stack(
             Ui.PageHead(null, null, Ui.Button(ctx.T("ablage.admin.openArea"), AblageUrls.Root, UiButtonKind.Ghost, "ti-external-link") with { NewTab = true }),
-            table, Ui.Muted(ctx.T("ablage.admin.treeHelp"))), ctx.T("ablage.admin.folders"));
+            table, Ui.Muted(ctx.T("ablage.admin.treeHelp")),
+            Ui.Card(ctx.T("ablage.admin.templates"), Ui.Muted(ctx.T("ablage.admin.templatesHelp")),
+                Ui.Action(ctx.T("ablage.admin.createStarters"), "starters", null, UiButtonKind.Ghost, icon: "ti-template") with { WithLabel = true })), ctx.T("ablage.admin.folders"));
     }
 
     private static async Task MoveAsync(AblageStore store, FolderTree tree, Folder f, int by, CancellationToken ct)
@@ -131,13 +143,21 @@ public static class AblageAdmin
                     if (folder is null)
                     {
                         var (newId, problem) = await AblageActions.CreateFolderAsync(ctx, store, who, parentQ, req.F("name"), req.F("description"), rights, ct);
-                        if (problem is null) return PluginResult.Redirect(FolderUrl(newId), ctx.T("ablage.admin.saved"));
+                        if (problem is null)
+                        {
+                            await AblageActions.SetTemplatesAsync(store, who, newId, req.F("templates") is "on" or "true" or "1", ct);
+                            return PluginResult.Redirect(FolderUrl(newId), ctx.T("ablage.admin.saved"));
+                        }
                         error = problem;
                     }
                     else
                     {
                         error = await AblageActions.UpdateFolderAsync(ctx, store, who, folder, req.F("name"), req.F("description"), parentQ, rights, ct: ct);
-                        if (error is null) return PluginResult.Redirect(FolderUrl(folder.Id), ctx.T("ablage.admin.saved"));
+                        if (error is null)
+                        {
+                            await AblageActions.SetTemplatesAsync(store, who, folder.Id, req.F("templates") is "on" or "true" or "1", ct);
+                            return PluginResult.Redirect(FolderUrl(folder.Id), ctx.T("ablage.admin.saved"));
+                        }
                     }
                     break;
                 }
@@ -161,6 +181,12 @@ public static class AblageAdmin
                 case "trash" when folder is not null:
                     await AblageActions.TrashFolderAsync(store, who, folder, ct);
                     return PluginResult.Redirect(Section + "/folders", ctx.T("ablage.admin.trashedFolder", folder.Name));
+                case "newDoc" when folder is not null:
+                {
+                    var (doc, problem) = await AblagePublic.NewDocAsync(ctx, store, tree, Viewer.Backoffice, who, folder.Id, req.F("title"), req.F("template"), ct);
+                    if (doc is not null) return PluginResult.Redirect(EditUrl(doc.Id), ctx.T("ablage.admin.docCreated", doc.Name));
+                    return PluginResult.Redirect(FolderUrl(folder.Id), problem ?? "", true);
+                }
             }
         }
 
@@ -196,6 +222,7 @@ public static class AblageAdmin
                 Ui.Option("", ctx.T("ablage.admin.inheritAs", Inherited(AblageRights.Write))), Ui.Option(AblageRights.Roles, ctx.T("ablage.admin.byRoles")),
                 Ui.Option(AblageRights.None, ctx.T("ablage.rights.none"))),
             Ui.Tags("write_roles", ctx.T("ablage.admin.writeRoles"), writeRoles, roles) with { Help = ctx.T("ablage.admin.writeHelp") },
+            Ui.Checkbox("templates", ctx.T("ablage.admin.isTemplates"), req.IsPost ? req.F("templates") is "on" or "true" or "1" : folder?.Templates ?? false) with { Help = ctx.T("ablage.admin.isTemplatesHelp") },
             Ui.FormActions(Ui.Submit(ctx.T("ablage.admin.save"), name: "action", value: "save"),
                 folder is null ? null : Ui.Submit(ctx.T("ablage.admin.toTrash"), UiButtonKind.Danger, "action", "trash", ctx.T("ablage.admin.trashFolderConfirm", folder.Name), "ti-trash"))
         );
@@ -221,6 +248,14 @@ public static class AblageAdmin
         var upload = Ui.Form(
             Ui.File("file", ctx.T("ablage.admin.chooseFile"), Accept) with { Help = ctx.T("ablage.admin.uploadHelp", Size(ctx, AblageSettings.MaxBytes(ctx))) },
             Ui.FormActions(Ui.Submit(ctx.T("ablage.admin.upload"), name: "action", value: "upload", icon: "ti-upload"))) with { Upload = true };
+        var templates = await AblageDocs.TemplatesAsync(store, tree, Viewer.Backoffice, ct);
+        var templateOptions = new List<UiOption> { Ui.Option("", ctx.T("ablage.pub.noTemplate")) };
+        templateOptions.AddRange(templates.Select(t => Ui.Option(I(t.Id), AblagePrint.StripExt(t.Shown) + " · " + tree.PathText(t.FolderId))));
+        var newDoc = Ui.Form(
+            Ui.Input("title", ctx.T("ablage.field.title"), "") with { Required = true, MaxLength = 120, Placeholder = ctx.T("ablage.pub.newDocPlaceholder") },
+            templates.Count > 0 ? Ui.Select("template", ctx.T("ablage.pub.template"), "", templateOptions.ToArray()) : null,
+            Ui.Muted(templates.Count > 0 ? ctx.T("ablage.pub.newDocHint") : ctx.T("ablage.admin.noTemplatesYet")),
+            Ui.FormActions(Ui.Submit(ctx.T("ablage.pub.newDocButton"), name: "action", value: "newDoc", icon: "ti-file-pencil")));
         var subs = tree.Children(folder.Id).Where(c => !c.IsTrashed).ToList();
         var subList = Ui.Table(new[] { Ui.Column(ctx.T("ablage.admin.colFolder")), Ui.Column(ctx.T("ablage.admin.colRead")) },
             subs.Select(s => Ui.Row(Ui.Link(s.Name, FolderUrl(s.Id)), RuleText(ctx, AblageRights.Read(tree, s.Id), s.Id))),
@@ -233,6 +268,7 @@ public static class AblageAdmin
         {
             Ui.PageHead(tree.PathText(folder.Id), null, Ui.Button(ctx.T("ablage.admin.openArea"), PublicFolder(folder.Id), UiButtonKind.Ghost, "ti-external-link") with { NewTab = true }),
             Ui.Card(ctx.T("ablage.admin.files"), filesTable, upload),
+            Ui.Card(ctx.T("ablage.pub.newDoc"), newDoc),
             Ui.Card(ctx.T("ablage.admin.subfolders"), subList)
         };
         var side = new UiNode?[]
@@ -286,6 +322,13 @@ public static class AblageAdmin
                     error = await AblageActions.RestoreFileAsync(ctx, store, who, file, ct);
                     if (error is null) return PluginResult.Redirect(FileUrl(file.Id), ctx.T("ablage.admin.restored", file.Name));
                     break;
+                case "storePdf" when AblageDocs.IsDoc(file) && !file.IsTrashed:
+                {
+                    var r = await AblageDocs.StorePdfAsync(ctx, store, who, file, ct);
+                    if (r.Error is null && r.File is not null) return PluginResult.Redirect(FileUrl(r.File.Id), ctx.T("ablage.admin.pdfStored", r.File.Name, r.File.Version));
+                    error = r.Error;
+                    break;
+                }
             }
         }
 
@@ -325,7 +368,10 @@ public static class AblageAdmin
             history.Select(a => Ui.Row(Ui.Text(Stamp(ctx, a.At)) with { Inline = true }, Ui.Text(a.ByName) with { Inline = true }, AblagePublic.ActionText(ctx, a))),
             emptyText: ctx.T("ablage.admin.noHistory"));
 
-        UiNode preview = file.Ext == ".pdf"
+        var isDoc = AblageDocs.IsDoc(file);
+        UiNode preview = isDoc
+            ? Ui.Html("<style>" + AblageMarkdown.Css + "</style>" + AblageMarkdown.Html(await AblageDocs.ReadTextAsync(ctx, store, file, 0, ct) ?? ""))
+            : file.Ext == ".pdf"
             ? Ui.Html($"<iframe src=\"{DownloadUrl(file.Id)}?inline=1\" title=\"{H(file.Shown)}\" style=\"width:100%;height:70vh;border:1px solid var(--line);border-radius:var(--mat-radius-lg,10px);background:#fff\"></iframe>")
             : IsImage(file.Ext)
                 ? Ui.Html($"<img src=\"{DownloadUrl(file.Id)}?inline=1\" alt=\"{H(file.Shown)}\" style=\"max-width:100%;height:auto;border-radius:var(--mat-radius-lg,10px)\">")
@@ -335,7 +381,10 @@ public static class AblageAdmin
         {
             Ui.PageHead(tree.Exists(file.FolderId) ? tree.PathText(file.FolderId) : null, null, new UiNode?[]
             {
-                Ui.Button(ctx.T("ablage.admin.download"), DownloadUrl(file.Id), UiButtonKind.Primary, "ti-download"),
+                isDoc && !file.IsTrashed ? Ui.Button(ctx.T("ablage.pub.editDoc"), EditUrl(file.Id), UiButtonKind.Primary, "ti-pencil") : null,
+                isDoc ? Ui.Button(ctx.T("ablage.pub.asPdf"), PdfUrl(file.Id), UiButtonKind.Ghost, "ti-file-type-pdf") with { NewTab = true } : null,
+                isDoc && !file.IsTrashed ? Ui.Action(ctx.T("ablage.pub.storePdf"), "storePdf", null, UiButtonKind.Ghost, icon: "ti-file-export") with { WithLabel = true } : null,
+                Ui.Button(ctx.T("ablage.admin.download"), DownloadUrl(file.Id), isDoc ? UiButtonKind.Ghost : UiButtonKind.Primary, "ti-download"),
                 file.IsTrashed ? null : Ui.Button(ctx.T("ablage.admin.openArea"), PublicFile(file.Id), UiButtonKind.Ghost, "ti-external-link") with { NewTab = true }
             }.OfType<UiNode>().ToArray()),
             Ui.Card(ctx.T("ablage.admin.preview"), preview),
@@ -350,6 +399,69 @@ public static class AblageAdmin
                 ("SHA-256", file.Sha256.Length > 16 ? file.Sha256[..16] + "…" : file.Sha256)))
         };
         return PluginResult.Page(Ui.Columns(main, side), file.Shown);
+    }
+
+    // ---- a written document -------------------------------------------------------------------------------------------
+
+    /// <summary>The editor in the back office: text, server-drawn preview, note; saving checks the version it started from (as in the member area).</summary>
+    public static async Task<PluginResult> EditAsync(IPluginContext ctx, CancellationToken ct)
+    {
+        var store = new AblageStore(ctx.Data);
+        var file = await store.FileAsync(Id(ctx), ct);
+        if (file is null || !AblageDocs.IsDoc(file)) return PluginResult.Redirect(Section + "/folders");
+        if (file.IsTrashed) return PluginResult.Redirect(FileUrl(file.Id));
+        var req = ctx.Request;
+        string text, note = "";
+        long baseVersion = file.Version;
+        string? error = null;
+        UiNode? preview = null;
+        if (req.IsPost)
+        {
+            text = AblageDocs.Normalize(req.F("text"));
+            note = Line(req.F("note"), 200);
+            baseVersion = long.TryParse(req.F("base"), out var b) ? b : 0;
+            if (req.Action == "save")
+            {
+                var r = await AblageDocs.SaveAsync(ctx, store, Actor.Of(ctx), file, text, baseVersion, note, ct);
+                if (r.Error is null)
+                    return PluginResult.Redirect(FileUrl(file.Id), r.Changed ? ctx.T("ablage.admin.docSaved", r.File!.Version) : ctx.T("ablage.msg.docUnchanged"));
+                error = r.Error;
+                baseVersion = file.Version;                                       // a second click saves over the other version (which stays in the history)
+            }
+            else preview = Ui.Card(ctx.T("ablage.pub.preview"), Ui.Html("<style>" + AblageMarkdown.Css + "</style>" + AblageMarkdown.Html(text)));
+        }
+        else text = await AblageDocs.ReadTextAsync(ctx, store, file, 0, ct) ?? "";
+
+        var tree = await store.TreeAsync(ct);
+        var form = Ui.Form(
+            error is null ? null : Ui.Alert(error, UiTone.Error),
+            Ui.Hidden("base", I(baseVersion)),
+            Ui.TextArea("text", ctx.T("ablage.pub.text"), text, 26) with { Help = ctx.T("ablage.admin.markdownHelp") },
+            Ui.Input("note", ctx.T("ablage.field.note"), note) with { MaxLength = 200, Placeholder = ctx.T("ablage.pub.notePlaceholder") },
+            Ui.FormActions(Ui.Submit(ctx.T("ablage.admin.save"), name: "action", value: "save", icon: "ti-device-floppy"),
+                Ui.Submit(ctx.T("ablage.pub.preview"), UiButtonKind.Ghost, "action", "preview", icon: "ti-eye"),
+                Ui.Button(ctx.T("ablage.pub.cancel"), FileUrl(file.Id), UiButtonKind.Ghost)));
+        var help = Ui.Card(ctx.T("ablage.pub.formatHelp"), Ui.KeyValue(
+            ("# …", ctx.T("ablage.fmt.heading")), ("**…**", ctx.T("ablage.fmt.bold")), ("*…*", ctx.T("ablage.fmt.italic")), ("- …", ctx.T("ablage.fmt.list")),
+            ("1. …", ctx.T("ablage.fmt.numbered")), ("- [ ] …", ctx.T("ablage.fmt.task")), ("> …", ctx.T("ablage.fmt.quote")), ("[…](https://…)", ctx.T("ablage.fmt.link")),
+            ("| A | B |", ctx.T("ablage.fmt.table")), ("---", ctx.T("ablage.fmt.rule")), ("`…`", ctx.T("ablage.fmt.code"))),
+            Ui.Muted(ctx.T("ablage.fmt.placeholders")));
+        var main = new UiNode?[]
+        {
+            Ui.PageHead(tree.Exists(file.FolderId) ? tree.PathText(file.FolderId) : null, null),
+            Ui.Card(ctx.T("ablage.pub.editingVersion", I(file.Version), Stamp(ctx, file.Updated)), form),
+            preview
+        };
+        return PluginResult.Page(Ui.Columns(main, new UiNode?[] { help }), ctx.T("ablage.pub.editTitle", file.Shown));
+    }
+
+    /// <summary>A document as a PDF on the letterhead (also one in the trash: the back office may look at everything).</summary>
+    public static async Task<PluginResult> PdfAsync(IPluginContext ctx, CancellationToken ct)
+    {
+        var store = new AblageStore(ctx.Data);
+        var file = await store.FileAsync(Id(ctx), ct);
+        if (file is null || !AblageDocs.IsDoc(file)) return PluginResult.NotFound();
+        return await AblagePublic.PdfOfAsync(ctx, store, file, ct);
     }
 
     /// <summary>The back office's own way to a file — also to one in the trash and to every version.</summary>

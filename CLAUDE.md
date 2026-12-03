@@ -324,7 +324,10 @@ members (`AddAdminMenu`, `AddBlock`, …) stay for the plugins already written a
   open). Rights are pure functions (`AblageRights`, `FolderTree`); every change goes through `AblageActions` (member area, back office and operations alike).
   Files live in `ctx.Files` (`f/{fileId}/{version}-{random}{ext}`), NEVER under `/uploads`, and are served only by `/ablage/datei/{id}/download`, which asks
   the rights on every request (404 for who may not read, sign-in for who is signed out). Type by extension AND first bytes, never HTML/SVG. Re-uploading a
-  name = next version; restoring an old version writes a NEW one. **Roles from other plugins** come through the event convention `member.roles`
+  name = next version; restoring an old version writes a NEW one. **Documents (0.2)** are ordinary `.md` files saved as versions (`AblageDocs`; the
+  editor posts the version it started from — saving over somebody else's newer one is refused once, never silent); ONE parse (`AblageMarkdown`,
+  encode everything + `SafeUrl`) drawn as HTML and as PDF (`AblagePrint`, letterhead from settings); templates = the `.md` files of folders flagged
+  `templates`, offered only to who may read them. **Roles from other plugins** come through the event convention `member.roles`
   {member_id} → {roles} (and `member.roles.list` for suggestions): the club plugin (1.23) answers with the person's club roles, `mitglied` and `vorstand` —
   neither plugin knows the other. Files and the log are `PersonalData` operations (folders are not). Tests: `AblageTests`, `AblageRightsTests`, `AblageOpsTests`.
 - **The media library for plugins** (API 2.3, `IPluginSite.ReadMediaAsync/FindMediaAsync/AddMediaAsync`, implemented in `PluginSiteFacade`): read a stored

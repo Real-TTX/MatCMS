@@ -1,6 +1,6 @@
 # Ablage — Dokumente und Dateien (Plugin-Entwurf)
 
-Stand: 03.12.2026 — **Entwurf + Phase 1 gebaut** (`plugins/ablage` 0.1). Phase 2 nur entworfen, wird erst nach OK gebaut.
+Stand: 03.12.2026 — **Phase 1 und 2 gebaut** (`plugins/ablage` 0.2; Phase 2 auf Matthias' „Mach bitte alles fertig und bring es live“).
 
 Auslöser (Matthias, 03.12.2026): „Ich möchte Dokumente bearbeiten / erstellen können, z. B. für den Vereinsvorstand – aber das Plugin
 kann man doch generell halten? … PDFs verwalten usw.“
@@ -94,6 +94,8 @@ Mitgliederbereich (öffentliche Routen, Texte in der Sprache der Seite, `/en/abl
 | `/ablage/suche?q=` | Suche nach Name, Titel, Schlagwort, Beschreibung — nur in lesbaren Ordnern |
 | `/ablage/papierkorb` | Papierkorb der Ordner, die man beschreiben darf: zurückholen |
 | `/ablage/hochladen` | POST-Ziel für Dateien (nur Mitglieder, Antiforgery, großes Limit) |
+| `/ablage/datei/{id}/bearbeiten` | (0.2) Editor eines geschriebenen Dokuments (`.md`): Text, Vorschau vom Server, Notiz zur Version — nur mit Schreibrecht |
+| `/ablage/datei/{id}/pdf` | (0.2) das Dokument als PDF mit Briefkopf, für jeden, der lesen darf (nichts wird abgelegt) |
 
 Formulare tragen Antiforgery (dann `no-store`); Lesen geht auch ohne Anmeldung, wenn der Ordner öffentlich ist.
 **Download:** `Content-Disposition` (`inline` nur für PDF und Bilder, sonst `attachment`), `X-Content-Type-Options: nosniff`,
@@ -108,11 +110,12 @@ Backoffice (`/admin/p/ablage/…`, Bereich „Ablage“ mit eigenem Menü, nur `
 | --- | --- |
 | `folders` | Ordnerbaum als Liste (eingerückt, Rechte als Text, Zahl der Dateien), „Neuer Ordner“ |
 | `folders/{id}` | ein Ordner: Name, Eltern, Beschreibung, **Rechte** (Lesen/Schreiben, Rollen als Schlagwörter mit Vorschlägen), Dateien, Hochladen |
-| `files/{id}` | eine Datei: Daten, Versionen (laden, zurückholen), neue Version, Verlauf |
+| `files/{id}` | eine Datei: Daten, Versionen (laden, zurückholen), neue Version, Verlauf; ein Dokument: gerendert, „Bearbeiten“, „Als PDF“, „Als PDF ablegen“ |
+| `files/{id}/edit`, `files/{id}/pdf` | (0.2) Editor und PDF eines Dokuments |
 | `search` | Suche über alles |
 | `trash` | Papierkorb: zurückholen, endgültig löschen, leeren |
 | `log` | Protokoll mit Filter |
-| `_settings` | Name des Bereichs, max. Dateigröße, Tage im Papierkorb, 2FA |
+| `_settings` | Name des Bereichs, max. Dateigröße, Tage im Papierkorb, 2FA; (0.2) Briefkopf: Logo, Zeilen oben rechts, Fußzeile, Farbe |
 
 Dazu: Dashboard-Kachel, Link-Ziele (`/ablage`, öffentliche Ordner), ein **Block „Dateien eines Ordners“** (`ablage_folder`, Ordner aus
 einer Liste) — zeigt einem Besucher genau, was er lesen darf (Satzung auf der öffentlichen Vereinsseite, Protokolle im Mitgliederbereich).
@@ -141,7 +144,9 @@ ein abgeschaltetes Verein-Plugin hinterließe Rollen, die nicht mehr stimmen.
 | `file.list` (Ordner, Suche, Schlagwort), `file.read` (Daten + Versionen, kein Inhalt) | nein | **ja** |
 | `file.create` (Inhalt base64, ≤ 10 MB), `file.update` (Name, Titel, Beschreibung, Schlagwörter, Ordner), `file.delete` (Papierkorb) | ja | **ja** |
 | `activity.list` | nein | **ja** |
-| intern: `folder.remove`, `folder.restore`, `file.remove`, `file.restore` (Rückgängig) | | |
+| (0.2) `template.list`, `doc.read` (Markdown-Text + Version) | nein | **ja** |
+| (0.2) `doc.create` (Text oder Vorlage), `doc.update` (ganzer Text, `base_version` gegen gleichzeitiges Schreiben) | ja | **ja** |
+| intern: `folder.remove`, `folder.restore`, `file.remove`, `file.restore`, `doc.revert` (Rückgängig) | | |
 
 Dateien sind „personenbezogen“: Namen und Inhalte von Vorstandsunterlagen handeln oft von Menschen, und jede Antwort an den
 KI-Assistenten geht an einen fremden Anbieter. Der Assistent kann deshalb die Struktur anlegen, aber keine Dateien sehen; ein
@@ -160,14 +165,33 @@ MCP-Schlüssel braucht `ablage:personal`. Ordnernamen gelten als Struktur.
 Protokoll, Mitgliederbereich, Backoffice, Block, Download-Route, Operationen, DE/EN, Ereignis `member.roles` (+ Verein 1.23 antwortet),
 Tests `AblageTests`, `AblageRightsTests`, `AblageOpsTests`, `AblageStringsTests`.
 
-**Phase 2 (nur Entwurf — erst nach OK):**
-- **Dokumente im Browser schreiben:** eine Datei der Art `doc` (Endung `.md`, Inhalt Markdown in einer Version wie jede andere Datei,
-  also mit Versionen und Papierkorb). Editor: Markdown mit Vorschau, gerendert vom eigenen sicheren Renderer nach dem Muster von
-  `DocsMarkdown` (alles kodieren, nur eigene Tags heraus, Adressen über `SafeUrl`) — kopiert, nicht referenziert (Plugins kennen
-  einander nicht). Kein Rich-Text-Editor mit freiem HTML.
-- **PDF-Export mit Briefkopf** wie Verein (`IPluginSite.LogoUrl`, Name/Adresse aus Einstellungen, ein eigener kleiner PDF-Schreiber wie
-  `ShopPdf`/`VereinPdf`), als neue Version „PDF“ neben dem Text ablegbar.
-- **Vorlagen:** Ordner „Vorlagen“ mit Markdown-Dokumenten und Platzhaltern (`{{datum}}`, `{{titel}}`, `{{seite}}`); „Neu aus Vorlage“
-  (Protokoll, Einladung, Rundschreiben). Mitgelieferte Starter nur einmal angeboten (Marke wie `seed.offered`).
-- Später denkbar: Freigabe-Links mit Ablauf für Externe (Steuerberater), Benachrichtigung bei neuen Dateien in einem Ordner,
-  Aufbewahrungsfristen je Ordner, Volltextsuche in PDFs.
+**Phase 2 (gebaut, 0.2):**
+- **Dokumente im Browser schreiben:** ein Dokument ist eine gewöhnliche Datei mit Endung `.md` (Markdown) — Speichern legt eine
+  **Version** an wie ein Hochladen, also gelten Versionen, Papierkorb, Rechte, Suche und Backup ohne eigene Tabelle. „Neues Dokument
+  schreiben“ im Ordner (Titel = Dateiname `Titel.md`; gibt es den Namen schon, wird abgelehnt — nie still eine Version).
+  Editor (`/ablage/datei/{id}/bearbeiten`, Backoffice `files/{id}/edit`): Textfeld, **Vorschau vom Server** (derselbe Renderer wie die
+  Seite — kein zweiter Markdown-Renderer im Browser), Notiz zur Version, Formatierungshilfe, Frage beim Verlassen mit ungespeichertem Text.
+  **Gleichzeitiges Schreiben:** das Formular trägt die Version, von der es ausging (`base`); hat inzwischen jemand gespeichert, wird
+  nichts geschrieben, der Text bleibt im Editor mit Hinweis, ein zweites „Speichern“ legt ihn als neue Version darüber (die andere
+  bleibt in den Versionen). Unveränderter Text = keine neue Version.
+- **Renderer `AblageMarkdown`** — EIN Parse in Blöcke und Runs, zweimal gezeichnet (HTML und PDF), damit beide dasselbe sagen.
+  Überschriften, Absätze, **fett**/*kursiv*/`code`, Links, Listen (eingerückt, nummeriert, Aufgaben `- [ ]`), Zitat, Code-Block,
+  Trennlinie, Tabellen. Alles wird kodiert, nur die eigenen Tags kommen heraus, eine Adresse muss `SafeUrl` bestehen (http(s),
+  mailto, lokaler Pfad, Anker — kein `//`, `javascript:`, `data:`). Überschriften rutschen eine Ebene tiefer (das `h1` der Seite ist
+  der Dateiname). Eigener Code nach dem Muster des Docs-Plugins, nicht referenziert.
+- **PDF mit Briefkopf** (`AblagePrint`, `AblagePdf` = Kopie des Verein-PDF-Schreibers, erweitert um Helvetica-Oblique/BoldOblique
+  und Courier): Einstellungsgruppe „Briefkopf (PDF)“ — Logo (leer = Logo der Website, ein SVG wird übersprungen), Zeilen oben rechts
+  (leer = Name und Adresse der Website), Fußzeile, Farbe. „Als PDF“ zeigt es (jeder, der lesen darf), „**Als PDF ablegen**“ legt
+  `Titel.pdf` daneben in den Ordner — beim nächsten Mal als neue Version dieser PDF-Datei (was hinausging, bleibt in der Geschichte).
+  Links stehen im PDF mit ihrer Adresse in Klammern (Papier kann man nicht klicken).
+- **Vorlagen:** jeder Ordner kann **Vorlagen-Ordner** sein (Häkchen im Backoffice, Spalte `folders.templates`); seine `.md`-Dateien
+  werden beim neuen Dokument angeboten — jedem, der den Ordner lesen darf (die Vorlagen-id aus dem Formular wird gegen DIESE Liste
+  geprüft). Platzhalter beim Anlegen: `{{datum}}`/`{{date}}`, `{{uhrzeit}}`/`{{time}}`, `{{jahr}}`/`{{year}}`, `{{titel}}`/`{{title}}`,
+  `{{name}}`/`{{author}}` (wer anlegt), `{{seite}}`/`{{site}}`; unbekannte bleiben stehen. **Beispielvorlagen** (Protokoll mit
+  Anwesenheit/TOPs/Beschlüssen/Aufgaben, Einladung zur Mitgliederversammlung, Rundschreiben; in der Sprache des Backoffice) legt ein
+  Knopf unter Ordner an — Ordner „Vorlagen“, lesen alle Mitglieder, ändern nur das Backoffice. Abweichend vom Entwurf keine
+  automatische Starter-Marke: es gibt nichts Automatisches, ein zweiter Klick ergänzt nur Fehlendes und überschreibt nie eine geänderte Vorlage.
+- Tests: `AblageMarkdownTests`, `AblageDocsTests` (Schreiben, Konflikt, Vorlagen, PDF, Rechte, Operationen).
+
+**Später denkbar:** Freigabe-Links mit Ablauf für Externe (Steuerberater), Benachrichtigung bei neuen Dateien in einem Ordner,
+Aufbewahrungsfristen je Ordner, Volltextsuche in PDFs, Bilder in Dokumenten.

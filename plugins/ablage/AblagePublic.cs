@@ -22,6 +22,8 @@ public static class AblageUrls
         Base(ctx) + "/suche" + (tag.Length > 0 ? "?tag=" + Uri.EscapeDataString(tag) : q.Length > 0 ? "?q=" + Uri.EscapeDataString(q) : "");
     public static string Trash(IPluginContext ctx) => Base(ctx) + "/papierkorb";
     public static string Upload(IPluginContext ctx) => Base(ctx) + "/hochladen";
+    public static string Edit(IPluginContext ctx, long id) => File(ctx, id) + "/bearbeiten";
+    public static string Pdf(IPluginContext ctx, long id) => File(ctx, id) + "/pdf";
 }
 
 /// <summary>
@@ -43,6 +45,8 @@ public static class AblagePublic
         b.Route(AblageUrls.Root + "/ordner/{id}", FolderAsync, form);
         b.Route(AblageUrls.Root + "/datei/{id}", FileAsync, form);
         b.Route(AblageUrls.Root + "/datei/{id}/download", DownloadAsync, read);
+        b.Route(AblageUrls.Root + "/datei/{id}/bearbeiten", EditAsync, form);
+        b.Route(AblageUrls.Root + "/datei/{id}/pdf", PdfAsync, read);
         b.Route(AblageUrls.Root + "/hochladen", UploadAsync, new PublicRouteOptions
         {
             Methods = PluginMethod.Post, RequireMember = true, Antiforgery = true, PostsPerMinute = 120, MaxBodyMegabytes = AblageSettings.HardMaxMb
@@ -179,6 +183,13 @@ public static class AblagePublic
                         return PluginResult.Redirect(AblageUrls.Folder(ctx, id) + "?m=trashed");
                     }
                     return NotFound(ctx);
+                case "newDoc":
+                {
+                    var (doc, problem) = await NewDocAsync(ctx, store, tree, v, who, id, ctx.Request.F("title"), ctx.Request.F("template"), ct);
+                    if (doc is not null) return PluginResult.Redirect(AblageUrls.Edit(ctx, doc.Id) + "?m=docCreated");
+                    error = problem;
+                    break;
+                }
             }
             tree = await store.TreeAsync(ct);
             folder = tree.Get(id)!;
@@ -208,17 +219,45 @@ public static class AblagePublic
         if (files.Count > 0) sb.Append(FileTable(ctx, tree, files, showFolder: false, trashFrom: write == Access.Allowed ? id : 0));
         else if (subs.Count == 0) sb.Append("<div class=\"ab-empty\"><p>").Append(H(ctx.T("ablage.pub.emptyFolder"))).Append("</p></div>");
 
-        if (write == Access.Allowed) sb.Append(WriterTools(ctx, v, tree, folder));
+        if (write == Access.Allowed) sb.Append(WriterTools(ctx, v, tree, folder, await AblageDocs.TemplatesAsync(store, tree, v, ct)));
         else if (write == Access.NeedsTwoFactor)
             sb.Append("<p class=\"ab-notice\">").Append(H(ctx.T("ablage.pub.twoFactorToWrite"))).Append(" <a href=\"")
               .Append(H(MemberPaths.Security + "?pflicht=1&returnUrl=" + Uri.EscapeDataString(Here(ctx)))).Append("\">").Append(H(ctx.T("ablage.pub.twoFactorSetUp"))).Append("</a></p>");
         return Page(ctx, folder.Name, sb.ToString());
     }
 
-    /// <summary>Upload, new folder, rename and trash for whoever may write here.</summary>
-    private static string WriterTools(IPluginContext ctx, Viewer v, FolderTree tree, Folder folder)
+    /// <summary>
+    /// A new written document in a folder, empty or from a template. A template must be one the viewer may read (the id comes from a form and is
+    /// checked against that list, never just looked up).
+    /// </summary>
+    public static async Task<(FileItem? Doc, string? Error)> NewDocAsync(IPluginContext ctx, AblageStore store, FolderTree tree, Viewer v, Actor who, long folderId,
+        string title, string templateId, CancellationToken ct)
+    {
+        var text = "";
+        if (long.TryParse(templateId, out var tid) && tid > 0)
+        {
+            var template = (await AblageDocs.TemplatesAsync(store, tree, v, ct)).FirstOrDefault(t => t.Id == tid);
+            if (template is null) return (null, ctx.T("ablage.err.noTemplate"));
+            text = AblageDocs.Fill(ctx, await AblageDocs.ReadTextAsync(ctx, store, template, 0, ct) ?? "", Line(title, 120), who.Name);
+        }
+        return await AblageDocs.CreateAsync(ctx, store, who, folderId, title, text, ct);
+    }
+
+    /// <summary>Upload, new document, new folder, rename and trash for whoever may write here.</summary>
+    private static string WriterTools(IPluginContext ctx, Viewer v, FolderTree tree, Folder folder, IReadOnlyList<FileItem> templates)
     {
         var sb = new StringBuilder("<div class=\"ab-tools\">");
+        sb.Append("<details class=\"ab-box\"><summary><i class=\"ti ti-file-pencil\" aria-hidden=\"true\"></i> ").Append(H(ctx.T("ablage.pub.newDoc"))).Append("</summary>")
+          .Append("<form method=\"post\">").Append(ctx.Antiforgery).Append("<input type=\"hidden\" name=\"action\" value=\"newDoc\">")
+          .Append(Field(ctx.T("ablage.field.title"), $"<input type=\"text\" name=\"title\" required maxlength=\"120\" placeholder=\"{H(ctx.T("ablage.pub.newDocPlaceholder"))}\">"));
+        if (templates.Count > 0)
+        {
+            var options = new StringBuilder("<option value=\"\">").Append(H(ctx.T("ablage.pub.noTemplate"))).Append("</option>");
+            foreach (var t in templates) options.Append("<option value=\"").Append(I(t.Id)).Append("\">").Append(H(AblagePrint.StripExt(t.Shown))).Append("</option>");
+            sb.Append(Field(ctx.T("ablage.pub.template"), "<select name=\"template\">" + options + "</select>"));
+        }
+        sb.Append("<p class=\"ab-muted ab-small\">").Append(H(ctx.T("ablage.pub.newDocHint"))).Append("</p>")
+          .Append("<button class=\"ab-btn\" type=\"submit\">").Append(H(ctx.T("ablage.pub.newDocButton"))).Append("</button></form></details>");
         if (v.SignedIn)
         {
             sb.Append("<form class=\"ab-box\" method=\"post\" action=\"").Append(AblageUrls.Upload(ctx)).Append("\" enctype=\"multipart/form-data\">").Append(ctx.Antiforgery)
@@ -295,6 +334,13 @@ public static class AblagePublic
                 case "trash":
                     await AblageActions.TrashFileAsync(store, who, file, ct);
                     return PluginResult.Redirect(AblageUrls.Folder(ctx, file.FolderId) + "?m=trashed");
+                case "storePdf" when AblageDocs.IsDoc(file):
+                {
+                    var r = await AblageDocs.StorePdfAsync(ctx, store, who, file, ct);
+                    if (r.Error is null && r.File is not null) return PluginResult.Redirect(AblageUrls.File(ctx, r.File.Id) + "?m=pdfStored");
+                    error = r.Error;
+                    break;
+                }
             }
             file = await store.FileAsync(file.Id, ct) ?? file;
         }
@@ -306,15 +352,29 @@ public static class AblagePublic
         sb.Append(Notice(ctx, error));
         sb.Append("<div class=\"ab-head\"><div><h1><i class=\"ti ").Append(Icon(file.Ext)).Append("\" aria-hidden=\"true\"></i> ").Append(H(file.Shown)).Append("</h1>");
         if (file.Title.Length > 0) sb.Append("<p class=\"ab-muted\">").Append(H(file.Name)).Append("</p>");
-        sb.Append("</div><div class=\"ab-actions\"><a class=\"ab-btn\" href=\"").Append(AblageUrls.Download(ctx, file.Id)).Append("\"><i class=\"ti ti-download\" aria-hidden=\"true\"></i> ")
+        var isDoc = AblageDocs.IsDoc(file);
+        sb.Append("</div><div class=\"ab-actions\">");
+        if (isDoc)
+        {
+            if (write == Access.Allowed)
+                sb.Append("<a class=\"ab-btn\" href=\"").Append(AblageUrls.Edit(ctx, file.Id)).Append("\"><i class=\"ti ti-pencil\" aria-hidden=\"true\"></i> ").Append(H(ctx.T("ablage.pub.editDoc"))).Append("</a>");
+            sb.Append("<a class=\"ab-btn ghost\" href=\"").Append(AblageUrls.Pdf(ctx, file.Id)).Append("\" target=\"_blank\" rel=\"noopener\"><i class=\"ti ti-file-type-pdf\" aria-hidden=\"true\"></i> ")
+              .Append(H(ctx.T("ablage.pub.asPdf"))).Append("</a>");
+            if (write == Access.Allowed)
+                sb.Append("<form method=\"post\" class=\"ab-inline\">").Append(ctx.Antiforgery).Append("<input type=\"hidden\" name=\"action\" value=\"storePdf\"><button class=\"ab-btn ghost\" type=\"submit\" title=\"")
+                  .Append(H(ctx.T("ablage.pub.storePdfHint"))).Append("\"><i class=\"ti ti-file-export\" aria-hidden=\"true\"></i> ").Append(H(ctx.T("ablage.pub.storePdf"))).Append("</button></form>");
+        }
+        sb.Append("<a class=\"ab-btn").Append(isDoc ? " ghost" : "").Append("\" href=\"").Append(AblageUrls.Download(ctx, file.Id)).Append("\"><i class=\"ti ti-download\" aria-hidden=\"true\"></i> ")
           .Append(H(ctx.T("ablage.pub.download"))).Append("</a>");
         if (Inline(file.Ext))
             sb.Append("<a class=\"ab-btn ghost\" href=\"").Append(AblageUrls.Download(ctx, file.Id, inline: true)).Append("\" target=\"_blank\" rel=\"noopener\"><i class=\"ti ti-external-link\" aria-hidden=\"true\"></i> ")
               .Append(H(ctx.T("ablage.pub.openNew"))).Append("</a>");
         sb.Append("</div></div>");
 
-        sb.Append("<div class=\"ab-file\"><div class=\"ab-preview\">");
-        if (file.Ext == ".pdf")
+        sb.Append("<div class=\"ab-file\"><div class=\"ab-preview").Append(isDoc ? " ab-paper" : "").Append("\">");
+        if (isDoc)
+            sb.Append(AblageMarkdown.Html(await AblageDocs.ReadTextAsync(ctx, store, file, 0, ct) ?? ""));
+        else if (file.Ext == ".pdf")
             sb.Append("<iframe src=\"").Append(AblageUrls.Download(ctx, file.Id, inline: true)).Append("\" title=\"").Append(H(file.Shown)).Append("\" loading=\"lazy\"></iframe>");
         else if (IsImage(file.Ext))
             sb.Append("<img src=\"").Append(AblageUrls.Download(ctx, file.Id, inline: true)).Append("\" alt=\"").Append(H(file.Shown)).Append("\">");
@@ -396,6 +456,108 @@ public static class AblagePublic
         var text = ctx.T(key);
         if (text == key) text = a.Action;
         return a.Detail.Length > 0 ? text + " (" + a.Detail + ")" : text;
+    }
+
+    // ---- a written document -------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// The editor of a document: the Markdown text, a preview drawn by the server (the same renderer as the page, so it shows exactly what will be
+    /// saved), a note for the version. Saving checks the version the writer started from; when somebody saved in between, the text stays in the
+    /// editor and a second "Speichern" lays it over as the next version (the other one stays in the versions).
+    /// </summary>
+    public static async Task<PluginResult> EditAsync(IPluginContext ctx, CancellationToken ct)
+    {
+        var store = new AblageStore(ctx.Data);
+        var v = await AblageActions.ViewerAsync(ctx, ct);
+        var file = await store.FileAsync(Id(ctx), ct);
+        if (file is null || file.IsTrashed || !AblageDocs.IsDoc(file)) return NotFound(ctx);
+        var tree = await store.TreeAsync(ct);
+        if (Gate(ctx, tree, v, file.FolderId) is { } deny) return deny;
+        var write = AblageRights.CanWrite(tree, v, file.FolderId);
+        if (write == Access.NeedsTwoFactor) return TwoFactor(ctx);
+        if (write != Access.Allowed) return NotFound(ctx);
+
+        string text, note = "";
+        long baseVersion = file.Version;
+        string? error = null, preview = null;
+        if (ctx.Request.IsPost)
+        {
+            text = AblageDocs.Normalize(ctx.Request.F("text"));
+            note = Line(ctx.Request.F("note"), 200);
+            baseVersion = long.TryParse(ctx.Request.F("base"), out var b) ? b : 0;
+            if (ctx.Request.Action == "save")
+            {
+                var r = await AblageDocs.SaveAsync(ctx, store, Actor.Of(ctx), file, text, baseVersion, note, ct);
+                if (r.Error is null) return PluginResult.Redirect(AblageUrls.File(ctx, file.Id) + (r.Changed ? "?m=docSaved" : "?m=docUnchanged"));
+                error = r.Error;
+                baseVersion = file.Version;                                       // a second click saves over the other version (which stays in the history)
+            }
+            else preview = AblageMarkdown.Html(text);
+        }
+        else text = await AblageDocs.ReadTextAsync(ctx, store, file, 0, ct) ?? "";
+
+        var sb = new StringBuilder();
+        sb.Append(Toolbar(ctx, v, ""));
+        sb.Append(Crumbs(ctx, tree, v, file.FolderId, true));
+        sb.Append(Notice(ctx, error));
+        sb.Append("<div class=\"ab-head\"><div><h1><i class=\"ti ti-file-pencil\" aria-hidden=\"true\"></i> ").Append(H(file.Shown)).Append("</h1><p class=\"ab-muted ab-small\">")
+          .Append(H(ctx.T("ablage.pub.editingVersion", I(file.Version), Stamp(ctx, file.Updated)))).Append("</p></div>")
+          .Append("<div class=\"ab-actions\"><a class=\"ab-btn ghost\" href=\"").Append(AblageUrls.File(ctx, file.Id)).Append("\">").Append(H(ctx.T("ablage.pub.cancel"))).Append("</a></div></div>");
+        sb.Append("<form method=\"post\" class=\"ab-editor\" data-ab-editor>").Append(ctx.Antiforgery)
+          .Append("<input type=\"hidden\" name=\"base\" value=\"").Append(I(baseVersion)).Append("\">")
+          .Append("<div class=\"ab-edit-grid").Append(preview is not null ? " with-preview" : "").Append("\"><label class=\"ab-field\"><span>").Append(H(ctx.T("ablage.pub.text"))).Append("</span>")
+          .Append("<textarea name=\"text\" rows=\"24\" class=\"ab-code\" spellcheck=\"true\" maxlength=\"").Append(I(AblageDocs.MaxTextChars)).Append("\">").Append(H(text)).Append("</textarea></label>");
+        if (preview is not null)
+            sb.Append("<div class=\"ab-field\"><span>").Append(H(ctx.T("ablage.pub.preview"))).Append("</span><div class=\"ab-preview ab-paper\">").Append(preview).Append("</div></div>");
+        sb.Append("</div>")
+          .Append(Field(ctx.T("ablage.field.note"), $"<input type=\"text\" name=\"note\" maxlength=\"200\" value=\"{H(note)}\" placeholder=\"{H(ctx.T("ablage.pub.notePlaceholder"))}\">"))
+          .Append("<div class=\"ab-actions\"><button class=\"ab-btn\" type=\"submit\" name=\"action\" value=\"save\"><i class=\"ti ti-device-floppy\" aria-hidden=\"true\"></i> ")
+          .Append(H(ctx.T("ablage.pub.save"))).Append("</button><button class=\"ab-btn ghost\" type=\"submit\" name=\"action\" value=\"preview\"><i class=\"ti ti-eye\" aria-hidden=\"true\"></i> ")
+          .Append(H(ctx.T("ablage.pub.preview"))).Append("</button></div></form>");
+        sb.Append(FormatHelp(ctx));
+        sb.Append(DirtyScript);
+        return Page(ctx, ctx.T("ablage.pub.editTitle", file.Shown), sb.ToString());
+    }
+
+    /// <summary>What can be written, as a small table under the editor.</summary>
+    private static string FormatHelp(IPluginContext ctx)
+    {
+        var rows = new (string Syntax, string Key)[]
+        {
+            ("# …   ## …   ### …", "ablage.fmt.heading"), ("**…**", "ablage.fmt.bold"), ("*…*", "ablage.fmt.italic"), ("- …", "ablage.fmt.list"),
+            ("1. …", "ablage.fmt.numbered"), ("- [ ] …   - [x] …", "ablage.fmt.task"), ("> …", "ablage.fmt.quote"), ("[…](https://…)", "ablage.fmt.link"),
+            ("| A | B |\n| --- | --- |\n| 1 | 2 |", "ablage.fmt.table"), ("---", "ablage.fmt.rule"), ("`…`", "ablage.fmt.code")
+        };
+        var sb = new StringBuilder("<details class=\"ab-box ab-help\"><summary><i class=\"ti ti-help\" aria-hidden=\"true\"></i> ").Append(H(ctx.T("ablage.pub.formatHelp")))
+            .Append("</summary><table class=\"ab-table\"><tbody>");
+        foreach (var (syntax, key) in rows) sb.Append("<tr><td><code>").Append(H(syntax).Replace("\n", "<br>")).Append("</code></td><td>").Append(H(ctx.T(key))).Append("</td></tr>");
+        return sb.Append("</tbody></table><p class=\"ab-muted ab-small\">").Append(H(ctx.T("ablage.fmt.placeholders"))).Append("</p></details>").ToString();
+    }
+
+    /// <summary>Asks before leaving the editor with unsaved changes (the browser's own question; not when the form is sent).</summary>
+    private const string DirtyScript = """
+<script>(function(){var f=document.querySelector('form[data-ab-editor]');if(!f)return;var t=f.querySelector('textarea'),start=t.value,sending=false;
+f.addEventListener('submit',function(){sending=true;});window.addEventListener('beforeunload',function(e){if(!sending&&t.value!==start){e.preventDefault();e.returnValue='';}});})();</script>
+""";
+
+    /// <summary>A document as a PDF on the letterhead, for reading or printing (nothing is stored; "Als PDF ablegen" on the file's page stores one).</summary>
+    public static async Task<PluginResult> PdfAsync(IPluginContext ctx, CancellationToken ct)
+    {
+        var store = new AblageStore(ctx.Data);
+        var v = await AblageActions.ViewerAsync(ctx, ct);
+        var file = await store.FileAsync(Id(ctx), ct);
+        if (file is null || file.IsTrashed || !AblageDocs.IsDoc(file)) return PluginResult.NotFound();
+        var tree = await store.TreeAsync(ct);
+        if (Gate(ctx, tree, v, file.FolderId) is { } deny) return deny.Kind == PluginResult.ResultKind.Redirect ? deny : PluginResult.NotFound();
+        return await PdfOfAsync(ctx, store, file, ct);
+    }
+
+    /// <summary>The PDF answer for a document (member area and back office).</summary>
+    public static async Task<PluginResult> PdfOfAsync(IPluginContext ctx, AblageStore store, FileItem file, CancellationToken ct)
+    {
+        var text = await AblageDocs.ReadTextAsync(ctx, store, file, 0, ct);
+        if (text is null) return PluginResult.NotFound();
+        return AblagePrint.Result(await AblagePrint.DocumentAsync(ctx, file, text, ct), file.Shown);
     }
 
     // ---- the download -------------------------------------------------------------------------------------------------
@@ -631,14 +793,15 @@ public static class AblagePublic
         if (!Messages.Contains(m)) return "";
         var text = m == "uploaded" && long.TryParse(ctx.Request.Q("n"), out var n) ? Count(ctx, "ablage.count.uploaded.", n) : ctx.T("ablage.msg." + m);
         if (m == "uploaded" && long.TryParse(ctx.Request.Q("v"), out var asVersion) && asVersion > 0) text += " " + Count(ctx, "ablage.count.asVersion.", asVersion);
-        return $"<div class=\"ab-notice {(m == "nothing" ? "" : "ok")}\" role=\"status\">{H(text)}</div>";
+        return $"<div class=\"ab-notice {(m is "nothing" or "docUnchanged" ? "" : "ok")}\" role=\"status\">{H(text)}</div>";
     }
 
-    private static readonly HashSet<string> Messages = new() { "uploaded", "versionUploaded", "versionRestored", "folderCreated", "saved", "trashed", "restored", "nothing" };
+    private static readonly HashSet<string> Messages = new() { "uploaded", "versionUploaded", "versionRestored", "folderCreated", "saved", "trashed", "restored", "nothing",
+        "docCreated", "docSaved", "docUnchanged", "pdfStored" };
 
     /// <summary>The page in the site's layout, in the store's own scoped stylesheet (colours and lines from the site's variables).</summary>
     public static PluginResult Page(IPluginContext ctx, string title, string body) =>
-        PluginResult.Page($"<style>{Css}</style><section class=\"section\"><div class=\"container\"><div class=\"ablage\" data-ab-yes=\"{H(ctx.T("ablage.pub.confirmYes"))}\" data-ab-no=\"{H(ctx.T("ablage.pub.confirmNo"))}\">{body}</div></div></section>{AskScript}", title)
+        PluginResult.Page($"<style>{Css}{AblageMarkdown.Css}</style><section class=\"section\"><div class=\"container\"><div class=\"ablage\" data-ab-yes=\"{H(ctx.T("ablage.pub.confirmYes"))}\" data-ab-no=\"{H(ctx.T("ablage.pub.confirmNo"))}\">{body}</div></div></section>{AskScript}", title)
             .WithHeader("X-Robots-Tag", "noindex");
 
     /// <summary>
@@ -695,6 +858,11 @@ m.appendChild(d);d.showModal();k[1].focus();});})();</script>
         .ab-field{display:block;margin:0 0 10px}.ab-field span{display:block;font-weight:600;margin:0 0 5px;font-size:.92em}
         .ab-field input,.ab-field textarea,.ab-field select{width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--ab-line);border-radius:8px;font:inherit;background:transparent;color:inherit}
         .ab-dialog{max-width:420px;padding:20px 22px;border:1px solid var(--ab-line);border-radius:var(--ab-radius);background:var(--bg,#fff);color:inherit}.ab-dialog::backdrop{background:rgba(0,0,0,.35)}.ab-dialog p{margin:0 0 16px}.ab-dialog .ab-actions{justify-content:flex-end}
+        .ab-paper{background:var(--bg,#fff);padding:22px 26px;min-height:0}.ab-file .ab-paper{max-height:none}
+        .ab-edit-grid{display:grid;gap:16px}.ab-edit-grid.with-preview{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.ab-edit-grid .ab-preview{max-height:70vh;overflow:auto}
+        @media(max-width:900px){.ab-edit-grid.with-preview{grid-template-columns:1fr}}
+        .ablage textarea.ab-code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em;line-height:1.5;min-height:50vh;resize:vertical}
+        .ab-help table{margin-top:10px}.ab-help td{padding:6px 10px}.ab-help code{white-space:pre}
         .ab-history{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px;font-size:.92em}
         .ab-block h2,.ab-block h3{margin:0 0 10px}.ab-block ul{list-style:none;margin:0;padding:0}.ab-block li{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--ab-line)}
         .ab-block li:first-child{border-top:0}.ab-block li a{font-weight:600;text-decoration:none}.ab-block li small{margin-left:auto;opacity:.7;white-space:nowrap}

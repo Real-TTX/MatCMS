@@ -86,8 +86,27 @@
                 <div class="kv-value usage-cell" style="min-width:240px;">
                     <partial name="_UsageBar" model="@(new UsageBar(h.Cpu, (h.Cpus ?? 0) * 100.0, h.Cpus is int c ? $"{h.Cpu:0.#} % · {c} CPU" : $"{h.Cpu:0.#} %", "CPU"))" />
                     <partial name="_UsageBar" model="@(new UsageBar(h.Mem, h.MemTotal ?? 0, h.MemTotal is long mt ? $"{HostFmt.Bytes(h.Mem)} / {HostFmt.Bytes(mt)}" : HostFmt.Bytes(h.Mem), "RAM"))" />
+                    <partial name="_HostDiskBars" model="h.Disks" />
                 </div>
             </div>
+            @if (h.Disks.Count > 0)
+            {
+                <div class="kv">
+                    <div class="kv-label">@T["hostdash.disk"]</div>
+                    <div class="kv-value">
+                        @foreach (var disk in h.Disks)
+                        {
+                            var lvl = DiskSpace.Level(disk);
+                            <div>
+                                <span class="mono">@disk.Path</span> <span class="muted">@HostFmt.DiskRoles(disk)</span>
+                                @T["hostdash.diskDetail", HostFmt.Bytes(disk.Used), HostFmt.Bytes(disk.Free), HostFmt.Bytes(disk.Total), disk.Percent]
+                                @if (lvl != DiskSpace.Ok) { <span class="badge @(lvl == DiskSpace.Err ? "badge-err" : "badge-warn")">@T["hostdash.diskLow"]</span> }
+                            </div>
+                        }
+                        @if (n?.DisksAt is DateTime da) { <div class="help">@T["hostdash.diskMeasured", da.ToLocalTime().ToString("dd.MM.yyyy HH:mm")]</div> }
+                    </div>
+                </div>
+            }
         }
         @if (n is not null)
         {

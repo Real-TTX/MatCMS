@@ -10,6 +10,10 @@
     var memUsed = d.Hosts.Sum(h => h.Mem);
     var memTotal = d.Hosts.Where(h => h.MemTotal is not null).Sum(h => h.MemTotal!.Value);
     var updates = Model.Candidates.Count + Model.OutdatedAgents.Count + (Model.CloudUpdateAvailable ? 1 : 0);
+    // The disk tile shows the FULLEST file system of all hosts — the one that stops its sites first — by the room it has left.
+    var fullest = d.Hosts.Where(h => !h.Revoked).SelectMany(h => h.Disks.Select(x => (Host: h, Disk: x)))
+        .OrderByDescending(x => DiskSpace.Rank(DiskSpace.Level(x.Disk))).ThenByDescending(x => x.Disk.Percent).FirstOrDefault();
+    var diskLevel = fullest.Disk is null ? DiskSpace.Ok : DiskSpace.Level(fullest.Disk);
 }
 <partial name="_HostingTabs" model='"overview"' />
 
@@ -30,6 +34,14 @@
         <div class="l">@T["hostdash.memory"]</div>
         <div class="s">@(memTotal > 0 ? T["hostdash.ofTotal", HostFmt.Bytes(memTotal)] : "—")</div>
     </div>
+    @if (fullest.Disk is { } fd)
+    {
+        <a class="stat @(diskLevel == DiskSpace.Err ? "is-err" : diskLevel == DiskSpace.Warn ? "is-warn" : "")" asp-page="Nodes/Details" asp-route-id="@fullest.Host.NodeId">
+            <div class="n">@HostFmt.Bytes(fd.Free)</div>
+            <div class="l">@T["hostdash.diskTile"]</div>
+            <div class="s">@T["hostdash.diskTileSub", fd.Percent, Hosts.Text(fullest.Host.NodeId, fullest.Host.Name)]</div>
+        </a>
+    }
     <a class="stat @(updates > 0 ? "is-warn" : "")" href="#updates">
         <div class="n">@updates</div>
         <div class="l">@T["hosting.navUpdates"]</div>
@@ -68,6 +80,7 @@
                         <td class="usage-cell">
                             <partial name="_UsageBar" model="@(new UsageBar(h.Cpu, (h.Cpus ?? 0) * 100.0, h.Cpus is int c ? $"{h.Cpu:0.#} % · {c} CPU" : $"{h.Cpu:0.#} %", "CPU"))" />
                             <partial name="_UsageBar" model="@(new UsageBar(h.Mem, h.MemTotal ?? 0, h.MemTotal is long mt ? $"{HostFmt.Bytes(h.Mem)} / {HostFmt.Bytes(mt)}" : HostFmt.Bytes(h.Mem), "RAM"))" />
+                            <partial name="_HostDiskBars" model="h.Disks" />
                         </td>
                     </tr>
                 }

@@ -42,6 +42,15 @@ public class Node
     public int? Cpus { get; set; }
     public long? MemTotal { get; set; }
 
+    /// <summary>The host's file systems as the agent last measured them (JSON list of <c>HostDisk</c>, read through
+    /// <c>DiskSpace.Read</c>) and when. Null for an agent that predates the field.</summary>
+    public string? DisksJson { get; set; }
+    public DateTime? DisksAt { get; set; }
+
+    /// <summary>The disk level last mailed about ("warn" | "err", null = none) — the "Speicherplatz knapp" mail goes out
+    /// once per rise, not once per monitor tick (<c>DiskSpace.Transition</c>).</summary>
+    public string? DiskNotified { get; set; }
+
     /// <summary>The MatCMS containers on the host as last reported (JSON list of
     /// <c>NodeContainer</c>). Classification looks instances up here.</summary>
     public string? InventoryJson { get; set; }

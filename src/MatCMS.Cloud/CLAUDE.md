@@ -896,6 +896,23 @@ login same-site; it is not used by this flow.
   sample, cached 15 s; nodes from the inventory, whose agent samples usage at most once a minute and reports host size,
   `Node.Cpus/MemTotal`, migration `AddNodeResources`), also `/api/v1/hosting/overview` + MCP `get_hosting_overview`;
   images via `/api/v1/hosting/images(/prune)?node=<id>` + MCP `list_images`/`prune_images` (`nodeId`, absent = this host).
+  **Disk space per host** (`Services/DiskSpace.cs`: `DiskSpace` = pure rules, `HostDiskService` = the one reader): a statfs
+  (`DriveInfo`), NO Docker call — inside a container `/` is the overlay, whose statfs answers for the file system holding
+  Docker's data root, where every site's appdata volume lives (Docker's `/system/df` adds up sizes but cannot say what is
+  LEFT); the cloud also measures its appdata folder, and the same file system measured twice is folded into one entry
+  (same size, nearly the same room — .NET gives no device id). Used share = used / (used + available), as `df` prints it.
+  This host is measured on demand (cached 10 s; `DockerRootDir` from `/info` only labels it); a node's agent measures about
+  once a minute, even while its daemon is down, and sends `Disks` on the heartbeat (additive — an older agent sends none
+  and the bar says "—", update the agent) → `Node.DisksJson/DisksAt` (migration `AddNodeDisks`), cleaned by
+  `DiskSpace.Clean` before it is stored. Shown as a "Disk" bar under CPU/RAM (`_HostDiskBars`, `UsageBar.Disk`: amber from
+  85 %, red from 95 % or < 2 GB free — FIXED thresholds, no setting), a tile with the fullest disk on Hosting → Übersicht and
+  a detail row on the host's page. Warned about on the attention list (kind `diskLow`, fleet scope; an OFFLINE node's
+  figures are stale and left out) and by mail: event `diskFull` (fleet-only), sent by the monitor once per RISE of the
+  level (`DiskSpace.Transition`; remembered on `Node.DiskNotified` / setting `hosting.diskNotified`, bookkeeping outside
+  the config backup). A matrix saved before the event existed gets it on every row that has `nodeOffline`
+  (`NotificationService.Upgrade`, `NotifyMatrix.Known` records what a save saw — a box unticked later stays unticked).
+  `/api/v1/hosting/disks?node=` + MCP `get_disk_space` (`nodeId`; absent = every host, `local` = this one); the overview's
+  hosts carry `disks`/`diskLevel` too.
   *Einstellungen* holds only the cloud's own configuration (Allgemein incl. Sicherheit, SMTP, KI, Backups, API); its old
   `?tab=hosting`/`?tab=docker` redirect into Hosting. *About* shows the version read-only.
   **No "also via API/MCP" footers and no narrating page intros; no icons inside action buttons.**

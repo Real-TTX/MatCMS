@@ -144,6 +144,32 @@ public class InstanceMonitorService : BackgroundService
                 "Auf dem Host prüfen: docker ps (läuft der Agent-Container?), docker logs <agent>."));
         }
 
+        // --- 0c) disks running full ------------------------------------------
+        // Once per RISE of the level (DiskSpace.Transition), remembered per host: this host in a setting, a node on its
+        // row. An offline node's figures are stale and are left alone — its outage has a mail of its own.
+        try
+        {
+            var hostDisks = sp.GetRequiredService<HostDiskService>();
+            var cloud = sp.GetRequiredService<CloudContext>();
+            var labels = sp.GetRequiredService<Nodes.HostLabels>();
+            var local = await hostDisks.LocalAsync(ct);
+            var (sendLocal, rememberLocal) = DiskSpace.Transition(cloud.Get(SettingKeys.HostingDiskNotified) is { Length: > 0 } ln ? ln : null, DiskSpace.Worst(local));
+            if ((rememberLocal ?? "") != (cloud.Get(SettingKeys.HostingDiskNotified) ?? ""))
+                await cloud.SaveAsync(new Dictionary<string, string?> { [SettingKeys.HostingDiskNotified] = rememberLocal ?? "" });
+            if (sendLocal) pending.Add(DiskMail(labels.Text(null, null), local));
+
+            var now = DateTime.UtcNow;
+            foreach (var node in await db.Nodes.Where(n => !n.Revoked && n.DisksJson != null).ToListAsync(ct))
+            {
+                if (!node.IsOnline(now)) continue;
+                var disks = DiskSpace.Read(node.DisksJson);
+                var (send, remember) = DiskSpace.Transition(node.DiskNotified, DiskSpace.Worst(disks));
+                node.DiskNotified = remember;
+                if (send) pending.Add(DiskMail("Node " + node.Name + (node.HostName is { Length: > 0 } hn ? $" ({hn})" : ""), disks));
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogWarning(ex, "Disk check failed"); }
+
         // Update notices are COLLECTED, not mailed one by one: a release drop otherwise sent a
         // separate mail for every instance ("richtiger Spam"). They are grouped by recipient list
         // below into one summary per target — recipients can differ per profile, so a single global
@@ -333,5 +359,23 @@ public class InstanceMonitorService : BackgroundService
                 "hier ist. In der Cloud lässt sich das Backup erneut anfordern oder das Entfernen " +
                 "zurücknehmen."));
         }
+    }
+
+    /// <summary>The "Speicherplatz knapp" mail for one host: every file system at or above the warning share, with what is
+    /// left and where to make room.</summary>
+    public static (string Event, Instance? Instance, string Subject, string Body) DiskMail(string host, List<HostDisk> disks)
+    {
+        var low = disks.Where(d => DiskSpace.Level(d) != DiskSpace.Ok).ToList();
+        var worst = DiskSpace.Fullest(low) ?? DiskSpace.Fullest(disks);
+        var lines = string.Join("\r\n", low.Select(d =>
+            $"- {HostFmt.DiskRoles(d)} ({d.Path}): {d.Percent} % belegt, {HostFmt.Bytes(d.Free)} frei von {HostFmt.Bytes(d.Total)}"));
+        return (NotifyEvents.DiskFull, null,
+            $"[MatCMS.Cloud] Speicherplatz knapp auf {host}" + (worst is null ? "" : $" ({worst.Percent} % belegt)"),
+            $"Auf {host} wird der Speicherplatz knapp:\r\n{lines}\r\n\r\n" +
+            "Läuft der Datenträger voll, stehen alle Websites darauf: die Datenbanken können nicht mehr schreiben, Uploads " +
+            "schlagen fehl, Updates können ihr Image nicht laden.\r\n\r\n" +
+            "Platz schaffen: Hosting → Host → Docker (alte Images aufräumen), alte Backups löschen, Websites auf einen anderen " +
+            "Host umziehen oder den Datenträger vergrößern. Diese Mail kommt erst wieder, wenn es schlimmer wird oder der Platz " +
+            "zwischendurch wieder reichte.");
     }
 }

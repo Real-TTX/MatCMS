@@ -12,7 +12,7 @@ namespace MatCMS.Cloud.Mcp;
 public class NotificationTools
 {
     [McpServerTool(Name = "get_notifications"), Description(
-        "Who is notified about what: the matrix rows (g:admins, g:operators, u:<userId>, e:<address>) with their subscribed events (offline, update, updateFailed, migration, nodeOffline, removal), plus the users that can be added as rows. Operators only ever receive events of their own instances and never fleet-only events. Requires an all-instances key.")]
+        "Who is notified about what: the matrix rows (g:admins, g:operators, u:<userId>, e:<address>) with their subscribed events (offline, update, updateFailed, migration, nodeOffline, diskFull, removal), plus the users that can be added as rows. Operators only ever receive events of their own instances and never fleet-only events. Requires an all-instances key.")]
     public static async Task<object> GetNotifications(McpContext me, NotificationService notify)
     {
         if (!me.Key.AllInstances) throw new McpException("Benachrichtigungen betreffen die ganze Cloud — nur mit einem Schlüssel für alle Instanzen.");

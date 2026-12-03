@@ -27,6 +27,10 @@ public sealed class NodeHeartbeatRequest
     public int? Cpus { get; set; }
     public long? MemTotal { get; set; }
 
+    /// <summary>The host's file systems (Docker's data root; <see cref="DiskSpace.Probe"/>), measured about once a minute.
+    /// Additive like Cpus: an older agent sends none and the cloud keeps showing "—".</summary>
+    public List<HostDisk>? Disks { get; set; }
+
     /// <summary>The MatCMS containers on the host; null = could not be listed (keep the last inventory).</summary>
     public List<NodeContainer>? Containers { get; set; }
 

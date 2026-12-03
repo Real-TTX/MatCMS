@@ -23,11 +23,14 @@ public sealed class AttentionService
     private readonly IMemoryCache _cache;
     private readonly Localizer _t;
     private readonly LinkGenerator _links;
+    private readonly HostDiskService _disks;
+    private readonly Nodes.HostLabels _hosts;
 
     public AttentionService(AppDbContext db, ReleaseWatcher releases, DockerHostService docker, VersionService version, EmailService mail,
-        IMemoryCache cache, Localizer t, LinkGenerator links)
+        IMemoryCache cache, Localizer t, LinkGenerator links, HostDiskService disks, Nodes.HostLabels hosts)
     {
         _db = db; _releases = releases; _docker = docker; _version = version; _mail = mail; _cache = cache; _t = t; _links = links;
+        _disks = disks; _hosts = hosts;
     }
 
     /// <summary>One line. <paramref name="Level"/>: err | warn | info. <paramref name="Kind"/>: what it is about (offline,
@@ -126,6 +129,21 @@ public sealed class AttentionService
                 if (n.LastSeenAt is not null && !n.IsOnline(now)) AddD("err", "nodeOffline", "ti-server-2", title, url, D("node", n.HostName ?? "—", n.Address ?? "—"), $"{n.LastSeenAt:dd.MM. HH:mm} UTC");
                 else if (!string.IsNullOrEmpty(n.DockerError)) AddD("err", "nodeDocker", "ti-server-2", title, url, D("node", n.HostName ?? "—", n.Address ?? "—"), n.DockerError);
                 if (Nodes.NodeService.AgentOutdated(n, cloudVersion)) AddD("info", "agentOutdated", "ti-server-2", title, url, D("agent"), n.AgentVersion ?? "", cloudVersion);
+                // An offline node's figures are stale — its outage is the line that matters then.
+                if (n.IsOnline(now)) AddDisks(HostDiskService.ForNode(n, now).Disks, title, url);
+            }
+            AddDisks(await _disks.LocalAsync(ct), _hosts.Text(null, null), Page("/Admin/Hosting/Nodes/Details"));
+
+            // A file system at or above the warning share — the bar on the Hosting pages turns the same colour.
+            void AddDisks(List<HostDisk> disks, string title, string url)
+            {
+                foreach (var d in disks)
+                {
+                    var level = DiskSpace.Level(d);
+                    if (level == DiskSpace.Ok) continue;
+                    AddD(level, "diskLow", "ti-database", title, url,
+                        D("disk", HostFmt.DiskRoles(d), d.Path, DiskSpace.WarnPercent, DiskSpace.CritPercent), d.Percent, HostFmt.Bytes(d.Free));
+                }
             }
             var check = await CloudUpdateAsync(ct);
             if (check is { Error: null, UpdateAvailable: true }) AddD("info", "cloudUpdate", "ti-cloud", L("cloud.title"), Page("/Admin/Hosting/Index", fragment: "updates"), D("running", check.Current), check.Latest ?? "");

@@ -62,11 +62,22 @@ public class HostingTools
     }
 
     [McpServerTool(Name = "get_hosting_overview"), Description(
-        "Hosting dashboard: every host (this cloud's Docker host and each node) with online state, CPU count, total RAM, running/total sites and summed CPU/RAM use; and every MatCMS container on them with instance, host, state, CPU %, RAM, domain, version and whether an update is available. Node figures are the agent's last sample (about once a minute). Requires the hosting right on an all-instances key.")]
+        "Hosting dashboard: every host (this cloud's Docker host and each node) with online state, CPU count, total RAM, running/total sites, summed CPU/RAM use and its disks (see get_disk_space); and every MatCMS container on them with instance, host, state, CPU %, RAM, domain, version and whether an update is available. Node figures are the agent's last sample (about once a minute). Requires the hosting right on an all-instances key.")]
     public static async Task<object> GetHostingOverview(McpContext me, HostingOverviewService overview, CancellationToken ct)
     {
         RequireCloudWide(me);
         return HostingOverviewJson.Overview(await overview.BuildAsync(ct));
+    }
+
+    [McpServerTool(Name = "get_disk_space"), Description(
+        "Disk space per host: for every file system that matters (Docker's data root — where every site's appdata volume, the images and the container layers live — and the cloud's own appdata) total, used and free bytes, the used share as df prints it, and a level: ok, warn (from warnPercent) or err (from critPercent, or less than critFreeBytes left). This cloud's host is measured on the call, a node as its agent last reported it (about once a minute; an agent older than the field reports none). A full disk stops every site on it. Requires the hosting right on an all-instances key.")]
+    public static async Task<object> GetDiskSpace(McpContext me, NodeService nodes, HostDiskService disks,
+        [Description("Node id (from list_nodes) for one node; 'local' for this cloud's host; omit for every host.")] string? nodeId = null, CancellationToken ct = default)
+    {
+        RequireCloudWide(me);
+        var (hosts, missing) = await disks.QueryAsync(nodes, nodeId, ct);
+        if (missing) throw new McpException("Node nicht gefunden.");
+        return HostDiskService.Json(hosts!);
     }
 
     [McpServerTool(Name = "list_images"), Description(

@@ -884,6 +884,15 @@ namespace MatCMS.Cloud.Data.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("DiskNotified")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("DisksAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DisksJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("DnsCredentialsEnc")
                         .HasColumnType("TEXT");
 

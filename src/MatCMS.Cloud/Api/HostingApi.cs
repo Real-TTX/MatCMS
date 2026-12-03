@@ -234,6 +234,18 @@ public static class HostingApi
             return Results.Json(HostingOverviewJson.Overview(await overview.BuildAsync(ctx.RequestAborted)));
         }).RequireRateLimiting("operatorApi");
 
+        // Disk space per host: ?node=<node id> for one node, "local" for this cloud's host, absent = every host. This host
+        // is measured now, a node as its agent last reported it (about once a minute). Same right as the overview.
+        app.MapGet("/api/v1/hosting/disks", async (HttpContext ctx, ApiKeyService keys, NodeService nodes, HostDiskService disks, string? node) =>
+        {
+            var (key, err) = await CallerAsync(ctx, keys);
+            if (err is not null) return err;
+            if (RequireCloudWide(key!) is { } denied) return denied;
+            var (hosts, missing) = await disks.QueryAsync(nodes, node, ctx.RequestAborted);
+            if (missing) return Results.Json(new { error = "Node nicht gefunden." }, statusCode: StatusCodes.Status404NotFound);
+            return Results.Json(HostDiskService.Json(hosts!));
+        }).RequireRateLimiting("operatorApi");
+
         // The MatCMS images of ONE host: ?node=<node id> (as in /api/v1/nodes), absent or "local" = this cloud's host.
         app.MapGet("/api/v1/hosting/images", async (HttpContext ctx, ApiKeyService keys, NodeService nodes, HostImagesService images, string? node) =>
         {

@@ -272,6 +272,11 @@ public class NodeService
         node.DockerError = Trunc(req.DockerError, 500);
         if (req.Cpus is int cpus) node.Cpus = cpus;
         if (req.MemTotal is long mem) node.MemTotal = mem;
+        if (req.Disks is not null)
+        {
+            node.DisksJson = DiskSpace.Serialize(DiskSpace.Clean(req.Disks));
+            node.DisksAt = now;
+        }
 
         if (req.Containers is not null)
         {

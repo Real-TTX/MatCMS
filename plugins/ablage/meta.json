@@ -1,6 +1,6 @@
 {
   "Key": "ablage",
   "Name": "Ablage",
-  "Version": "0.2",
-  "Description": "Dokumente und Dateien für die Website: ein Ordnerbaum mit Lese- und Schreibrechten je Ordner nach den Rollen der Mitglieder (vererbt, eine neue Ablage ist zu), PDF, Office-Dateien und Bilder privat abgelegt und nur über eine Prüfung ausgeliefert, Vorschau von PDF und Bildern im Browser, Versionen (Ersetzen behält die alte), Papierkorb, Suche nach Name und Schlagwort, Protokoll wer was getan hat, ein Mitgliederbereich unter /ablage und ein Block für öffentliche Downloads wie die Satzung. Dokumente direkt im Browser schreiben (Markdown mit Vorschau, Versionen, Schutz vor gleichzeitigem Überschreiben), Vorlagen für Protokoll, Einladung und Rundschreiben, Ausgabe als PDF mit Briefkopf. Rollen aus anderen Plugins (z. B. der Vorstand des Vereins) zählen mit. Natives Plugin."
+  "Version": "0.3",
+  "Description": "Dokumente und Dateien für die Website: ein Ordnerbaum mit Lese- und Schreibrechten je Ordner nach den Rollen der Mitglieder (vererbt, eine neue Ablage ist zu), PDF, Office-Dateien und Bilder privat abgelegt und nur über eine Prüfung ausgeliefert, Vorschau von PDF und Bildern im Browser, Versionen (Ersetzen behält die alte), Papierkorb, Suche nach Name und Schlagwort, Protokoll wer was getan hat, ein Mitgliederbereich unter /ablage und ein Block für öffentliche Downloads wie die Satzung. Dokumente direkt im Browser schreiben – mit Formatierungsleiste, Live-Vorschau nebeneinander, Versionen und Schutz vor gleichzeitigem Überschreiben –, eigene Vorlagen mit Platzhaltern, Ausgabe als PDF mit Briefkopf. Rollen aus anderen Plugins (z. B. der Vorstand des Vereins) zählen mit. Natives Plugin."
 }

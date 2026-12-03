@@ -52,12 +52,6 @@ public static class AblageAdmin
     {
         var store = new AblageStore(ctx.Data);
         var tree = await store.TreeAsync(ct);
-        if (ctx.Request.IsPost && ctx.Request.Action == "starters")
-        {
-            var (folderId, created) = await AblageDocs.CreateStartersAsync(ctx, store, Actor.Of(ctx), ct);
-            return folderId == 0 ? PluginResult.Redirect(Section + "/folders", ctx.T("ablage.admin.startersFailed"), true)
-                : PluginResult.Redirect(FolderUrl(folderId), ctx.T("ablage.admin.startersCreated", created));
-        }
         if (ctx.Request.IsPost && long.TryParse(ctx.Request.F("id"), out var pid) && tree.Get(pid) is { } target)
         {
             var who = Actor.Of(ctx);
@@ -104,8 +98,7 @@ public static class AblageAdmin
         return PluginResult.Page(Ui.Stack(
             Ui.PageHead(null, null, Ui.Button(ctx.T("ablage.admin.openArea"), AblageUrls.Root, UiButtonKind.Ghost, "ti-external-link") with { NewTab = true }),
             table, Ui.Muted(ctx.T("ablage.admin.treeHelp")),
-            Ui.Card(ctx.T("ablage.admin.templates"), Ui.Muted(ctx.T("ablage.admin.templatesHelp")),
-                Ui.Action(ctx.T("ablage.admin.createStarters"), "starters", null, UiButtonKind.Ghost, icon: "ti-template") with { WithLabel = true })), ctx.T("ablage.admin.folders"));
+            Ui.Card(ctx.T("ablage.admin.templates"), Ui.Muted(ctx.T("ablage.admin.templatesHelp")))), ctx.T("ablage.admin.folders"));
     }
 
     private static async Task MoveAsync(AblageStore store, FolderTree tree, Folder f, int by, CancellationToken ct)
@@ -414,12 +407,13 @@ public static class AblageAdmin
         string text, note = "";
         long baseVersion = file.Version;
         string? error = null;
-        UiNode? preview = null;
+        var asked = false;
         if (req.IsPost)
         {
             text = AblageDocs.Normalize(req.F("text"));
             note = Line(req.F("note"), 200);
             baseVersion = long.TryParse(req.F("base"), out var b) ? b : 0;
+            if (AblageEditor.Live(ctx, text) is { } live) return live;
             if (req.Action == "save")
             {
                 var r = await AblageDocs.SaveAsync(ctx, store, Actor.Of(ctx), file, text, baseVersion, note, ct);
@@ -428,31 +422,17 @@ public static class AblageAdmin
                 error = r.Error;
                 baseVersion = file.Version;                                       // a second click saves over the other version (which stays in the history)
             }
-            else preview = Ui.Card(ctx.T("ablage.pub.preview"), Ui.Html("<style>" + AblageMarkdown.Css + "</style>" + AblageMarkdown.Html(text)));
+            else asked = true;
         }
         else text = await AblageDocs.ReadTextAsync(ctx, store, file, 0, ct) ?? "";
 
         var tree = await store.TreeAsync(ct);
-        var form = Ui.Form(
-            error is null ? null : Ui.Alert(error, UiTone.Error),
-            Ui.Hidden("base", I(baseVersion)),
-            Ui.TextArea("text", ctx.T("ablage.pub.text"), text, 26) with { Help = ctx.T("ablage.admin.markdownHelp") },
-            Ui.Input("note", ctx.T("ablage.field.note"), note) with { MaxLength = 200, Placeholder = ctx.T("ablage.pub.notePlaceholder") },
-            Ui.FormActions(Ui.Submit(ctx.T("ablage.admin.save"), name: "action", value: "save", icon: "ti-device-floppy"),
-                Ui.Submit(ctx.T("ablage.pub.preview"), UiButtonKind.Ghost, "action", "preview", icon: "ti-eye"),
-                Ui.Button(ctx.T("ablage.pub.cancel"), FileUrl(file.Id), UiButtonKind.Ghost)));
-        var help = Ui.Card(ctx.T("ablage.pub.formatHelp"), Ui.KeyValue(
-            ("# …", ctx.T("ablage.fmt.heading")), ("**…**", ctx.T("ablage.fmt.bold")), ("*…*", ctx.T("ablage.fmt.italic")), ("- …", ctx.T("ablage.fmt.list")),
-            ("1. …", ctx.T("ablage.fmt.numbered")), ("- [ ] …", ctx.T("ablage.fmt.task")), ("> …", ctx.T("ablage.fmt.quote")), ("[…](https://…)", ctx.T("ablage.fmt.link")),
-            ("| A | B |", ctx.T("ablage.fmt.table")), ("---", ctx.T("ablage.fmt.rule")), ("`…`", ctx.T("ablage.fmt.code"))),
-            Ui.Muted(ctx.T("ablage.fmt.placeholders")));
-        var main = new UiNode?[]
-        {
+        var editor = AblageEditor.Render(ctx, new AblageEditor.Model(text, note, baseVersion, ctx.T("ablage.ed.state", I(file.Version), Stamp(ctx, file.Updated)),
+            FileUrl(file.Id), Dirty: req.IsPost, ServerPreview: asked), true);
+        return PluginResult.Page(Ui.Stack(
             Ui.PageHead(tree.Exists(file.FolderId) ? tree.PathText(file.FolderId) : null, null),
-            Ui.Card(ctx.T("ablage.pub.editingVersion", I(file.Version), Stamp(ctx, file.Updated)), form),
-            preview
-        };
-        return PluginResult.Page(Ui.Columns(main, new UiNode?[] { help }), ctx.T("ablage.pub.editTitle", file.Shown));
+            error is null ? null : Ui.Alert(error, UiTone.Error),
+            Ui.Html(editor)), ctx.T("ablage.pub.editTitle", AblagePrint.StripExt(file.Shown)));
     }
 
     /// <summary>A document as a PDF on the letterhead (also one in the trash: the back office may look at everything).</summary>

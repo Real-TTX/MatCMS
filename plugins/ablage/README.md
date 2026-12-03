@@ -32,13 +32,14 @@ Key `ablage`, Mitgliederbereich unter `/ablage`, gebaut nur gegen `MatCMS.Plugin
 **Dokumente schreiben (0.2)**
 
 - **Neues Dokument schreiben** im Ordner (leer oder aus einer Vorlage): eine Datei `Titel.md` in Markdown, gespeichert als Version wie jedes Hochladen.
-- **Editor** im Mitgliederbereich und im Backoffice: Text, Vorschau (vom Server, derselbe Renderer wie die Ansicht), Notiz zur Version, Formatierungshilfe.
+- **Editor** im Mitgliederbereich und im Backoffice (0.3): Formatierungsleiste, Tasten (Strg+S/B/I/K, Listen setzen sich fort), Ansicht Schreiben |
+  Nebeneinander | Vorschau mit **Live-Vorschau** (vom Server, derselbe Renderer wie Ansicht und PDF), Wortzahl, Notiz zur Version, Formatierungshilfe.
   Hat inzwischen jemand anderes gespeichert, wird nichts überschrieben – der Text bleibt im Editor, ein zweites „Speichern“ legt ihn als neue Version darüber.
 - **Ansicht** gerendert auf der Dateiseite: Überschriften, fett/kursiv, Listen, Aufgaben, Zitate, Code, Tabellen, Links (nur http(s), mailto, lokal). Kein HTML.
 - **Als PDF** mit Briefkopf (Einstellungen → Briefkopf: Logo, Zeilen oben rechts, Fußzeile, Farbe; leer = Logo/Name der Website) und **Als PDF ablegen**
   (`Titel.pdf` daneben, beim nächsten Mal als neue Version).
 - **Vorlagen**: Ordner mit Häkchen „Vorlagen-Ordner“; Platzhalter `{{datum}}`, `{{uhrzeit}}`, `{{jahr}}`, `{{titel}}`, `{{name}}`, `{{seite}}` werden beim
-  Anlegen gefüllt. „Beispielvorlagen anlegen“ (Backoffice → Ordner) bringt Protokoll, Einladung und Rundschreiben.
+  Anlegen gefüllt. Mitgeliefert werden keine Vorlagen – der Verein schreibt sie selbst.
 
 **Operationen (KI/MCP)** (`AblageOps.cs`, Aufruf als `ablage.<name>`): `folder.list`, `folder.create`, `folder.update`, `folder.delete` (Papierkorb);
 `file.list`, `file.read`, `file.create` (Base64, ≤ 10 MB), `file.update`, `file.delete`; `activity.list`; (0.2) `template.list`, `doc.read`, `doc.create`,

@@ -479,12 +479,14 @@ public static class AblagePublic
 
         string text, note = "";
         long baseVersion = file.Version;
-        string? error = null, preview = null;
+        string? error = null;
+        var asked = false;
         if (ctx.Request.IsPost)
         {
             text = AblageDocs.Normalize(ctx.Request.F("text"));
             note = Line(ctx.Request.F("note"), 200);
             baseVersion = long.TryParse(ctx.Request.F("base"), out var b) ? b : 0;
+            if (AblageEditor.Live(ctx, text) is { } live) return live;
             if (ctx.Request.Action == "save")
             {
                 var r = await AblageDocs.SaveAsync(ctx, store, Actor.Of(ctx), file, text, baseVersion, note, ct);
@@ -492,7 +494,7 @@ public static class AblagePublic
                 error = r.Error;
                 baseVersion = file.Version;                                       // a second click saves over the other version (which stays in the history)
             }
-            else preview = AblageMarkdown.Html(text);
+            else asked = true;
         }
         else text = await AblageDocs.ReadTextAsync(ctx, store, file, 0, ct) ?? "";
 
@@ -500,45 +502,11 @@ public static class AblagePublic
         sb.Append(Toolbar(ctx, v, ""));
         sb.Append(Crumbs(ctx, tree, v, file.FolderId, true));
         sb.Append(Notice(ctx, error));
-        sb.Append("<div class=\"ab-head\"><div><h1><i class=\"ti ti-file-pencil\" aria-hidden=\"true\"></i> ").Append(H(file.Shown)).Append("</h1><p class=\"ab-muted ab-small\">")
-          .Append(H(ctx.T("ablage.pub.editingVersion", I(file.Version), Stamp(ctx, file.Updated)))).Append("</p></div>")
-          .Append("<div class=\"ab-actions\"><a class=\"ab-btn ghost\" href=\"").Append(AblageUrls.File(ctx, file.Id)).Append("\">").Append(H(ctx.T("ablage.pub.cancel"))).Append("</a></div></div>");
-        sb.Append("<form method=\"post\" class=\"ab-editor\" data-ab-editor>").Append(ctx.Antiforgery)
-          .Append("<input type=\"hidden\" name=\"base\" value=\"").Append(I(baseVersion)).Append("\">")
-          .Append("<div class=\"ab-edit-grid").Append(preview is not null ? " with-preview" : "").Append("\"><label class=\"ab-field\"><span>").Append(H(ctx.T("ablage.pub.text"))).Append("</span>")
-          .Append("<textarea name=\"text\" rows=\"24\" class=\"ab-code\" spellcheck=\"true\" maxlength=\"").Append(I(AblageDocs.MaxTextChars)).Append("\">").Append(H(text)).Append("</textarea></label>");
-        if (preview is not null)
-            sb.Append("<div class=\"ab-field\"><span>").Append(H(ctx.T("ablage.pub.preview"))).Append("</span><div class=\"ab-preview ab-paper\">").Append(preview).Append("</div></div>");
-        sb.Append("</div>")
-          .Append(Field(ctx.T("ablage.field.note"), $"<input type=\"text\" name=\"note\" maxlength=\"200\" value=\"{H(note)}\" placeholder=\"{H(ctx.T("ablage.pub.notePlaceholder"))}\">"))
-          .Append("<div class=\"ab-actions\"><button class=\"ab-btn\" type=\"submit\" name=\"action\" value=\"save\"><i class=\"ti ti-device-floppy\" aria-hidden=\"true\"></i> ")
-          .Append(H(ctx.T("ablage.pub.save"))).Append("</button><button class=\"ab-btn ghost\" type=\"submit\" name=\"action\" value=\"preview\"><i class=\"ti ti-eye\" aria-hidden=\"true\"></i> ")
-          .Append(H(ctx.T("ablage.pub.preview"))).Append("</button></div></form>");
-        sb.Append(FormatHelp(ctx));
-        sb.Append(DirtyScript);
-        return Page(ctx, ctx.T("ablage.pub.editTitle", file.Shown), sb.ToString());
+        sb.Append("<div class=\"ab-head\"><div><h1><i class=\"ti ti-file-pencil\" aria-hidden=\"true\"></i> ").Append(H(AblagePrint.StripExt(file.Shown))).Append("</h1></div></div>");
+        sb.Append(AblageEditor.Render(ctx, new AblageEditor.Model(text, note, baseVersion, ctx.T("ablage.ed.state", I(file.Version), Stamp(ctx, file.Updated)),
+            AblageUrls.File(ctx, file.Id), Dirty: ctx.Request.IsPost, ServerPreview: asked), false));
+        return Page(ctx, ctx.T("ablage.pub.editTitle", AblagePrint.StripExt(file.Shown)), sb.ToString());
     }
-
-    /// <summary>What can be written, as a small table under the editor.</summary>
-    private static string FormatHelp(IPluginContext ctx)
-    {
-        var rows = new (string Syntax, string Key)[]
-        {
-            ("# …   ## …   ### …", "ablage.fmt.heading"), ("**…**", "ablage.fmt.bold"), ("*…*", "ablage.fmt.italic"), ("- …", "ablage.fmt.list"),
-            ("1. …", "ablage.fmt.numbered"), ("- [ ] …   - [x] …", "ablage.fmt.task"), ("> …", "ablage.fmt.quote"), ("[…](https://…)", "ablage.fmt.link"),
-            ("| A | B |\n| --- | --- |\n| 1 | 2 |", "ablage.fmt.table"), ("---", "ablage.fmt.rule"), ("`…`", "ablage.fmt.code")
-        };
-        var sb = new StringBuilder("<details class=\"ab-box ab-help\"><summary><i class=\"ti ti-help\" aria-hidden=\"true\"></i> ").Append(H(ctx.T("ablage.pub.formatHelp")))
-            .Append("</summary><table class=\"ab-table\"><tbody>");
-        foreach (var (syntax, key) in rows) sb.Append("<tr><td><code>").Append(H(syntax).Replace("\n", "<br>")).Append("</code></td><td>").Append(H(ctx.T(key))).Append("</td></tr>");
-        return sb.Append("</tbody></table><p class=\"ab-muted ab-small\">").Append(H(ctx.T("ablage.fmt.placeholders"))).Append("</p></details>").ToString();
-    }
-
-    /// <summary>Asks before leaving the editor with unsaved changes (the browser's own question; not when the form is sent).</summary>
-    private const string DirtyScript = """
-<script>(function(){var f=document.querySelector('form[data-ab-editor]');if(!f)return;var t=f.querySelector('textarea'),start=t.value,sending=false;
-f.addEventListener('submit',function(){sending=true;});window.addEventListener('beforeunload',function(e){if(!sending&&t.value!==start){e.preventDefault();e.returnValue='';}});})();</script>
-""";
 
     /// <summary>A document as a PDF on the letterhead, for reading or printing (nothing is stored; "Als PDF ablegen" on the file's page stores one).</summary>
     public static async Task<PluginResult> PdfAsync(IPluginContext ctx, CancellationToken ct)
@@ -858,11 +826,8 @@ m.appendChild(d);d.showModal();k[1].focus();});})();</script>
         .ab-field{display:block;margin:0 0 10px}.ab-field span{display:block;font-weight:600;margin:0 0 5px;font-size:.92em}
         .ab-field input,.ab-field textarea,.ab-field select{width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--ab-line);border-radius:8px;font:inherit;background:transparent;color:inherit}
         .ab-dialog{max-width:420px;padding:20px 22px;border:1px solid var(--ab-line);border-radius:var(--ab-radius);background:var(--bg,#fff);color:inherit}.ab-dialog::backdrop{background:rgba(0,0,0,.35)}.ab-dialog p{margin:0 0 16px}.ab-dialog .ab-actions{justify-content:flex-end}
-        .ab-paper{background:var(--bg,#fff);padding:22px 26px;min-height:0}.ab-file .ab-paper{max-height:none}
-        .ab-edit-grid{display:grid;gap:16px}.ab-edit-grid.with-preview{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.ab-edit-grid .ab-preview{max-height:70vh;overflow:auto}
-        @media(max-width:900px){.ab-edit-grid.with-preview{grid-template-columns:1fr}}
-        .ablage textarea.ab-code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em;line-height:1.5;min-height:50vh;resize:vertical}
-        .ab-help table{margin-top:10px}.ab-help td{padding:6px 10px}.ab-help code{white-space:pre}
+        .ab-paper{background:var(--bg,#fff);padding:22px 26px;min-height:0}.ab-file .ab-paper{max-height:none;padding:34px 44px 40px;box-shadow:0 1px 2px rgba(15,23,42,.06),0 6px 22px rgba(15,23,42,.07)}
+        .ab-file .ab-paper .ab-doc h2{font-size:1.6em;margin-top:0}@media(max-width:800px){.ab-file .ab-paper{padding:20px 18px}}
         .ab-history{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px;font-size:.92em}
         .ab-block h2,.ab-block h3{margin:0 0 10px}.ab-block ul{list-style:none;margin:0;padding:0}.ab-block li{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--ab-line)}
         .ab-block li:first-child{border-top:0}.ab-block li a{font-weight:600;text-decoration:none}.ab-block li small{margin-left:auto;opacity:.7;white-space:nowrap}

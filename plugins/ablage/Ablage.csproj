@@ -13,6 +13,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- the editor's script, written into the editor page (never a cached old copy after an update) -->
+    <EmbeddedResource Include="Resources/ablage-editor.js" LogicalName="MatCMS.Plugin.Ablage.Resources.ablage-editor.js" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\MatCMS.Plugin.Abstractions\MatCMS.Plugin.Abstractions.csproj">
       <Private>false</Private>
       <ExcludeAssets>runtime</ExcludeAssets>

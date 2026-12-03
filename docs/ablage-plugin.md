@@ -171,6 +171,14 @@ Tests `AblageTests`, `AblageRightsTests`, `AblageOpsTests`, `AblageStringsTests`
   schreiben“ im Ordner (Titel = Dateiname `Titel.md`; gibt es den Namen schon, wird abgelehnt — nie still eine Version).
   Editor (`/ablage/datei/{id}/bearbeiten`, Backoffice `files/{id}/edit`): Textfeld, **Vorschau vom Server** (derselbe Renderer wie die
   Seite — kein zweiter Markdown-Renderer im Browser), Notiz zur Version, Formatierungshilfe, Frage beim Verlassen mit ungespeichertem Text.
+  **Seit 0.3** ist er EIN Editor für beide Orte (`AblageEditor`, nur die Klassen der Bedienelemente unterscheiden sich: MatUi im
+  Backoffice, das eigene `ab-`-Aussehen nach den Variablen der Website im Mitgliederbereich): Formatierungsleiste (H1–H3, fett, kursiv,
+  Code, Listen, Aufgaben, Zitat, Link, Tabelle, Linie), Tasten (Strg+S/B/I/K, Enter setzt Listen fort, Tab rückt Listenpunkte ein),
+  Ansicht Schreiben | Nebeneinander | Vorschau (gemerkt im Browser; auf dem Handy ohne „Nebeneinander“), Text und Vorschau als zwei
+  Blätter, Fußleiste mit Zustand, Wortzahl, Notiz und Knöpfen. Die **Live-Vorschau** fragt den Server (`action=preview` + `live=1` →
+  JSON `{html}`, erst nach dem Rechte-Check, höchstens eine Anfrage je 1,5 s — der Mitgliederbereich erlaubt 120 POSTs/min je Adresse).
+  Das Skript (`Resources/ablage-editor.js`) ist in die DLL eingebettet und wird in die Seite geschrieben (nie eine alte Kopie aus dem
+  Cache nach einem Update); ohne Skript bleibt ein Textfeld mit „Vorschau“-Knopf.
   **Gleichzeitiges Schreiben:** das Formular trägt die Version, von der es ausging (`base`); hat inzwischen jemand gespeichert, wird
   nichts geschrieben, der Text bleibt im Editor mit Hinweis, ein zweites „Speichern“ legt ihn als neue Version darüber (die andere
   bleibt in den Versionen). Unveränderter Text = keine neue Version.
@@ -187,10 +195,9 @@ Tests `AblageTests`, `AblageRightsTests`, `AblageOpsTests`, `AblageStringsTests`
 - **Vorlagen:** jeder Ordner kann **Vorlagen-Ordner** sein (Häkchen im Backoffice, Spalte `folders.templates`); seine `.md`-Dateien
   werden beim neuen Dokument angeboten — jedem, der den Ordner lesen darf (die Vorlagen-id aus dem Formular wird gegen DIESE Liste
   geprüft). Platzhalter beim Anlegen: `{{datum}}`/`{{date}}`, `{{uhrzeit}}`/`{{time}}`, `{{jahr}}`/`{{year}}`, `{{titel}}`/`{{title}}`,
-  `{{name}}`/`{{author}}` (wer anlegt), `{{seite}}`/`{{site}}`; unbekannte bleiben stehen. **Beispielvorlagen** (Protokoll mit
-  Anwesenheit/TOPs/Beschlüssen/Aufgaben, Einladung zur Mitgliederversammlung, Rundschreiben; in der Sprache des Backoffice) legt ein
-  Knopf unter Ordner an — Ordner „Vorlagen“, lesen alle Mitglieder, ändern nur das Backoffice. Abweichend vom Entwurf keine
-  automatische Starter-Marke: es gibt nichts Automatisches, ein zweiter Klick ergänzt nur Fehlendes und überschreibt nie eine geänderte Vorlage.
+  `{{name}}`/`{{author}}` (wer anlegt), `{{seite}}`/`{{site}}`; unbekannte bleiben stehen. **Keine mitgelieferten Vorlagen** (0.3): der
+  Knopf „Beispielvorlagen anlegen“ aus 0.2 ist wieder entfernt — ein Verein schreibt seine Vorlagen selbst (Häkchen „Vorlagen-Ordner“), die
+  Ablage legt nichts Eigenes an. Vorlagen, die 0.2 schon angelegt hat, sind gewöhnliche Dokumente und bleiben.
 - Tests: `AblageMarkdownTests`, `AblageDocsTests` (Schreiben, Konflikt, Vorlagen, PDF, Rechte, Operationen).
 
 **Später denkbar:** Freigabe-Links mit Ablauf für Externe (Steuerberater), Benachrichtigung bei neuen Dateien in einem Ordner,

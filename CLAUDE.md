@@ -327,7 +327,9 @@ members (`AddAdminMenu`, `AddBlock`, …) stay for the plugins already written a
   name = next version; restoring an old version writes a NEW one. **Documents (0.2)** are ordinary `.md` files saved as versions (`AblageDocs`; the
   editor posts the version it started from — saving over somebody else's newer one is refused once, never silent); ONE parse (`AblageMarkdown`,
   encode everything + `SafeUrl`) drawn as HTML and as PDF (`AblagePrint`, letterhead from settings); templates = the `.md` files of folders flagged
-  `templates`, offered only to who may read them. **Roles from other plugins** come through the event convention `member.roles`
+  `templates`, offered only to who may read them (the plugin ships NO templates of its own since 0.3). The editor (0.3, `AblageEditor`) is ONE markup for
+  member area and back office (MatUi classes there, the area's own look here); its live preview is the SERVER's rendering (`live=1` → JSON), never a JS
+  Markdown renderer, and its script is embedded in the DLL and written into the page. **Roles from other plugins** come through the event convention `member.roles`
   {member_id} → {roles} (and `member.roles.list` for suggestions): the club plugin (1.23) answers with the person's club roles, `mitglied` and `vorstand` —
   neither plugin knows the other. Files and the log are `PersonalData` operations (folders are not). Tests: `AblageTests`, `AblageRightsTests`, `AblageOpsTests`.
 - **The media library for plugins** (API 2.3, `IPluginSite.ReadMediaAsync/FindMediaAsync/AddMediaAsync`, implemented in `PluginSiteFacade`): read a stored

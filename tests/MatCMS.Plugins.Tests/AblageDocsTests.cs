@@ -199,28 +199,85 @@ public class AblageDocsTests : IClassFixture<AblageApp>
     }
 
     [Fact]
+    public async Task The_editor_draws_its_preview_on_the_server_and_saves_nothing_for_it()
+    {
+        var karl = await _f.AsAsync("karl");
+        var id = await NewDocAsync(karl, _f.Vorstand, "Kassenbericht");
+        // the page: bar, desk, footer and its script — and the preview of the stored text already drawn (the script asks only once it changes)
+        var page = await karl.GetStringAsync("/ablage/datei/" + id + "/bearbeiten");
+        Assert.Contains("data-abe-cmd=\"bold\"", page);
+        Assert.Contains("data-abe-view=\"split\"", page);
+        Assert.Contains("data-abe-ready", page);                                   // the embedded script was written into the page
+        Assert.Contains("<h2>Kassenbericht</h2>", page);
+        Assert.Contains("abe--site", page);
+        // Enter in the note field presses the form's first submit button: that must be "save", not the preview
+        var form = page[page.IndexOf("data-abe ", StringComparison.Ordinal)..];
+        Assert.Contains("value=\"save\"", Regex.Match(form, "<button type=\"submit\"[^>]*>").Value);
+
+        // the live preview: JSON with the server's rendering, everything encoded, no new version
+        var live = await PostAsync(karl, "/ablage/datei/" + id + "/bearbeiten", new() { ["action"] = "preview", ["live"] = "1", ["base"] = "1", ["text"] = "## Stand\n\n<b>x</b> **fett**" });
+        Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+        Assert.Equal("application/json", live.Content.Headers.ContentType!.MediaType);
+        var html = JsonNode.Parse(await live.Content.ReadAsStringAsync())!["html"]!.GetValue<string>();
+        Assert.Contains("<h3>Stand</h3>", html);
+        Assert.Contains("&lt;b&gt;", html);
+        Assert.Contains("<strong>fett</strong>", html);
+        Assert.Equal(1, Version(id));
+
+        // who may only read gets nothing (not even a rendering)
+        var max = await _f.AsAsync("max");
+        var denied = await max.PostAsync("/ablage/datei/" + id + "/bearbeiten", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = AppFactory.Token(await max.GetStringAsync("/anmelden/sicherheit"))!, ["action"] = "preview", ["live"] = "1", ["text"] = "x"
+        }));
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+
+        // the back office draws the same editor with MatUi's controls, and answers the live preview too
+        var admin = await _f.AsAsync("admin");
+        var back = await admin.GetStringAsync("/admin/p/ablage/files/" + id + "/edit");
+        Assert.Contains("abe--admin", back);
+        Assert.Contains("mat-toolbar", back);
+        var adminLive = await admin.PostAsync("/admin/p/ablage/files/" + id + "/edit", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = AppFactory.Token(back)!, ["action"] = "preview", ["live"] = "1", ["base"] = "1", ["text"] = "- [x] erledigt"
+        }));
+        Assert.Contains("ab-check done", JsonNode.Parse(await adminLive.Content.ReadAsStringAsync())!["html"]!.GetValue<string>());
+        Assert.Equal(1, Version(id));
+    }
+
+    [Fact]
     public async Task Templates_are_filled_and_a_pdf_is_stored_beside_the_document()
     {
         var admin = await _f.AsAsync("admin");
-        var page = await admin.GetStringAsync("/admin/p/ablage/folders");
-        var starters = await admin.PostAsync("/admin/p/ablage/folders", new FormUrlEncodedContent(new Dictionary<string, string>
+        // the back office makes a template folder (members read, nobody writes) and writes a template in it — the plugin brings none of its own
+        var page = await admin.GetStringAsync("/admin/p/ablage/folders/0?parent=0");
+        Assert.DoesNotContain("starters", await admin.GetStringAsync("/admin/p/ablage/folders"));
+        var made = await admin.PostAsync("/admin/p/ablage/folders/0", new FormUrlEncodedContent(new Dictionary<string, string>
         {
-            ["__RequestVerificationToken"] = AppFactory.Token(page)!, ["action"] = "starters"
+            ["__RequestVerificationToken"] = AppFactory.Token(page)!, ["action"] = "save", ["name"] = "Vorlagen", ["parent"] = "0", ["description"] = "",
+            ["read_mode"] = "members", ["read_roles"] = "", ["write_mode"] = "none", ["write_roles"] = "", ["templates"] = "1"
         }));
-        var templatesFolder = IdIn(starters, @"/folders/(\d+)");
-        // the starters come in the back office's language (German or English)
-        var templates = _f.Db(db => db.Database.SqlQueryRaw<long>("SELECT id AS Value FROM p_ablage_files WHERE folder_id = {0} AND name IN ('Protokoll.md', 'Minutes.md')", templatesFolder).AsEnumerable().Single());
-        // a second click adds nothing (and never overwrites an edited template)
-        page = await admin.GetStringAsync("/admin/p/ablage/folders");
-        await admin.PostAsync("/admin/p/ablage/folders", new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = AppFactory.Token(page)!, ["action"] = "starters" }));
-        Assert.Equal(3, _f.Db(db => db.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM p_ablage_files WHERE folder_id = {0}", templatesFolder).AsEnumerable().Single()));
+        var templatesFolder = IdIn(made, @"/folders/(\d+)");
+        page = await admin.GetStringAsync("/admin/p/ablage/folders/" + templatesFolder);
+        var created = await admin.PostAsync("/admin/p/ablage/folders/" + templatesFolder, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = AppFactory.Token(page)!, ["action"] = "newDoc", ["title"] = "Protokoll", ["template"] = ""
+        }));
+        var templates = IdIn(created, @"/files/(\d+)/edit");
+        page = await admin.GetStringAsync("/admin/p/ablage/files/" + templates + "/edit");
+        var saved = await admin.PostAsync("/admin/p/ablage/files/" + templates + "/edit", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = AppFactory.Token(page)!, ["action"] = "save", ["base"] = "1",
+            ["text"] = "# Protokoll\n\n**Datum:** {{datum}} \\\n**Protokoll:** {{name}}\n\n## Beschlüsse\n\n- "
+        }));
+        Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
 
         // Karl sees the template in his folder's form and makes minutes from it: date and his name are filled in
         var karl = await _f.AsAsync("karl");
         Assert.Contains("value=\"" + templates + "\"", await karl.GetStringAsync("/ablage/ordner/" + _f.Vorstand));
         var id = await NewDocAsync(karl, _f.Vorstand, "Protokoll März", templates.ToString());
         var text = WebUtility.HtmlDecode(Regex.Match(await karl.GetStringAsync("/ablage/datei/" + id + "/bearbeiten"), "<textarea[^>]*>([^<]*)</textarea>").Groups[1].Value);
-        Assert.Matches(@"\*\*(Protokoll|Minutes taken by):\*\* Karl", text);
+        Assert.Contains("**Protokoll:** Karl", text);
         Assert.DoesNotContain("{{", text);
         Assert.Contains(DateTime.UtcNow.Year.ToString(), text);
 
@@ -241,7 +298,7 @@ public class AblageDocsTests : IClassFixture<AblageApp>
         // the back office: the document's page draws the text and offers editing and the PDF
         var adminFile = await admin.GetStringAsync("/admin/p/ablage/files/" + id);
         Assert.Contains("/admin/p/ablage/files/" + id + "/edit", adminFile);
-        Assert.Matches("<h2>(Protokoll der Vorstandssitzung|Minutes of the board meeting)</h2>", adminFile);
+        Assert.Contains("<h2>Protokoll</h2>", adminFile);
         var adminPdf = await admin.GetAsync("/admin/p/ablage/files/" + id + "/pdf");
         Assert.Equal("application/pdf", adminPdf.Content.Headers.ContentType!.MediaType);
     }

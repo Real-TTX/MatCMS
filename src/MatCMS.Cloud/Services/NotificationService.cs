@@ -14,12 +14,13 @@ public static class NotifyEvents
     public const string Migration = "migration";
     public const string NodeOffline = "nodeOffline";
     public const string Removal = "removal";
+    public const string DiskFull = "diskFull";
 
-    public static readonly string[] All = { Offline, Update, UpdateFailed, Migration, NodeOffline, Removal };
+    public static readonly string[] All = { Offline, Update, UpdateFailed, Migration, NodeOffline, DiskFull, Removal };
 
     /// <summary>Events about the whole fleet or its infrastructure, not about one of an operator's sites — an
     /// Operator never receives them (the matrix shows "—" there).</summary>
-    public static readonly HashSet<string> FleetOnly = new() { NodeOffline, Removal };
+    public static readonly HashSet<string> FleetOnly = new() { NodeOffline, DiskFull, Removal };
 
     public static bool IsKnown(string e) => All.Contains(e);
 }
@@ -35,6 +36,11 @@ public sealed class NotifyRow
 public sealed class NotifyMatrix
 {
     public List<NotifyRow> Rows { get; set; } = new();
+
+    /// <summary>The events that existed when the matrix was saved (null = before the field: the first six). An event
+    /// added later is not silently missing from every row — <see cref="NotificationService.Upgrade"/> gives it to the rows
+    /// that already hear about its nearest relative.</summary>
+    public List<string>? Known { get; set; }
 }
 
 /// <summary>
@@ -79,7 +85,7 @@ public class NotificationService
         var raw = _cloud.Get(SettingKeys.NotifyMatrix);
         if (!string.IsNullOrWhiteSpace(raw))
         {
-            try { return Normalise(JsonSerializer.Deserialize<NotifyMatrix>(raw, Json) ?? new()); } catch { }
+            try { return Normalise(Upgrade(JsonSerializer.Deserialize<NotifyMatrix>(raw, Json) ?? new())); } catch { }
         }
         return FromLegacy();
     }
@@ -97,7 +103,7 @@ public class NotificationService
         if (On(SettingKeys.NotifyUpdate)) instanceEvents.Add(NotifyEvents.Update);
         instanceEvents.Add(NotifyEvents.UpdateFailed);
         instanceEvents.Add(NotifyEvents.Migration);
-        var all = instanceEvents.Concat(new[] { NotifyEvents.NodeOffline, NotifyEvents.Removal }).ToList();
+        var all = instanceEvents.Concat(new[] { NotifyEvents.NodeOffline, NotifyEvents.DiskFull, NotifyEvents.Removal }).ToList();
 
         var legacy = EmailService.ParseRecipients(_cloud.Get(SettingKeys.NotifyRecipients));
         var m = new NotifyMatrix();
@@ -130,7 +136,20 @@ public class NotificationService
             if (key == GroupOperators) ev.RemoveAll(NotifyEvents.FleetOnly.Contains);
             rows.Add(new NotifyRow { Key = key, Events = ev });
         }
-        return new NotifyMatrix { Rows = rows };
+        return new NotifyMatrix { Rows = rows, Known = NotifyEvents.All.ToList() };
+    }
+
+    /// <summary>Events added after a matrix was saved, each inherited from the event it extends — whoever is told that a
+    /// node went offline is told that a host's disk runs full (both are infrastructure, both stop sites). Saving the matrix
+    /// records every event as known, so an event the operator then unticks stays unticked.</summary>
+    public static NotifyMatrix Upgrade(NotifyMatrix m)
+    {
+        var known = m.Known ?? new List<string> { NotifyEvents.Offline, NotifyEvents.Update, NotifyEvents.UpdateFailed,
+            NotifyEvents.Migration, NotifyEvents.NodeOffline, NotifyEvents.Removal };
+        if (!known.Contains(NotifyEvents.DiskFull))
+            foreach (var r in m.Rows.Where(r => r.Events is not null && r.Events.Contains(NotifyEvents.NodeOffline) && !r.Events.Contains(NotifyEvents.DiskFull)))
+                r.Events.Add(NotifyEvents.DiskFull);
+        return m;
     }
 
     public static bool IsEmail(string s) =>

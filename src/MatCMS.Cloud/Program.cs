@@ -172,6 +172,7 @@ builder.Services.AddScoped<MatcmsStoreService>();
 builder.Services.AddScoped<HostingActionsService>();
 builder.Services.AddScoped<CloudUpdaterService>();
 builder.Services.AddScoped<HostingOverviewService>();
+builder.Services.AddScoped<HostDiskService>();
 builder.Services.AddScoped<InstanceUpdatesService>();
 builder.Services.AddScoped<MatCMS.Cloud.Services.Proxy.ProxyService>();
 builder.Services.AddScoped<MatCMS.Cloud.Services.Proxy.MatcadAdminService>();

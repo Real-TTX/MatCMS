@@ -254,12 +254,13 @@ public class DockerHostService : IDisposable
     /// pool and could still be pending when the call returns.</summary>
     private sealed class LastValue<T> : IProgress<T> { public T? Value; public void Report(T value) => Value = value; }
 
-    /// <summary>The host's size: CPU count and total memory. Null when the daemon cannot be asked.</summary>
-    public async Task<(int Cpus, long MemTotal, string? Os)?> HostResourcesAsync(CancellationToken ct = default)
+    /// <summary>The host's size: CPU count and total memory, and where Docker keeps its data (only the label of the disk
+    /// measurement, <see cref="DiskSpace"/>). Null when the daemon cannot be asked.</summary>
+    public async Task<(int Cpus, long MemTotal, string? Os, string? DockerRoot)?> HostResourcesAsync(CancellationToken ct = default)
     {
         var client = Client;
         if (client is null) return null;
-        try { var i = await client.System.GetSystemInfoAsync(ct); return ((int)i.NCPU, i.MemTotal, i.OperatingSystem); }
+        try { var i = await client.System.GetSystemInfoAsync(ct); return ((int)i.NCPU, i.MemTotal, i.OperatingSystem, i.DockerRootDir); }
         catch { return null; }
     }
 

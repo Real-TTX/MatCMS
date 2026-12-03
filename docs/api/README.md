@@ -180,7 +180,8 @@ vermerkt), `matcad` (Route über Matcads REST-API) oder `caddy` (Route direkt ü
 `network` (die Cloud hängt den Container an das Docker-Netz `network` des Proxys, Ziel `http://<container>:8080`)
 oder `hostport` (Ziel `http://<upstreamHost>:<Host-Port>`).
 
-- `GET /api/v1/hosting/overview` → `{ hosts:[{ node, thisHost, online, cpus, memTotal, sitesRunning, sitesTotal, cpuPercent, memBytes, … }], instances:[{ instanceId, name, container, node, state, status, cpuPercent, memBytes, memLimit, port, domain, version, updateAvailable }] }` – das Hosting-Dashboard; Node-Werte = letzte Messung des Agents (ca. minütlich), `instanceId` null = Container ohne Cloud-Verbindung (**CanManageHosting + alle Instanzen**).
+- `GET /api/v1/hosting/overview` → `{ hosts:[{ node, thisHost, online, cpus, memTotal, sitesRunning, sitesTotal, cpuPercent, memBytes, diskLevel, disks, … }], instances:[{ instanceId, name, container, node, state, status, cpuPercent, memBytes, memLimit, port, domain, version, updateAvailable }] }` – das Hosting-Dashboard; Node-Werte = letzte Messung des Agents (ca. minütlich), `instanceId` null = Container ohne Cloud-Verbindung (**CanManageHosting + alle Instanzen**).
+- `GET /api/v1/hosting/disks?node=<Node-ID>` → `{ warnPercent, critPercent, critFreeBytes, hosts:[{ node, nodeId, thisHost, online, sampledAt, level, disks:[{ roles, path, total, used, free, percent, level }] }] }` – Speicherplatz je Host: das Dateisystem mit Dockers Datenverzeichnis (dort liegen die appdata-Volumes aller Websites) und das appdata der Cloud, in Bytes; `percent` wie `df` (belegt / (belegt + verfügbar)), `level` ok | warn (ab `warnPercent`) | err (ab `critPercent` oder unter `critFreeBytes` frei). Ohne `node` alle Hosts, `local` der Cloud-Host, sonst ein Node (letzte Messung seines Agents, ca. minütlich; ein älterer Agent meldet keine). (**CanManageHosting + alle Instanzen**).
 - `GET /api/v1/hosting/updates` → `{ latest, instances:[{ instanceId, name, node, version }] }` – Instanzen, die die Cloud selbst aktualisieren kann und die hinter dem neuesten Release liegen (im Instanz-Umfang des Schlüssels).
 - `POST /api/v1/hosting/updates` `{ instanceIds? }` → `{ runId, count }` – aktualisiert die genannten (weggelassen = alle) nacheinander mit Rollback; Ids ohne Update werden übergangen; 409, solange die Cloud sich selbst aktualisiert (**CanManageHosting**).
 - `GET /api/v1/hosting/updates/{runId}` → `{ done, total, completed, items:[{ name, from, to, status, message }] }` – Fortschritt.
@@ -264,7 +265,7 @@ Alles cloud-weit: **Schlüssel für alle Instanzen mit den Rechten „Profile“
 
 Die Benachrichtigungs-Matrix: Zeilen sind Empfänger, Spalten Ereignisse.
 Zeilen-Schlüssel: `g:admins` (alle Admins), `g:operators` (alle Operatoren — **nur ihre Instanzen**), `u:<Benutzer-ID>`, `e:<Adresse>`.
-Ereignisse: `offline`, `update`, `updateFailed`, `migration`, `nodeOffline`, `removal`. `nodeOffline` und `removal` betreffen die ganze Cloud und gehen **nie** an Operatoren.
+Ereignisse: `offline`, `update`, `updateFailed`, `migration`, `nodeOffline`, `diskFull`, `removal`. `nodeOffline`, `diskFull` und `removal` betreffen die ganze Cloud und gehen **nie** an Operatoren. `diskFull` (Speicherplatz knapp) geht einmal je Anstieg der Stufe raus; eine vor dem Ereignis gespeicherte Matrix gibt es jeder Zeile, die `nodeOffline` hat.
 
 - `GET /api/v1/notifications` → `{ events, fleetOnlyEvents, rowKinds, users:[{ key, username, displayName, email, role }], rows:[{ key, events[] }] }` (Schlüssel für **alle Instanzen**)
 - `PUT /api/v1/notifications` `{ rows:[{ key, events[] }] }` – ersetzt die ganze Matrix; unbekannte Ereignisse/Schlüssel werden verworfen (**alle Instanzen + CanManageProfiles**)
@@ -342,6 +343,7 @@ Instanz beim nächsten Heartbeat über ihre **eigenen** Validierer anwendet (add
 | `get_hosting_status` | Hosting-Modul an/aus, Docker erreichbar |
 | `set_hosting_enabled` | Hosting-Modul schalten (Hosting-Recht + alle Instanzen) |
 | `get_hosting_overview` | Hosts mit Größe/Last + alle Container mit CPU/RAM/Host/Update (Hosting-Recht + alle Instanzen) |
+| `get_disk_space` | Speicherplatz je Host (gesamt/belegt/frei, Anteil, Stufe ok/warn/err; `nodeId`, ohne = alle Hosts, `local` = Cloud-Host) (Hosting-Recht + alle Instanzen) |
 | `list_update_candidates` / `start_instance_updates` / `get_update_run` | Instanzen mit Update / (Teil-)Update starten (Hosting-Recht) / Fortschritt |
 | `publish_host_address` / `remove_host_address` | automatische Host-Adresse einer Instanz (Hosting-Recht) |
 | `set_auto_domain` / `create_missing_host_addresses` | automatische Adressen für „Dieser Host“ / fehlende nachziehen (Hosting-Recht + alle Instanzen) |

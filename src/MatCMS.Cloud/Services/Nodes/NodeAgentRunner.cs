@@ -61,7 +61,10 @@ public static class NodeAgentRunner
         // about a second, and an idle agent beats every few seconds whenever jobs finish.
         var stats = new Dictionary<string, DockerHostService.ContainerStats>();
         var statsAt = DateTime.MinValue;
-        (int Cpus, long MemTotal, string? Os)? host = null;
+        (int Cpus, long MemTotal, string? Os, string? DockerRoot)? host = null;
+        // Disk space is a statfs, no daemon call — measured even while Docker is down (a full disk is a likely reason).
+        List<HostDisk>? disks = null;
+        var disksAt = DateTime.MinValue;
         log.LogInformation("MatCMS-Node-Agent {Version} → {Cloud} (Node {Node}).", version, cloudUrl, nodeId);
 
         while (!stop.IsCancellationRequested)
@@ -101,6 +104,12 @@ public static class NodeAgentRunner
                 catch (Exception ex) { dockerError = ex.Message; }
             }
 
+            if (DateTime.UtcNow - disksAt > TimeSpan.FromSeconds(60))
+            {
+                disks = DiskSpace.Probe(host?.DockerRoot, null);
+                disksAt = DateTime.UtcNow;
+            }
+
             // Taken BEFORE draining: a job finishing after this point cancels exactly this token; one finishing
             // before it has already queued its report, which the drain below picks up. No gap either way.
             var wakeToken = Volatile.Read(ref wake).Token;
@@ -110,7 +119,7 @@ public static class NodeAgentRunner
             {
                 ProtocolVersion = NodeProtocol.Version, AgentVersion = version, HostName = hostName ?? Environment.MachineName,
                 DockerVersion = dockerVersion, DockerError = dockerError, Containers = containers, Reports = sending,
-                Cpus = host?.Cpus, MemTotal = host?.MemTotal,
+                Cpus = host?.Cpus, MemTotal = host?.MemTotal, Disks = disks,
                 // Only an idle agent may be held: with reports in flight, or a job about to finish, the cloud
                 // must answer at once.
                 Wait = sending.Count == 0,

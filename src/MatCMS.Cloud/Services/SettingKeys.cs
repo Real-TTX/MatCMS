@@ -128,6 +128,10 @@ public static class SettingKeys
     /// it. Empty = it is called "Dieser Host". Unique among the hosts, like a node's name.</summary>
     public const string HostingLocalName = "hosting.localName";
 
+    /// <summary>The disk level last mailed about for "Dieser Host" (warn | err, empty = none) — the twin of <c>Node.DiskNotified</c>.
+    /// Bookkeeping, not configuration: in no settings section and not in the configuration backup.</summary>
+    public const string HostingDiskNotified = "hosting.diskNotified";
+
     // --- Store ----------------------------------------------------------------
     /// <summary>Which starter entries of the store the cloud has already offered (<c>StoreSeeder</c>), one per line
     /// (<c>component:{type}</c>, <c>template:{name}</c>, <c>plugin:{key}</c>). Bookkeeping, not configuration: in no settings

@@ -1,0 +1,286 @@
+# Guest Guide — die digitale Gästemappe (Plugin-Entwurf)
+
+Stand: 09.12.2026 — **Entwurf (Phase 0), wartet auf Abnahme.**
+
+Auslöser (Matthias, 09.12.2026): Ein Gäste-Guide für Ferienhäuser, Villen und Ferienwohnungen, den Gäste per QR-Code im Apartment öffnen,
+allgemein und öffentlich im MatCMS Store. Erste Nutzer: Villa Nika (villa-nika.eu, de/en/hr/sk), Villa Šogi (villa-sogi.com, de/en/hr/sk),
+Casa de Kabri (kabri.es, de/en). Vorbild ist nur die **Idee** von villabiograd.digizme.com (Startseite mit Kacheln: Anfahrt, Hausregeln,
+Umgebung, Essen, Taxi, Notfall) — unseres soll hübscher und nützlicher sein: eine Seite, die sich wie eine App anfühlt, das WLAN mit einem
+Tipp kopiert, den Gastgeber mit einem Tipp anruft, und deren Inhalte in jeder Sprache der Website gepflegt werden.
+
+## 1. Was es ist und was nicht
+
+| Frage | Entscheidung |
+| --- | --- |
+| Name | **„Guest Guide“** (Store, Manifest, Paketbeschreibung). In der deutschen Oberfläche heißt es „Gästemappe“ — nur als Übersetzung in der Strings-Tabelle. |
+| Key / Ordner | `guestguide`, `plugins/guestguide`, Namespace `MatCMS.Plugin.GuestGuide` |
+| Art | **Natives Store-Plugin**, code-signiert wie Ablage/Verein/Buchungen; nur gegen `MatCMS.Plugin.Abstractions` (API 2.x) |
+| Wer liest | **Jeder mit dem Link** — Gäste brauchen kein Konto. Was geheim ist (WLAN-Passwort, Schlüsselcode), schützt der QR-Schlüssel (§5). |
+| Buchungen | Kennt das Buchungs-Plugin nicht. Units übernehmen und (Phase 2) Gäste erkennen über **Ereignisse ohne Typ-Referenz** (§7), Muster Verein ↔ Ablage (`member.roles`). |
+| Inhalte | gehören den Eigentümern, **nicht in den Code**. Das Plugin bringt nur leere Standard-Abschnitte mit Titel und Symbol mit. |
+| Sprachen | Inhalte in **allen Inhaltssprachen der Website** (`IPluginSite.Locales`, keine Annahme welche); die Texte des Plugins Deutsch + Englisch (Repo-Regel), §6 |
+| Suche/Sitemap | **nein** — `noindex` (Meta + `X-Robots-Tag`), kein Sitemap-Eintrag, keine Antwort auf `site.search` |
+| Eine Finca | Eine Unterkunft mit **einer** Unit ist der einfachste Fall, kein Sonderfall: `/guide` zeigt dann direkt die Startseite dieser Unit. |
+
+Nicht in Phase 1: Wetter, Buchungs-Erkennung, Nachrichten an den Gastgeber, Bestellungen (Frühstück, Transfer). Das Plugin ist eine
+**Mappe**, kein zweites Buchungs-Plugin.
+
+## 2. Begriffe
+
+- **Unit** — ein Apartment, eine Villa, ein Zimmer, eine Finca: das, wofür es eine QR-Karte gibt. Hat WLAN, Zugang, Check-in/-out, Geräte.
+- **Abschnitt** — eine Kachel der Startseite („Ankommen“, „Hausregeln“, „Essen & Bars“ …). Jeder Abschnitt hat eine **Art**, die bestimmt,
+  wie er aussieht und welche Felder er hat. Abschnitte gelten für alle Units oder nur für ausgewählte.
+- **Eintrag** — ein Punkt in einem Abschnitt: ein Restaurant, ein Strand, eine Hausregel, ein Notfallkontakt, ein Bewertungs-Knopf.
+
+## 3. Daten (Schicht 1, Tabellen `p_guestguide_…`, Backup/Aufräumen durch den Host)
+
+**`units`**
+
+| Spalte | Bedeutung |
+| --- | --- |
+| `slug` | Adresse (`/guide/{slug}`), eindeutig; reserviert: `info`, `qr`, `-` |
+| `name`, `summary` | Anzeige („Apartment Lavanda“, „2 Schlafzimmer, Terrasse mit Meerblick“) — übersetzbar |
+| `image` | Bild aus der Mediathek (Kopf der Unit-Startseite) |
+| `wifi_name`, `wifi_pass` | WLAN; das Passwort ist **geheim** (§5) |
+| `access` | Zugang: Schlüsselbox-Code, Türcode, „Schlüssel unter …“ — **geheim**, übersetzbar |
+| `check_in`, `check_out` | Uhrzeiten als Text (`15:00`, `ab 16 Uhr`) |
+| `checkout_notes` | was beim Abreisen zu tun ist (Schlüssel, Müll, Geschirr) — übersetzbar |
+| `appliances` | Hinweise zu den Geräten (Klimaanlage, Herd, Waschmaschine, Pool) — übersetzbar, einfacher Text mit Listen (§4.3) |
+| `secret_mode` | `key` (Standard: Geheimes nur über den QR-Link) · `open` (jeder mit der Adresse) · Phase 2: `stay` (nur Gäste mit Buchung, ab dem Vortag) |
+| `qr_key` | zufälliger Schlüssel des QR-Links (§5), neu erzeugbar |
+| `source` | woher übernommen (`booking:{slug}`), leer = hier angelegt |
+| `sort`, `active` | Reihenfolge; eine abgeschaltete Unit antwortet mit 404 |
+
+**`sections`**
+
+| Spalte | Bedeutung |
+| --- | --- |
+| `kind` | `arrival` · `apartment` · `rules` · `help` · `places` · `closing` · `text` (§4.2) |
+| `slug` | Adresse (`/guide/{unit}/{slug}`), eindeutig |
+| `title`, `intro`, `body` | übersetzbar. **Leerer Titel = Standardtitel der Art in der Sprache des Besuchers** (nur ein unveränderter Standard folgt der Sprache, Repo-Regel) |
+| `icon` | Tabler-Name (`ti-map-pin`); leer = Symbol der Art |
+| `data` | JSON (als `JsonNode`) mit den festen Feldern der Art — Ankommen: Adresse, Karten-Link, Koordinaten; Hilfe: Telefon und WhatsApp des Gastgebers, Notrufnummer (Standard 112); Abschluss: Buchungs-Link, Rabattcode |
+| `units` | für welche Units (Komma-Liste der Ids); leer = alle |
+| `sort`, `active` | frei sortierbar, abschaltbar. Ein Abschnitt **ohne Inhalt erscheint nicht** (eine frisch installierte Mappe zeigt Gästen keine leeren Kacheln). |
+
+**`entries`** — die Punkte eines Abschnitts. Welche Felder das Backoffice zeigt, bestimmt die Art des Abschnitts.
+
+| Spalte | Bedeutung |
+| --- | --- |
+| `section_id`, `sort`, `active` | |
+| `name`, `text` | übersetzbar |
+| `category` | übersetzbar; bei `places` die Filter-Chips („Restaurant“, „Bar“, „Bäckerei“, „Sandstrand“) |
+| `icon` | bei Hausregeln ein Symbol aus einer festen Liste (Rauchen, Haustiere, Ruhezeit, Party, Pool, Müll, Strom sparen, Schuhe, Besuch …), sonst Tabler-Name |
+| `image` | Bild aus der Mediathek (Strand, Restaurant) |
+| `address`, `map_url` | Adresse; Karten-Link (leer = aus der Adresse gebaut: `https://www.google.com/maps/search/?api=1&query=…` — ein **Link**, nie eine eingebettete Karte) |
+| `phone`, `whatsapp`, `web_url` | Anruf (`tel:`), WhatsApp (`https://wa.me/…`), Website (nur `https://`) |
+| `hours` | Öffnungszeiten als Text — übersetzbar |
+| `distance` | „350 m · 5 min zu Fuß“ — übersetzbar |
+| `discount` | Rabatt-Hinweis („10 % mit dieser Mappe“) — übersetzbar, als Abzeichen gezeigt |
+| `units` | wie bei Abschnitten |
+
+**`texts`** — die Übersetzungen: (`kind` unit|section|entry, `item_id`, `locale`, `field`, `value`), eindeutig über die ersten vier.
+Die Zeile selbst trägt die **Standardsprache der Website**; eine Übersetzung überdeckt Feld für Feld, ein fehlendes Feld fällt auf die
+Standardsprache zurück. So hat kabri.es (de/en) und eine Villa (de/en/hr/sk) dasselbe Modell, und eine neue Sprache der Website braucht
+nichts als Texte.
+
+## 4. Öffentliche Seiten
+
+### 4.1 Adressen
+
+| Adresse | Was |
+| --- | --- |
+| `/guide` | Startseite des Hauses. Eine aktive Unit → deren Startseite direkt. Mehrere → Begrüßung, Wahl der Unit (Kacheln mit Bild), dazu die Abschnitte, die für alle gelten. |
+| `/guide/{unit}` | **Startseite der Unit**: Kopf mit Bild, Name, Begrüßung; darunter die **Schnellleiste** (WLAN mit Kopier-Knopf, Check-out-Zeit, Gastgeber anrufen); dann die Kacheln der Abschnitte |
+| `/guide/{unit}/{abschnitt}` | ein Abschnitt; Zurück-Pfeil zur Startseite |
+| `/guide/info/{abschnitt}` | ein Abschnitt ohne gewählte Unit (Startseite mit mehreren Units) |
+| `/guide/{unit}?k={schlüssel}` | der Link der QR-Karte (§5) |
+| `/{lang}/guide/…` | jede Inhaltssprache der Website; Links über `IPluginSite.LocalePrefix` (folgt „Standardsprache unter /“) |
+
+Alle Links sind **relativ zur Website** (`/guide/…`), nie mit festem Host — so funktioniert die Mappe unverändert unter einer eigenen
+Subdomain über das vorhandene Domain-Routing (Einstellungen → Domains: `guide.villa-nika.eu | /guide`, dazu die Domain in der Cloud als
+Alias): dort schreibt der Host `/guide/x` zu `/x` um, Links und Weiterleitungen inklusive. Das Plugin muss dafür nichts wissen außer der
+**Gäste-Adresse** für die QR-Karten (§5).
+
+### 4.2 Arten von Abschnitten
+
+| Art | Standard-Abschnitte (bei der Installation angelegt, leer) | Aussehen |
+| --- | --- | --- |
+| `arrival` | **Ankommen** | Adresse mit „Route starten“ (Karten-Link), Textblöcke für Parken, Schlüssel, Anreise; der **Zugang** der Unit (geheim) |
+| `apartment` | **Dein Apartment** | WLAN groß mit Kopier-Knopf (und „WLAN-Name kopieren“), Check-in/Check-out, Abreise-Hinweise, Geräte |
+| `rules` | **Hausregeln** | Raster aus Symbol + kurzem Text, darunter Freitext |
+| `help` | **Hilfe & Notfall** | große Knöpfe „Gastgeber anrufen“ / „WhatsApp“ / „Notruf 112“; darunter Einträge mit Telefon (Arzt, Apotheke, Taxi, Tierarzt) |
+| `places` | **Strände**, **Einkaufen**, **Essen & Bars**, **Ausflüge** | Karten-Liste: Bild, Name, Kategorie, Entfernung, Öffnungszeiten, Knöpfe Route/Anrufen/Website, Rabatt-Abzeichen; Filter-Chips nach Kategorie, sobald es mehr als eine gibt |
+| `closing` | **Bis bald** | Dank, Knöpfe „Bewerten“ (Einträge = Bewertungsportale mit Link), „Direkt wieder buchen“ (Link, Standard `/` der Website), optional Rabattcode zum Kopieren |
+| `text` | — (frei anlegbar) | Freitext mit Bild |
+
+Abschnitte lassen sich **frei anlegen** (jede Art, auch mehrmals — zweimal `places` für „Strände“ und „Ausflüge“ ist der Normalfall),
+**sortieren** (hoch/runter) und **abschalten**.
+
+### 4.3 Text
+
+Freitexte (`intro`, `body`, `text`, `appliances`) sind **einfacher Text mit wenig Formatierung**: Absätze, Listen (`- `), **fett**, Links
+(nur `https:`, `tel:`, `mailto:`, lokal). Eigener kleiner Renderer, der alles kodiert und nur seine eigenen Tags ausgibt (Muster
+`AblageMarkdown`/`ForumMarkup`) — kein HTML von außen, kein Rich-Text-Editor nötig (der KI-Assistent und MCP schreiben auch nur Text).
+
+### 4.4 Optik: wie eine App, im Theme der Website
+
+- **Mobile-first**: eine Spalte, große Tippflächen (≥ 44 px), Kacheln 2-spaltig auf dem Telefon, 3–4 auf breiten Schirmen; Abschnittsseiten
+  mit Zurück-Pfeil oben; Kopieren mit „Kopiert“-Rückmeldung (`navigator.clipboard`, Rückfall: Text markieren). Kein Framework, ein kleines
+  eingebettetes Skript (Muster Ablage: in der DLL, in die Seite geschrieben).
+- **Theme**: Die Seite steht im Layout der Website (Kopf, Fuß, Schriften); alles Eigene ist
+  `var(--guide-x, var(--accent|--line|--bg|--ink|--font-head, …))` — die Mappe übernimmt Farbe und Schrift der Website von selbst, eine
+  Website kann jede Farbe mit `--guide-accent` usw. eigens setzen. **Keine festen Farben** außer dem Rückfall hinter der Variablen.
+- **Template-Teile** (`IPluginBuilder.TemplatePart`, im Template-Editor neben `body.html`): `guestguide-home.html` (Startseite: Kopf,
+  Schnellleiste, Kacheln als Platzhalter `{{hero_html}}`, `{{quickbar_html}}`, `{{tiles_html}}`, `{{units_html}}`, `{{lang_html}}`) und
+  `guestguide-section.html` (`{{back_url}}`, `{{title}}`, `{{intro_html}}`, `{{content_html}}`). Was ein Template nicht ersetzt, zeichnet
+  der eingebaute Standard.
+- **Sprachwahl** in der Mappe selbst (kleine Chips oben rechts) — Gäste kommen per QR in der Standardsprache an und wollen umschalten,
+  ohne die Website zu verlassen. Gezeigt werden die Sprachen der Website.
+- Bilder über `IPluginSite.ImageUrl` (verkleinerte Kopien) mit Fokuspunkt (`ImageFocus`); Symbole Tabler (die Website lädt sie ohnehin).
+- **Keine externen Ressourcen beim Besucher**: keine eingebettete Karte, kein Wetter-Widget, keine Schrift von außen; Karten und WhatsApp
+  sind Links, die erst der Tipp des Gastes öffnet.
+
+### 4.5 Nicht auffindbar
+
+`<meta name="robots" content="noindex, nofollow">` und `X-Robots-Tag: noindex`, kein Sitemap-Eintrag, keine Antwort auf `site.search`,
+kein Link-Ziel in der Link-Auswahl außer `/guide` selbst (für einen Menüpunkt, falls ein Gastgeber das will). `Cache-Control: no-store`
+für Seiten, die Geheimes zeigen.
+
+## 5. Geheimes und der QR-Schlüssel
+
+Die Adresse `/guide/villa-nika/lavanda` ist leicht zu raten und landet in Chats. WLAN-Passwort und Schlüsselcode sollen aber nur Gäste im
+Haus sehen. Darum:
+
+- Jede Unit hat einen zufälligen **QR-Schlüssel** (`qr_key`, 10 Zeichen). Der Link auf der Karte ist `{Gäste-Adresse}/{unit}?k={schlüssel}`.
+- Wer mit gültigem Schlüssel kommt, bekommt ein Cookie `guestguide.u{id}` (HttpOnly, SameSite=Lax, 30 Tage, an einen Fingerabdruck des
+  Schlüssels gebunden) und wird auf die Adresse **ohne** `?k=` weitergeleitet — so steht der Schlüssel nicht in einem geteilten Link.
+- Ohne Cookie zeigt die Seite alles außer dem Geheimen; an dessen Stelle „Steht auf der Karte in deinem Apartment“ mit dem Hinweis, den
+  QR-Code zu scannen.
+- **Schlüssel neu erzeugen** (Backoffice) macht alle alten Karten und Cookies ungültig — nach einem Wechsel des WLAN-Passworts oder wenn eine
+  Karte fotografiert im Netz steht. Danach neu drucken.
+- `secret_mode = open` schaltet das für eine Unit ab (z. B. ein Haus ohne WLAN-Passwort). Phase 2 bringt `stay` (§7.2).
+- Falsche Schlüssel: 10 Versuche je Adresse und Stunde, dann wie ohne Schlüssel (kein Erraten).
+
+## 6. Sprachen
+
+- **Inhalte**: In jedem Formular des Backoffice eine Sprach-Leiste mit den Inhaltssprachen der Website (aus `IPluginSite.Locales`, keine Liste
+  im Code). Die Standardsprache bearbeitet die Zeile, jede andere die `texts`; ein leeres Übersetzungsfeld zeigt die Standardsprache als
+  Platzhalter. Eine Übersicht „Übersetzungen“ nennt je Sprache, was noch fehlt.
+- **Was der Besucher sieht**: der Text in `ctx.Locale`, sonst in der Standardsprache — nie ein leerer Abschnitt, weil eine Übersetzung fehlt.
+- **Texte des Plugins** (Backoffice, Einstellungen, Beschriftungen der öffentlichen Seiten, Standardtitel der Abschnitte, Store-Texte):
+  Deutsch + Englisch in einer Tabelle `GuestGuideStrings` (`(key, De, En)`), Test „jeder benutzte Schlüssel hat beide“.
+- **Offene Frage 1**: Ein Gast aus Kroatien liest auf villa-nika.eu/hr den Inhalt auf Kroatisch, aber die wenigen festen Beschriftungen
+  („WLAN kopieren“, „Route starten“, „Geöffnet“) auf Englisch. Vorschlag: die **öffentlichen** Beschriftungen (~40) zusätzlich als
+  `strings/{hr,sk,es,it,fr,nl,pl}.json` mitliefern (die API kennt solche Dateien), Rückfall Englisch. Das Backoffice bleibt de/en.
+
+## 7. Buchungen ohne Verweis
+
+### 7.1 Units übernehmen (Phase 1)
+
+Ereignis-Konvention **`lodging.units`** `{}` → `{units:[{key, name, house, summary, image, check_in, check_out, address, wifi, access}]}` —
+jedes Plugin, das vermietbare Einheiten führt, antwortet. Das **Buchungs-Plugin bekommt dafür eine kleine Ergänzung** (neue Version):
+es antwortet mit seinen aktiven Units (`key` = Slug, Check-in/-out und Adresse vom Haus, `wifi`/`access_info` der Unit).
+
+Im Backoffice: „Aus Buchungen übernehmen“ zeigt die Antwort als Liste mit Häkchen; übernommen wird eine **Kopie** (Name, Slug, Beschreibung,
+Zeiten, Bild; WLAN und Zugang nur, wo sie hier noch leer sind — das Buchungs-Plugin hat WLAN als einen Text „Name und Passwort“, der wird in
+`wifi_pass` übernommen und im Formular zum Aufteilen angezeigt). `source` merkt die Herkunft; ein zweites Übernehmen aktualisiert
+Name/Zeiten verknüpfter Units, sonst nichts. Ohne Buchungs-Plugin erscheint der Knopf nicht. Die Mappe läuft ohne Buchungs-Plugin
+vollständig — eine Finca legt ihre eine Unit von Hand an.
+
+Verworfen: die Mappe liest die Tabellen von `booking` mit — es gibt dafür keine API, und ein Umbau dort bräche die Mappe still.
+
+### 7.2 Gäste mit Buchung (Phase 2, erst nach OK)
+
+- `lodging.stay` `{token}` → `{unit, arrival, departure}`: Die Gastseite des Buchungs-Plugins verlinkt „Gästemappe öffnen“ mit einem
+  kurzlebigen, signierten Token; die Mappe fragt per Ereignis nach und zeigt Geheimes ab dem **Vortag der Anreise** bis zum Abreisetag
+  (wie die Gastseite dort). `secret_mode = stay` macht das zur einzigen Art, Geheimes zu sehen.
+- **Wetter** nur serverseitig: ein Job holt die Vorhersage für die Koordinaten des Hauses (Anbieter ohne Schlüssel, z. B. Open-Meteo, über
+  dieselbe Mauer „nur öffentliche Adressen“ wie `BookingNet`), speichert sie, die Seite zeigt sie mit eigenen Symbolen — der Besucher lädt
+  nichts von außen.
+
+## 8. QR-Karten
+
+Je Unit eine **Druckvorlage als PDF**, vom Server erzeugt (kein Druckdialog des Browsers):
+
+- **A6-Karte** (Hochformat): Logo der Website, Name der Unit, großer QR-Code, darunter die Adresse als Text, „WLAN · Hausregeln · Tipps“,
+  optional das WLAN als zweiter QR-Code (`WIFI:T:WPA;S:…;P:…;;` — das Telefon verbindet sich direkt; Einstellung je Unit, Standard an).
+- **Aufsteller** (A4 quer, in der Mitte zu falten → zwei A5-Seiten Rücken an Rücken, eine steht auf dem Kopf), gleicher Inhalt.
+- Texte in einer wählbaren Sprache oder zweisprachig (Standardsprache + Englisch). Farbe = Einstellung, Standard das Akzent der Mappe.
+- **QR-Encoder selbst geschrieben** (reiner Code, Byte-Modus, Fehlerkorrektur M, Versionen 1–10, eigene Tests gegen bekannte Muster) und
+  **PDF selbst geschrieben** (Muster `AblagePdf`/`ShopPdf`, keine Bibliothek — nichts zu lizenzieren). Logo über `LoadImageAsync` als JPEG.
+- **Gäste-Adresse** (Einstellung, `guestUrl`): Standard `{Origin der Website}/guide`; mit Subdomain `https://guide.villa-nika.eu`. Der QR-Link
+  ist `{Gäste-Adresse}/{unit}?k=…` — bei der Subdomain also kürzer und damit ein kleinerer, besser lesbarer QR-Code.
+- „Alle Karten“ als ein PDF (eine Seite je Unit). Backoffice zeigt den QR-Code als SVG zur Vorschau.
+
+## 9. Backoffice (`/admin/p/guestguide/…`, Bereich „Gästemappe“ mit eigenem Menü, nur `Ui.*`)
+
+| Seite | Was |
+| --- | --- |
+| `units` | Liste (Bild, Name, Adresse, WLAN gesetzt ja/nein, aktiv), „Neue Unit“, „Aus Buchungen übernehmen“ |
+| `units/{id}` | Formular mit Sprach-Leiste; Geheimes; QR: Vorschau, Link kopieren, „Karte A6“, „Aufsteller“, „Schlüssel neu erzeugen“; „Ansehen“ (öffnet mit Schlüssel) |
+| `sections` | Liste mit Art, Titel, für welche Units, Zahl der Einträge, an/aus, hoch/runter; „Neuer Abschnitt“ (Art wählen) |
+| `sections/{id}` | Formular der Art (Sprach-Leiste) + Einträge des Abschnitts als Liste |
+| `sections/{id}/entries/{eid}` | ein Eintrag; Felder je Art |
+| `translations` | was je Sprache fehlt, mit Links |
+| `print` | alle Karten auf einmal, Sprache, Format |
+| `_settings` | Gäste-Adresse, Begrüßungstext, Name des Bereichs, Farbe der Karten, WLAN-QR auf der Karte |
+
+Dazu: Dashboard-Kachel (Units, Abschnitte, fehlende Übersetzungen), Link-Ziel `/guide`.
+
+## 10. Operationen (KI, Cloud-MCP, MCP der Website — `docs/plugin-system-v2.md` §3.2a)
+
+Aufruf als `guestguide.<name>`; jedes Schreiben antwortet mit `undo`. Übersetzungen über das Argument `locale` (fehlt es: Standardsprache).
+
+| Operation | Schreibt | Personenbezogen |
+| --- | --- | --- |
+| `unit.list`, `unit.read` (ohne WLAN-Passwort und Zugang: nur „gesetzt ja/nein“) | nein | nein |
+| `unit.create`, `unit.update`, `unit.delete` (abschalten) | ja | nein |
+| `unit.secrets` (WLAN-Passwort, Zugang lesen) | nein | **ja** — Geheimes geht nie an das Modell des Assistenten; ein MCP-Schlüssel braucht `guestguide:personal` |
+| `unit.set_secrets` | ja | **ja** |
+| `unit.import` (aus `lodging.units`) | ja | nein |
+| `section.list`, `section.read` (mit Einträgen) | nein | nein |
+| `section.create`, `section.update`, `section.move`, `section.delete` (abschalten) | ja | nein |
+| `entry.list`, `entry.read`, `entry.create`, `entry.update`, `entry.delete` | ja/nein | nein |
+| intern: `unit.remove`, `unit.restore`, `section.remove`, `section.restore`, `entry.remove`, `entry.restore` | | |
+
+Damit kann der KI-Assistent einen Guide aus einem Dokument der Eigentümer füllen („hier unsere Restaurant-Tipps als Liste“), Einträge
+übersetzen und anlegen — gegen dieselben Prüfungen wie die Formulare.
+
+## 11. Sicherheit und Datenschutz
+
+- Keine personenbezogenen Daten in Phase 1 (keine Gäste, keine Konten, kein Protokoll von Besuchen). Ein Zähler „Aufrufe je Unit und Tag“
+  ohne Adresse oder Cookie wäre möglich — **offene Frage 3**.
+- Alle Ausgaben kodiert; Links nur `https:`, `tel:`, `mailto:`, `https://wa.me/`, lokal; Bilder nur aus der Mediathek oder `https:`.
+- Geheimes: §5; im Backup mit dabei (es ist Inhalt der Website), nie in einer Operations-Antwort ohne `PersonalData`.
+- Antiforgery für alle Formulare im Backoffice (Host); die öffentlichen Seiten haben keine Formulare.
+
+## 12. Tests (`tests/MatCMS.Plugins.Tests`, wie Ablage/Verein)
+
+- Strings: jeder benutzte Schlüssel in de + en; Store-Texte zweisprachig.
+- QR-Encoder: bekannte Codes (Versionen, Masken), Länge → Version; PDF öffnet (Kopf, xref) und enthält den Link.
+- Ganze Anwendung (`AppFactory`, gebaute DLL importiert und geladen): eine Unit, `/guide` zeigt sie direkt; mehrere Units → Auswahl;
+  Abschnitt für eine Unit erscheint nur dort; leere Abschnitte unsichtbar; abgeschaltet → 404; Sprache: Übersetzung vs. Rückfall;
+  `/en/guide/…`; noindex-Kopf; QR-Schlüssel: ohne → kein Passwort, mit → Cookie + Weiterleitung ohne `?k=`, neuer Schlüssel → altes Cookie
+  ungültig; Subdomain-Routing (`guide.example.test | /guide`) mit relativen Links; `lodging.units` mit dem Buchungs-Plugin.
+- Operationen: jede Schreib-Operation + ihr `undo`; `unit.read` ohne Geheimes; `unit.secrets` nur mit `PersonalData`.
+- **Entladen**: Plugin über Admin → Plugins abschalten, `WeakReference` des Ladekontexts wird frei (Muster `ForumUnloadTests`).
+
+## 13. Phasen
+
+| Phase | Inhalt |
+| --- | --- |
+| 0 | dieser Entwurf, Abnahme durch Matthias |
+| 1 | Units, Abschnitte, Einträge, Übersetzungen, öffentliche Seiten + Template-Teile, QR-Schlüssel, QR-PDF, Backoffice, Operationen, `lodging.units` im Buchungs-Plugin, Tests, signiertes Store-Paket (`guestguide-0.1`) — PR, **nicht live** |
+| 2 | (nach OK) Gäste mit Buchung (`lodging.stay`, ab Vortag), Wetter serverseitig |
+| danach | Einrichten auf villa-nika.eu, villa-sogi.com, kabri.es mit Inhalten und Subdomain — eigener Schritt |
+
+## 14. Offene Fragen an Matthias
+
+1. **Öffentliche Beschriftungen in weiteren Sprachen** (hr, sk, es, …) mitliefern, Rückfall Englisch? (§6) — Vorschlag: ja.
+2. **QR-Schlüssel für Geheimes** als Standard (§5), oder zeigt die Mappe das WLAN einfach jedem mit der Adresse (wie digizme)? — Vorschlag: Schlüssel.
+3. **Aufrufzähler** je Unit und Tag (ohne Cookie/Adresse) fürs Backoffice — ja oder nein? — Vorschlag: nein in 0.1.
+4. **Kopf und Fuß der Website**: die Mappe steht im Layout der Website (Theme gratis). Ein echter Vollbild-„App-Modus“ ohne Kopf/Fuß
+   bräuchte eine kleine Host-Erweiterung (`PluginResult.Page` mit schlankem Layout). Jetzt mitbauen oder später? — Vorschlag: später;
+   0.1 im normalen Layout, mit eigener Kopfzeile der Mappe.
+5. **Buchungs-Plugin anfassen** für `lodging.units` (kleine neue Version 0.18) in diesem PR? — Vorschlag: ja, sonst gibt es nichts zu übernehmen.

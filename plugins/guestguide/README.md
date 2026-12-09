@@ -36,6 +36,16 @@ In der deutschen Oberfläche heißt es „Gästemappe“. Entwurf und Entscheidu
   Mappe ist weg (`{{lang_html}}` bleibt als leerer Platzhalter für Template-Teile, die ihn verwenden).
 - Abschnitte im Backoffice: die Einträge stehen oben, die Einstellungen des Abschnitts darunter (am Handy kein Scrollen mehr bis zu „Ort hinzufügen“).
 
+**Neu in 0.3**
+
+- **Darstellung** (Einstellung `chrome`): „Mit Kopf und Fuß der Website“ (Standard; der Kasten oben heißt dann „Gästemappe“, der Name der
+  Website steht ja im Kopf) oder **„Ohne – wie eine App“**: nur die Gästemappe auf dem Bildschirm, in Farben und Schrift der Website, mit Logo
+  und Namen oben und eigener Sprachwahl (`PluginResult.WithoutLayout`, Plugin-API 2.4; ein älterer Host zeigt sie mit Rahmen).
+- **Auswahl der Unterkunft mit Gedächtnis** („Alle zeigen“): `/guide` bietet die Unterkünfte zur Wahl; wer eine gewählt (oder ihre Karte gescannt)
+  hat, landet beim nächsten `/guide` direkt dort (Cookie `last`), oben „Andere Unterkunft wählen“ (`/guide?choose=1`).
+- **Name des Gastgebers** im Abschnitt Hilfe & Notfall (`host_name`): Schnellleiste „Ihr Kontakt · Andrea“, Knöpfe „Andrea anrufen“, „Nachricht an Andrea“.
+- Der Karten-Link eines Ortes ohne eigenen Link sucht nach **Name + Adresse** (Google öffnet das Lokal selbst, mit Bewertungen).
+
 **Operationen (KI/MCP)** (`GuestGuideOps.cs`, Aufruf als `guestguide.<name>`): `unit.list/read/create/update/delete/import`, `unit.secrets` und
 `unit.set_secrets` (PersonalData — WLAN-Passwort und Zugang gehen nie an das Modell des Assistenten), `section.list/read/create/update/move/delete`,
 `entry.list/read/create/update/delete`; intern `*.remove`, `*.restore`, `unit.restore_secrets`, `section.order`. Mit `locale` werden Texte als Übersetzung geschrieben.

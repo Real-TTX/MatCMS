@@ -343,6 +343,8 @@ members (`AddAdminMenu`, `AddBlock`, …) stay for the plugins already written a
   `Normalize(FormD)` does nothing under the image's invariant globalization. Guests' labels ship in de/en + hr/sk/es/it/fr/nl/pl.
   0.2: setting `unitList` (all | own — with own a guest opens only the unit of the scanned card, `GuideAccess.MaySee`), the phone page "WLAN & Zugang",
   and NO language switch of its own: the site's switcher gets the same guide page per language through `WithAlternates`.
+  0.3: setting `chrome` (site | app — app = `PluginResult.WithoutLayout()`, API 2.4: `_Layout` renders only `<main class="site-bare">` with the
+  site's head; then the guide shows its own language chips), the remembered unit (cookie `last`, `/guide?choose=1`) and the host's name (`host_name`).
   Plugin page meta (`PluginResult.Page(meta:)`) is written as `name=` (robots, description) and only keys with a colon (`og:…`) as `property=`.
 - **The media library for plugins** (API 2.3, `IPluginSite.ReadMediaAsync/FindMediaAsync/AddMediaAsync`, implemented in `PluginSiteFacade`): read a stored
   `/uploads/{name}` file, find a byte-identical one, add one. ONE set of upload rules (`Services/MediaUpload.cs`: types, sizes, SafeSvg, random name, row,

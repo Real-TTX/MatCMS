@@ -71,6 +71,22 @@ public sealed class PluginResult
     /// <summary>The same page in other languages (content language → local address), for the site's language switcher (API 2.2).</summary>
     public IReadOnlyList<KeyValuePair<string, string>> Alternates { get; private set; } = Array.Empty<KeyValuePair<string, string>>();
 
+    /// <summary>A page without the site's header, menu and footer (<see cref="WithoutLayout"/>).</summary>
+    public bool Bare { get; private set; }
+
+    /// <summary>
+    /// The page alone on the screen (API 2.4): the site's head stays — its colours, fonts, the template's CSS and scripts, the admin bar for a signed-in
+    /// administrator — but the template's header, menu and footer are left out. For a page that is an app of its own (a guest guide opened from a QR
+    /// code). The page then brings its own way to other languages. An older host has no such member: call it in a <c>NoInlining</c> helper and catch
+    /// <see cref="MissingMethodException"/> — the page then stays inside the layout.
+    /// </summary>
+    public PluginResult WithoutLayout()
+    {
+        var copy = (PluginResult)MemberwiseClone();
+        copy.Bare = true;
+        return copy;
+    }
+
     /// <summary>
     /// The same public page with its translations named (API 2.2): the site's language switcher then leads to them instead of the other
     /// language's home page. <paramref name="alternates"/> maps a content language (<c>en</c>) to a LOCAL address (<c>/en/blog/hello</c>);

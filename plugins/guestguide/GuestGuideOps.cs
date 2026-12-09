@@ -44,7 +44,7 @@ public static class GuideOps
         "places = Orte/Tipps wie Strände, Essen, Einkaufen, Ausflüge, closing = Abschluss mit Bewerten/Wieder buchen, text = freier Text), slug, title (leer = Standardtitel der " +
         "Art in der Sprache des Gastes), icon, units (leer = für alle Unterkünfte), entries (Zahl), active. " + LocaleArg + ".", "{}", Writes: false);
     public static readonly PluginOperationSpec SectionRead = new("section.read",
-        "Ein Abschnitt (id oder slug) mit seinen Feldern und allen Einträgen. Feste Felder je Art: arrival address, map_url; help host_phone, host_whatsapp, emergency (Standard 112); " +
+        "Ein Abschnitt (id oder slug) mit seinen Feldern und allen Einträgen. Feste Felder je Art: arrival address, map_url; help host_name (Name des Gastgebers, z. B. „Andrea“), host_phone, host_whatsapp, emergency (Standard 112); " +
         "closing book_url, code (Stammgast-Code). " + LocaleArg + ".", """{"slug":"food"}""", Writes: false);
     public static readonly PluginOperationSpec SectionCreate = new("section.create",
         "Legt einen Abschnitt an: kind (Pflicht, siehe section.list), title, intro (kurzer Text oben), body (Text unten), icon (Tabler-Name, z. B. ti-beach), units (Liste von " +

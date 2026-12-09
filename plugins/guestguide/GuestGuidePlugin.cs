@@ -14,6 +14,7 @@ public sealed class GuestGuidePlugin : IPlugin
     {
         GuideStrings.Register(b);
         GuideStore.Declare(b.Data);
+        GuideGuests.Declare(b.Data);
         b.Settings.Add(new SettingSpec(GuidePrint.GuestUrlKey, "guestguide.set.guestUrl") { Group = "guestguide.set.group", Help = "guestguide.set.guestUrlHelp" });
         b.Settings.Add(new SettingSpec(GuidePrint.CardColorKey, "guestguide.set.cardColor", SettingKind.Color) { Default = "#0f766e", Help = "guestguide.set.cardColorHelp" });
         b.Settings.Choice(GuideAccess.UnitListKey, "guestguide.set.unitList", "all", new[]
@@ -24,11 +25,15 @@ public sealed class GuestGuidePlugin : IPlugin
         {
             new FieldOption("site", "guestguide.set.chromeSite"), new FieldOption("app", "guestguide.set.chromeApp")
         }, "guestguide.set.chromeHelp");
+        b.Settings.Add(new SettingSpec(GuideGuests.DaysKey, "guestguide.set.linkDays", SettingKind.Number) { Default = "14", Help = "guestguide.set.linkDaysHelp" });
         GuidePublic.Register(b);
         GuideAdmin.Register(b);
         GuideOps.Register(b);
         b.Lifecycle.OnInstall((ctx, ct) => GuideActions.SeedAsync(ctx, ct));
         b.Lifecycle.OnLoad((ctx, ct) => GuideActions.EnsureKeysAsync(ctx, ct));
+        // personal links: the booking plugin (or any other that keeps stays) asks for one; a daily job deletes the ended ones
+        b.On(GuideGuests.LinkEvent, GuideGuests.LinkEventAsync);
+        b.Job("guest-links", JobSchedule.EveryInterval(TimeSpan.FromHours(24)), async (ctx, ct) => await GuideGuests.PurgeAsync(ctx, ct));
         // a menu item may point at the guide; the units' own pages without their key (the key is on the card only)
         b.LinkTargets("guestguide.links.group", async (ctx, ct) =>
         {

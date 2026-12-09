@@ -20,6 +20,7 @@ public static partial class BookingPublic
         b.Route(BookingFlow.GuestPath + "{key}", BookingFederation.Pushing(GuestAsync), new PublicRouteOptions { Antiforgery = true });
         b.Route(BookingFlow.GuestPath + "{key}/pdf", GuestPdfAsync, new PublicRouteOptions { Methods = PluginMethod.Get });
         b.Route(BookingFlow.GuestPath + "{key}/checkin", CheckinAsync, new PublicRouteOptions { Antiforgery = true });
+        b.Route(BookingFlow.GuestPath + "{key}/mappe", BookingGuide.OpenAsync, new PublicRouteOptions { Methods = PluginMethod.Get });
     }
 
     /// <summary>The online check-in behind the guest's link: only for a confirmed stay that has not ended; may be corrected until the day of arrival.</summary>
@@ -29,6 +30,10 @@ public static partial class BookingPublic
         var b = await BookingFlow.ByKeyAsync(ctx.Data, key, ct);
         if (b is null) return PluginResult.NotFound();
         var back = BookingFlow.GuestPath + key;
+        // a key the guest guide asked for opens THIS form only, and only to fill it in: no booking page behind it, nothing already entered shown
+        // (the guide link may be shared with the travel party — the documents of the others are none of their business)
+        var viaGuide = await BookingFlow.IsGuideKeyAsync(ctx.Data, key, ct);
+        if (viaGuide && (b.Status != BookingStatus.Confirmed || b.Arrival < B.Today)) return PluginResult.NotFound();
         if (b.Status != BookingStatus.Confirmed || b.Departure < B.Today) return PluginResult.Redirect(back);
         var store = new BookingStore(ctx.Data);
         var unit = await store.UnitAsync(b.UnitId, ct);
@@ -39,6 +44,8 @@ public static partial class BookingPublic
         // what the guest let us remember (names, documents) is read and written only behind a link that came by mail — the request form's own link
         // proves no address, and its holder must neither see nor change another guest's remembered data
         var mailed = await BookingFlow.MailedKeyAsync(ctx.Data, b.Id, key, ct);
+        if (viaGuide && row?.Timestamp("checkin_at") is not null)
+            return Shell(ctx.T("booking.public.checkinTitle"), "<h1>" + ctx.T("booking.public.checkinTitle") + "</h1><p>" + ctx.T("booking.public.checkinDoneGuide") + "</p>");
         string? problem = null;
         if (ctx.Request.IsPost && ctx.Request.Action == "checkin")
         {
@@ -48,11 +55,12 @@ public static partial class BookingPublic
             {
                 await BookingCheckin.SaveAsync(ctx.Data, b, people, BookingCheckin.ArrivalTimes.Contains(ctx.Request.F("arrival_time")) ? ctx.Request.F("arrival_time") : "",
                     ctx.Request.F("travel"), mailed && B.Checked(ctx.Request.F("remember")), ct, touchCard: mailed);
+                if (viaGuide) return Shell(ctx.T("booking.public.checkinTitle"), "<h1>" + ctx.T("booking.public.checkinTitle") + "</h1><p>" + ctx.T("booking.public.checkinThanks") + "</p>");
                 return PluginResult.Redirect(back + "?checkin=1");
             }
             problem = err;
         }
-        var prefill = await BookingCheckin.TravellersAsync(ctx.Data, b.Id, ct);
+        var prefill = viaGuide ? new List<Traveller>() : await BookingCheckin.TravellersAsync(ctx.Data, b.Id, ct);
         if (prefill.Count == 0 && mailed) prefill = await BookingCheckin.RememberedAsync(ctx.Data, b.GuestId, ct);
         if (problem is not null) prefill = Enumerable.Range(0, count).Select(i => new Traveller(i,
             BookingCheckin.FieldsOf(profile, i).ToDictionary(k => k, k => ctx.Request.F("t" + i + "_" + k)))).ToList();
@@ -60,7 +68,7 @@ public static partial class BookingPublic
             + "<p>" + B.H(unit?.Name ?? "") + ", " + B.Date(ctx.T, b.Arrival) + " – " + B.Date(ctx.T, b.Departure) + ". " + ctx.T("booking.public.checkinIntro") + "</p>"
             + BookingCheckin.Form(profile, count, prefill, row?.Text("arrival_time") ?? "", row?.Text("travel") ?? "", ctx.Antiforgery, problem, ctx.T,
                 BookingFederation.Role(ctx) != BookingFederation.Solo, canRemember: mailed)
-            + "<p><a href=\"" + B.H(back) + "\">" + ctx.T("booking.public.backToBooking") + "</a></p>";
+            + (viaGuide ? "" : "<p><a href=\"" + B.H(back) + "\">" + ctx.T("booking.public.backToBooking") + "</a></p>");
         return Shell(ctx.T("booking.public.checkinTitle"), body);
     }
 
@@ -130,7 +138,7 @@ public static partial class BookingPublic
     {
         var key = ctx.Request.R("key");
         var b = await BookingFlow.ByKeyAsync(ctx.Data, key, ct);
-        if (b is null) return PluginResult.NotFound();
+        if (b is null || await BookingFlow.IsGuideKeyAsync(ctx.Data, key, ct)) return PluginResult.NotFound();      // the guide's key opens the check-in form only
         var store = new BookingStore(ctx.Data);
         var unit = await store.UnitAsync(b.UnitId, ct);
         var house = unit is null ? null : await store.PropertyAsync(unit.PropertyId, ct);
@@ -215,6 +223,11 @@ public static partial class BookingPublic
                 if (near && unit?.AccessInfo is { Length: > 0 } acc) parts.Add((T("booking.public.access"), acc));
                 if (near && unit?.Wifi is { Length: > 0 } wifi) parts.Add((T("booking.public.wifi"), wifi));
                 if (house?.HouseRules is { Length: > 0 } rules) parts.Add((T("booking.public.houseRules"), rules));
+                // the site's guest guide (another plugin, asked by event): a button only — the personal link is made on the click, not on every view
+                if (await BookingGuide.LinkAsync(ctx, b, unit, false, ct) is not null)
+                    sb.Append("<div class=\"bk-card bk-guide\"><h2>").Append(T("booking.public.guide")).Append("</h2><p>").Append(T("booking.public.guideText")).Append("</p><p><a class=\"btn bk-btn\" href=\"")
+                      .Append(B.H(self + "/mappe")).Append("\" rel=\"noreferrer\">").Append(T("booking.public.guideOpen")).Append("</a></p></div>");
+
                 if (parts.Count > 0 || unit?.AccessInfo is { Length: > 0 } || unit?.Wifi is { Length: > 0 })
                 {
                     sb.Append("<div class=\"bk-card\"><h2>").Append(T("booking.public.yourArrival")).Append("</h2>");
@@ -232,7 +245,7 @@ public static partial class BookingPublic
     private static async Task<PluginResult> GuestPdfAsync(IPluginContext ctx, CancellationToken ct)
     {
         var b = await BookingFlow.ByKeyAsync(ctx.Data, ctx.Request.R("key"), ct);
-        if (b is null || b.Status is not (BookingStatus.Confirmed or BookingStatus.Cancelled)) return PluginResult.NotFound();
+        if (b is null || b.Status is not (BookingStatus.Confirmed or BookingStatus.Cancelled) || await BookingFlow.IsGuideKeyAsync(ctx.Data, ctx.Request.R("key"), ct)) return PluginResult.NotFound();
         return (await BookingAdminBookings.ConfirmationPdfAsync(ctx, b, ct)).WithHeader("X-Robots-Tag", "noindex");
     }
 

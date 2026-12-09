@@ -9,7 +9,7 @@ namespace MatCMS.Plugin.GuestGuide;
 /// never part of an ordinary answer: they have their own operations, marked as personal data, so the assistant never sends them to an outside model and
 /// an MCP key needs <c>guestguide:personal</c> for them.
 /// </summary>
-public static class GuideOps
+public static partial class GuideOps
 {
     private const string LocaleArg = "locale (optional: Sprache der Texte, z. B. \"en\"; ohne = Standardsprache der Website; Adressen, Telefonnummern und Links gelten für alle Sprachen)";
 
@@ -18,15 +18,18 @@ public static class GuideOps
         "gesetzt sind (wifi_pass_set, access_set), secret_mode (key = Geheimes nur über den QR-Link, open = für alle), active, source (übernommen aus einem anderen Plugin). " + LocaleArg + ".",
         "{}", Writes: false);
     public static readonly PluginOperationSpec UnitRead = new("unit.read",
-        "Eine Unterkunft (id oder slug) mit allen Texten (summary, checkout_notes = vor der Abreise, appliances = Hinweise zu Geräten), ohne WLAN-Passwort und Zugangscode " +
+        "Eine Unterkunft (id oder slug) mit allen Texten (summary, checkout_notes = vor der Abreise, appliances = Hinweise zu Geräten, ob_travel/ob_checkin/ob_keys = Schritte der " +
+        "persönlichen Gästelinks: Anfahrt, Check-in, Schlüsselübergabe), ohne WLAN-Passwort und Zugangscode " +
         "(nur ob gesetzt). Dazu translations: welche Sprachen welche Felder übersetzt haben. " + LocaleArg + ".", """{"slug":"lavanda"}""", Writes: false);
     public static readonly PluginOperationSpec UnitCreate = new("unit.create",
         "Legt eine Unterkunft an: name (Pflicht), slug (optional, sonst aus dem Namen), summary, image (Bild aus der Mediathek /uploads/… oder https), check_in, check_out " +
-        "(Uhrzeit als Text, z. B. \"15:00\"), wifi_name, checkout_notes, appliances (Text: Absätze, Listen mit \"- \", **fett**, [Link](https://…)), secret_mode (key|open), active. " +
+        "(Uhrzeit als Text, z. B. \"15:00\"), wifi_name, checkout_notes, appliances (Text: Absätze, Listen mit \"- \", **fett**, [Link](https://…)), secret_mode (key|open), active; " +
+        "für die persönlichen Gästelinks: ob_travel (Anfahrt und Parken), ob_checkin (was zum Check-in mitzubringen ist), ob_keys (wo und wann die Schlüssel übergeben werden – " +
+        "OHNE Code; der Code gehört in access). " +
         "WLAN-Passwort und Zugang setzt unit.set_secrets. Eine neue Unterkunft bekommt ihren QR-Schlüssel selbst.",
         """{"name":"Apartment Lavanda","summary":"2 Schlafzimmer, Terrasse mit Meerblick","check_in":"15:00","check_out":"10:00","wifi_name":"Villa-Nika-Guest"}""");
     public static readonly PluginOperationSpec UnitUpdate = new("unit.update",
-        "Ändert eine Unterkunft (id): dieselben Felder wie unit.create, nur die genannten. Mit locale werden name, summary, checkout_notes und appliances als Übersetzung " +
+        "Ändert eine Unterkunft (id): dieselben Felder wie unit.create, nur die genannten. Mit locale werden name, summary, checkout_notes, appliances und die ob_-Texte als Übersetzung " +
         "gespeichert (leerer Text = Übersetzung entfernen). WLAN-Passwort und Zugang nicht hier, sondern mit unit.set_secrets.", """{"id":2,"locale":"en","summary":"2 bedrooms, terrace with sea view"}""");
     public static readonly PluginOperationSpec UnitDelete = new("unit.delete",
         "Schaltet eine Unterkunft (id) ab: ihre Seite antwortet nicht mehr, nichts wird gelöscht (Rückgängig schaltet sie wieder an).", """{"id":2}""");
@@ -113,6 +116,7 @@ public static class GuideOps
         b.Operation(SectionRestore, H(RestoreAsync));
         b.Operation(EntryRemove, H((c, a, t) => RemoveAsync(c, "entry", a, t)));
         b.Operation(EntryRestore, H(RestoreAsync));
+        RegisterGuests(b);
     }
 
     // ---- answers ----------------------------------------------------------------------------------------------------
@@ -201,6 +205,9 @@ public static class GuideOps
         var shown = texts.For(u, l);
         o["checkout_notes"] = shown.CheckoutNotes;
         o["appliances"] = shown.Appliances;
+        o["ob_travel"] = shown.ObTravel;
+        o["ob_checkin"] = shown.ObCheckin;
+        o["ob_keys"] = shown.ObKeys;
         o["translations"] = await TranslationsOfAsync(store, "unit", u.Id, ct);
         return Answer("applied", u.Name, o);
     }

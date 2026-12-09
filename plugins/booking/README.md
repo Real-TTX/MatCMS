@@ -3,7 +3,23 @@
 Ferienhäuser, Villen und Apartments für eine MatCMS-Seite, gebaut nur gegen `MatCMS.Plugin.Abstractions`. Key `booking`, Admin unter
 Admin → Buchungen. Entwurf und Phasen: [`docs/booking-plugin.md`](../../docs/booking-plugin.md). Erste Seiten: Villa Nika, Villa Sogi.
 
-## Stand: 0.18 — Einheiten für die Gästemappe
+## Stand: 0.19 — persönliche Gästemappe einer Buchung
+
+Hat die Website die Gästemappe (`plugins/guestguide` 0.4) mit der Unterkunft, bekommt eine bestätigte Direktbuchung (keine Portal-Buchung) ihren
+persönlichen Gästelink — ohne dass eines der Plugins das andere kennt (Ereignisse, nur JSON):
+
+- Ereignis **`lodging.guide_link`** (hier gefragt): {source, unit, ref = `booking:{id}`, name, arrival, departure, locale, checkin, mint} → {url, path}.
+  Die Gastseite zeigt „Ihre Gästemappe“ (nur ein Knopf; der Link entsteht erst beim Klick auf `/buchung/gast/{key}/mappe`), Check-in-Mail und
+  Zugangs-Mail haben den Platzhalter **`{{gaestemappe}}`** (ein Absatz mit dem Link, leer ohne Mappe). Bestehende Mailvorlagen ändert das Plugin nicht —
+  dort den Platzhalter unter Admin → Mailvorlagen selbst einfügen.
+- Ereignis **`lodging.checkin`** (hier beantwortet): {ref, mint} → {available, done, path} — der Check-in-Schritt der Mappe führt mit einem frischen
+  Schlüssel (`keys.via = guide`, einer je Buchung) zum Online-Check-in. Ein solcher Schlüssel öffnet NUR das Formular zum Ausfüllen: keine Buchungsseite,
+  kein PDF, keinen weiteren Gästelink, keine eingetragenen oder gemerkten Angaben, nach dem Check-in oder der Anreise nichts mehr (der Gästelink kann
+  mit Mitreisenden geteilt sein). Er zählt nie als „per Mail gekommen“.
+- Ereignis **`lodging.stay`** (hier beantwortet): {ref} → {status, source, unit, arrival, departure} — die Mappe fragt bei jeder Nutzung des Links; eine
+  stornierte Buchung öffnet ihren Gästelink nicht mehr, verschobene Daten folgen.
+
+## Stand davor: 0.18 — Einheiten für die Gästemappe
 
 Das Plugin antwortet auf das Ereignis **`lodging.units`** {} → {source: "booking", units:[{key, name, house, summary, image, check_in, check_out, address, wifi, access}]}
 mit seinen aktiven Einheiten (Zeiten und Adresse vom Haus, WLAN und Zugang der Einheit — nur was ein Gast der Einheit ohnehin erfährt, keine Preise,

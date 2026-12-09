@@ -20,16 +20,19 @@ public static class BookingGuestMails
         Ph("anreise", "Anreise"), Ph("abreise", "Abreise"), Ph("checkin", "Check-in ab"), Ph("checkout", "Check-out bis"), Ph("link", "Die Seite der Buchung"), Ph("website", "Name der Website")
     };
 
+    /// <summary>The personal guest guide (0.19): a paragraph with its link when the site has a guide with the unit, else empty — so a template may always name it.</summary>
+    private static readonly MailPlaceholder GuidePh = new("gaestemappe", "Absatz mit dem Link zur persönlichen Gästemappe (Anreise, Schlüssel, WLAN, Tipps) – leer, wenn die Website keine Gästemappe mit dieser Unterkunft hat");
+
     public static readonly MailTemplateSpec[] Specs =
     {
         new(CheckinMail, "Buchungen: Check-in-Link (an den Gast)", "Einige Tage vor der Anreise (Einstellung): der Link zum Online-Check-in, die Anfahrt und die Hausregeln.",
             "Bald geht's los: Ihr Online-Check-in für {{einheit}}",
-            "Hallo {{name}},\n\nin wenigen Tagen ist es so weit – wir freuen uns auf Sie! Bitte tragen Sie vorab die Angaben aller Mitreisenden ein (wir müssen unsere Gäste melden):\n{{checkin_link}}\n\nAnreise: {{anreise}}, Check-in ab {{checkin}} Uhr\n\nAnfahrt:\n{{anfahrt}}\n\nHausregeln:\n{{hausregeln}}\n\nDen Zugang (Schlüssel/Code) schicken wir Ihnen am Tag vor der Anreise.\n\nViele Grüße\n{{website}}\n")
-        { Placeholders = Common.Concat(new[] { Ph("checkin_link", "Link zum Online-Check-in"), Ph("anfahrt", "Anfahrt aus dem Objekt"), Ph("hausregeln", "Hausregeln aus dem Objekt") }).ToArray() },
+            "Hallo {{name}},\n\nin wenigen Tagen ist es so weit – wir freuen uns auf Sie! Bitte tragen Sie vorab die Angaben aller Mitreisenden ein (wir müssen unsere Gäste melden):\n{{checkin_link}}\n\nAnreise: {{anreise}}, Check-in ab {{checkin}} Uhr\n\nAnfahrt:\n{{anfahrt}}\n\nHausregeln:\n{{hausregeln}}\n\nDen Zugang (Schlüssel/Code) schicken wir Ihnen am Tag vor der Anreise.\n{{gaestemappe}}\nViele Grüße\n{{website}}\n")
+        { Placeholders = Common.Concat(new[] { Ph("checkin_link", "Link zum Online-Check-in"), Ph("anfahrt", "Anfahrt aus dem Objekt"), Ph("hausregeln", "Hausregeln aus dem Objekt"), GuidePh }).ToArray() },
         new(ArrivalMail, "Buchungen: Zugang am Tag vor der Anreise (an den Gast)", "Am Tag vor der Anreise (bei kurzfristigen Buchungen am Anreisetag): Zugang (Schlüssel, Türcode) und WLAN aus der Einheit.",
             "Ihre Anreise am {{anreise}}: so kommen Sie in {{einheit}}",
-            "Hallo {{name}},\n\nam {{anreise}} ist Ihr Anreisetag. Check-in ab {{checkin}} Uhr.\n\nZugang:\n{{zugang}}\n\nWLAN: {{wlan}}\n\nAlles zu Ihrer Buchung: {{link}}\n\nGute Reise!\n{{website}}\n")
-        { Placeholders = Common.Concat(new[] { Ph("zugang", "Zugang aus der Einheit (Schlüssel, Code)"), Ph("wlan", "WLAN aus der Einheit") }).ToArray() },
+            "Hallo {{name}},\n\nam {{anreise}} ist Ihr Anreisetag. Check-in ab {{checkin}} Uhr.\n\nZugang:\n{{zugang}}\n\nWLAN: {{wlan}}\n\nAlles zu Ihrer Buchung: {{link}}\n{{gaestemappe}}\nGute Reise!\n{{website}}\n")
+        { Placeholders = Common.Concat(new[] { Ph("zugang", "Zugang aus der Einheit (Schlüssel, Code)"), Ph("wlan", "WLAN aus der Einheit"), GuidePh }).ToArray() },
         new(DepartureMail, "Buchungen: Abreise (an den Gast)", "Am Morgen des Abreisetags: die Hinweise zur Abreise aus dem Objekt.",
             "Heute ist Abreise – ein paar Hinweise",
             "Hallo {{name}},\n\nwir hoffen, Sie hatten eine schöne Zeit! Bitte denken Sie an den Check-out bis {{checkout}} Uhr.\n\n{{abreise_info}}\n\nGute Heimreise!\n{{website}}\n")
@@ -90,6 +93,9 @@ public static class BookingGuestMails
             values["zugang"] = !near ? "–" : unit?.AccessInfo is { Length: > 0 } acc ? acc : "Wir melden uns persönlich bei Ihnen.";
             values["wlan"] = near && unit?.Wifi is { Length: > 0 } w ? w : "–";
             values["abreise_info"] = house?.CheckoutInfo ?? "";
+            values["gaestemappe"] = "";
+            if (due is CheckinMail or ArrivalMail && await BookingGuide.LinkAsync(ctx, b, unit, true, ct) is { } guide)
+                values["gaestemappe"] = "\nIhre persönliche Gästemappe – Anreise, Schlüsselübergabe, WLAN und unsere Tipps:\n" + (guide.Url.Length > 0 ? guide.Url : (ctx.Site.Origin ?? "").TrimEnd('/') + guide.Path) + "\n";
             values["bewertung"] = ctx.Settings.Get(ReviewKey) is { Length: > 0 } rv ? "Wenn es Ihnen gefallen hat, freuen wir uns sehr über eine Bewertung:\n" + rv : "";
             var label = due switch { CheckinMail => "Check-in-Link", ArrivalMail => "Zugang", DepartureMail => "Abreise", _ => "Danke" };
             await BookingFlow.NoteAsync(ctx.Data, b.Id, "Mail „" + label + "“ an den Gast: " + await BookingMail.SendAsync(ctx, due, b.Email, values, ct), ct);

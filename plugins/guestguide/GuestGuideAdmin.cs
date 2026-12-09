@@ -8,7 +8,7 @@ namespace MatCMS.Plugin.GuestGuide;
 /// unit at once. Every screen is built from the toolkit's components; a form for another language than the site's default shows only the fields
 /// that are translated, with the default language's text as the placeholder.
 /// </summary>
-public static class GuideAdmin
+public static partial class GuideAdmin
 {
     public const string Section = "/admin/p/guestguide";
     public static string UnitUrl(long id) => Section + "/units/" + I(id);
@@ -22,6 +22,8 @@ public static class GuideAdmin
             .Page("units/{id}", null, UnitAsync)
             .Page("units/{id}/card", null, CardAsync)
             .Page("access", null, AccessAsync)
+            .Page("guests", null, GuestsAsync)
+            .Page("guests/{id}", null, GuestAsync)
             .Page("sections", null, SectionsAsync)
             .Page("sections/{id}", null, SectionAsync)
             .Page("entries/{id}", null, EntryAsync)
@@ -29,6 +31,7 @@ public static class GuideAdmin
             .Page("print", null, PrintAsync)
             .Link("guestguide.admin.units", "units", "ti-home", also: new[] { "units/{id}" })
             .Link("guestguide.admin.access", "access", "ti-wifi")
+            .Link("guestguide.admin.guests", "guests", "ti-users", also: new[] { "guests/{id}" })
             .Link("guestguide.admin.sections", "sections", "ti-layout-grid", also: new[] { "sections/{id}", "entries/{id}" })
             .Link("guestguide.admin.translations", "translations", "ti-language")
             .Link("guestguide.admin.print", "print", "ti-qrcode")
@@ -191,6 +194,11 @@ public static class GuideAdmin
                 Ui.Input("wifi_pass", ctx.T("guestguide.field.wifiPass"), V("wifi_pass", unit?.WifiPass ?? "")) with { MaxLength = 100 },
                 Ui.Checkbox("wifi_qr", ctx.T("guestguide.field.wifiQr"), req.IsPost ? On(req.F("wifi_qr")) : unit?.WifiQr ?? true),
                 Ui.TextArea("access", ctx.T("guestguide.field.access"), V("access", unit?.Access ?? ""), 3) with { Help = ctx.T("guestguide.field.accessHelp") },
+                Ui.Heading(ctx.T("guestguide.admin.onboarding"), 3),
+                Ui.Muted(ctx.T("guestguide.admin.onboardingHelp")),
+                Ui.TextArea("ob_travel", ctx.T("guestguide.field.obTravel"), V("ob_travel", unit?.ObTravel ?? ""), 3) with { Help = ctx.T("guestguide.field.obTravelHelp") },
+                Ui.TextArea("ob_checkin", ctx.T("guestguide.field.obCheckin"), V("ob_checkin", unit?.ObCheckin ?? ""), 2) with { Help = ctx.T("guestguide.field.obCheckinHelp") },
+                Ui.TextArea("ob_keys", ctx.T("guestguide.field.obKeys"), V("ob_keys", unit?.ObKeys ?? ""), 2) with { Help = ctx.T("guestguide.field.obKeysHelp") },
                 Ui.Select("secret_mode", ctx.T("guestguide.field.secretMode"), V("secret_mode", unit?.SecretMode ?? "key"),
                     Ui.Option("key", ctx.T("guestguide.field.secretKey")), Ui.Option("open", ctx.T("guestguide.field.secretOpen"))) with { Help = ctx.T("guestguide.field.secretHelp") },
                 Ui.Checkbox("active", ctx.T("guestguide.field.active"), req.IsPost ? On(req.F("active")) : unit?.Active ?? true),
@@ -210,6 +218,9 @@ public static class GuideAdmin
                 Ui.TextArea("checkout_notes", ctx.T("guestguide.field.checkoutNotes"), T("checkout_notes"), 3) with { Placeholder = unit.CheckoutNotes },
                 Ui.TextArea("appliances", ctx.T("guestguide.field.appliances"), T("appliances"), 5) with { Placeholder = unit.Appliances },
                 Ui.TextArea("access", ctx.T("guestguide.field.access"), T("access"), 3) with { Placeholder = unit.Access },
+                Ui.TextArea("ob_travel", ctx.T("guestguide.field.obTravel"), T("ob_travel"), 3) with { Placeholder = unit.ObTravel },
+                Ui.TextArea("ob_checkin", ctx.T("guestguide.field.obCheckin"), T("ob_checkin"), 2) with { Placeholder = unit.ObCheckin },
+                Ui.TextArea("ob_keys", ctx.T("guestguide.field.obKeys"), T("ob_keys"), 2) with { Placeholder = unit.ObKeys },
                 Ui.FormActions(Ui.Submit(ctx.T("guestguide.admin.save"), name: "action", value: "save")));
         }
 
@@ -633,7 +644,7 @@ public static class GuideAdmin
                 Ui.Inline(missing.Select(l => (UiNode)Ui.Button(l.ToUpperInvariant(), url + "?lang=" + l, UiButtonKind.Ghost, "ti-language", small: true)).ToArray())));
         }
         foreach (var u in units)
-            Check("unit", u.Id, u.Name, UnitUrl(u.Id), new Dictionary<string, string> { ["name"] = u.Name, ["summary"] = u.Summary, ["checkout_notes"] = u.CheckoutNotes, ["appliances"] = u.Appliances, ["access"] = u.Access });
+            Check("unit", u.Id, u.Name, UnitUrl(u.Id), new Dictionary<string, string> { ["name"] = u.Name, ["summary"] = u.Summary, ["checkout_notes"] = u.CheckoutNotes, ["appliances"] = u.Appliances, ["access"] = u.Access, ["ob_travel"] = u.ObTravel, ["ob_checkin"] = u.ObCheckin, ["ob_keys"] = u.ObKeys });
         foreach (var s in sections)
             Check("section", s.Id, GuidePublic.TitleOf(ctx, s), SectionUrl(s.Id), new Dictionary<string, string> { ["title"] = s.Title, ["intro"] = s.Intro, ["body"] = s.Body });
         foreach (var e in entries)

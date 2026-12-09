@@ -1,0 +1,230 @@
+using System.Text;
+using static MatCMS.Plugin.GuestGuide.GuideText;
+
+namespace MatCMS.Plugin.GuestGuide;
+
+/// <summary>
+/// The personal link <c>/guide/g/{token}</c> (docs/guestguide-plugin.md §18): "Welcome, Anna!", the unit, the dates and a countdown, then the onboarding
+/// as numbered steps — getting here, telling the arrival time, the online check-in (when the stay's own plugin offers one), the key handover, on site
+/// (Wi-Fi, house rules, the whole guide), departure. A step without content is left out. The secrets show only from the day before arrival to the day of
+/// departure; during that window the visit also leaves a cookie, so the unit's own pages show them too. A wrong token counts like a wrong card key.
+/// </summary>
+public static partial class GuidePublic
+{
+    private static async Task<PluginResult> GuestAsync(IPluginContext ctx, CancellationToken ct)
+    {
+        var token = ctx.Request.R("token");
+        var (g, problem) = await GuestOfAsync(ctx, token, ct);
+        if (g is null) return problem!;
+        var view = await GuideView.LoadAsync(ctx, ct);
+        var unit = view.Units.FirstOrDefault(u => u.Id == g.UnitId);
+        if (unit is null) return Gone(ctx);                                                   // the unit was switched off
+        var today = GuideGuests.Today;
+        var self = GuideGuests.LocalPath(ctx, token, ctx.Locale);
+
+        if (ctx.Request.IsPost)
+        {
+            if (ctx.Request.Action == "arrival" && today <= g.Arrival)
+            {
+                if (GuideGuests.Time(ctx.Request.F("time")) is not { } time) return PluginResult.Redirect(self + "?t=bad");
+                await GuideGuests.SetArrivalTimeAsync(ctx.Data, g.Id, time, ct);
+                return PluginResult.Redirect(self + "?t=ok");
+            }
+            return PluginResult.Redirect(self);
+        }
+
+        var open = GuideGuests.SecretsOpen(g, today);
+        var unlocked = GuideAccess.Unlocked(ctx, unit, open ? g : null);
+        var lockedText = "<p class=\"gg-locked\"><i class=\"ti ti-lock\" aria-hidden=\"true\"></i> " +
+                         H(ctx.T("guestguide.guest.secretFrom", GuideGuests.Shown(GuideGuests.Plus(g.Arrival, -1), ctx.Locale))) + "</p>";
+        var steps = new List<(string Icon, string Title, string Body, bool Done)>();
+
+        // 1. getting here: the way, the house's address with the route, the check-in time
+        // the section "Ankommen" of the unit: its address with the route and its points (parking, location …) — kept once, shown here too
+        var arrival = view.Visible(unit).FirstOrDefault(s => s.Kind == SectionKind.Arrival);
+        {
+            var sb = new StringBuilder();
+            if (unit.ObTravel.Trim().Length > 0) sb.Append("<div class=\"gg-text\">").Append(Render(unit.ObTravel)).Append("</div>");
+            if (arrival is not null && arrival.Get("address").Length > 0)
+            {
+                var address = arrival.Get("address");
+                sb.Append("<p class=\"gg-addr\"><i class=\"ti ti-map-pin\" aria-hidden=\"true\"></i> ").Append(H(address).Replace("\n", ", ")).Append("</p><span class=\"gg-btns\">")
+                  .Append(Button(MapUrl(arrival.Get("map_url"), address), "ti-route", ctx.T("guestguide.pub.route"), true, primary: true))
+                  .Append(CopyButton(ctx, address.Replace('\n', ' '), ctx.T("guestguide.pub.copyAddress"))).Append("</span>");
+            }
+            if (unit.CheckIn.Length > 0) sb.Append("<p class=\"gg-when\"><i class=\"ti ti-clock\" aria-hidden=\"true\"></i> ").Append(H(ctx.T("guestguide.guest.checkInFrom", unit.CheckIn))).Append("</p>");
+            if (arrival is not null) sb.Append(InfoBlocks(view.EntriesOf(arrival, unit).ToList()));
+            if (sb.Length > 0) steps.Add(("ti-car", ctx.T("guestguide.guest.step.travel"), sb.ToString(), today > g.Arrival));
+        }
+
+        // 2. the arrival time: told in a form until the day of arrival, shown afterwards
+        if (today <= g.Arrival || g.ArrivalTime.Length > 0)
+        {
+            var sb = new StringBuilder();
+            var note = ctx.Request.Q("t");
+            if (note == "ok") sb.Append("<p class=\"gg-ok\"><i class=\"ti ti-check\" aria-hidden=\"true\"></i> ").Append(H(ctx.T("guestguide.guest.thanks"))).Append("</p>");
+            if (note == "bad") sb.Append("<p class=\"gg-err\">").Append(H(ctx.T("guestguide.guest.badTime"))).Append("</p>");
+            if (g.ArrivalTime.Length > 0) sb.Append("<p class=\"gg-told\">").Append(H(ctx.T("guestguide.guest.told", g.ArrivalTime))).Append("</p>");
+            else sb.Append("<p>").Append(H(ctx.T("guestguide.guest.arrivalTimeText"))).Append("</p>");
+            if (today <= g.Arrival)
+                sb.Append("<form method=\"post\" class=\"gg-form\">").Append(ctx.Antiforgery).Append("<input type=\"hidden\" name=\"action\" value=\"arrival\">")
+                  .Append("<label for=\"gg-time\">").Append(H(ctx.T("guestguide.guest.time"))).Append("</label>")
+                  .Append("<input id=\"gg-time\" type=\"time\" name=\"time\" required step=\"900\" value=\"").Append(H(g.ArrivalTime.Length > 0 ? g.ArrivalTime : "16:00")).Append("\">")
+                  .Append("<button type=\"submit\" class=\"gg-btn gg-btn-primary\"><i class=\"ti ti-send\" aria-hidden=\"true\"></i> ")
+                  .Append(H(g.ArrivalTime.Length > 0 ? ctx.T("guestguide.guest.change") : ctx.T("guestguide.guest.tell"))).Append("</button></form>");
+            steps.Add(("ti-clock-hour-4", ctx.T("guestguide.guest.step.arrivalTime"), sb.ToString(), g.ArrivalTime.Length > 0));
+        }
+
+        // 3. the online check-in of the stay's own plugin (a direct booking), and/or what the house asks for at check-in
+        {
+            var (available, done, _) = await GuideGuests.CheckinAsync(ctx, g, false, ct);
+            var sb = new StringBuilder();
+            if (unit.ObCheckin.Trim().Length > 0) sb.Append("<div class=\"gg-text\">").Append(Render(unit.ObCheckin)).Append("</div>");
+            if (done) sb.Append("<p class=\"gg-ok\"><i class=\"ti ti-circle-check\" aria-hidden=\"true\"></i> ").Append(H(ctx.T("guestguide.guest.checkinDone"))).Append("</p>");
+            else if (available) sb.Append("<p>").Append(H(ctx.T("guestguide.guest.checkinText"))).Append("</p>");
+            // once done, no button: the form behind this link only fills in (what was entered stays with the booking's own mailed link)
+            if (available && !done)
+                sb.Append("<span class=\"gg-btns\">").Append(Button(self + "/checkin", "ti-id", ctx.T("guestguide.guest.checkinNow"), false, primary: true)).Append("</span>");
+            if (sb.Length > 0) steps.Add(("ti-id-badge-2", ctx.T("guestguide.guest.step.checkin"), sb.ToString(), done));
+        }
+
+        // 4. the keys: where and when (never secret), the code or key box only in the window
+        if (unit.ObKeys.Trim().Length > 0 || unit.Access.Trim().Length > 0)
+        {
+            var sb = new StringBuilder();
+            if (unit.ObKeys.Trim().Length > 0) sb.Append("<div class=\"gg-text\">").Append(Render(unit.ObKeys)).Append("</div>");
+            if (unit.Access.Trim().Length > 0)
+                sb.Append("<div class=\"gg-secret-in\"><small>").Append(H(ctx.T("guestguide.pub.access"))).Append("</small>")
+                  .Append(unlocked ? "<div class=\"gg-text\">" + Render(unit.Access) + "</div>" : lockedText).Append("</div>");
+            steps.Add(("ti-key", ctx.T("guestguide.guest.step.keys"), sb.ToString(), today > g.Arrival));
+        }
+
+        // 5. on site: Wi-Fi, the house rules, and the whole guide below
+        {
+            var sb = new StringBuilder();
+            if (unit.WifiName.Length > 0 || unit.WifiPass.Length > 0) sb.Append(WifiCard(ctx, unit, unlocked, compact: false, locked: lockedText));
+            if (view.Visible(unit).FirstOrDefault(s => s.Kind == SectionKind.Rules) is { } rules)
+                sb.Append("<h3>").Append(H(TitleOf(ctx, rules))).Append("</h3>").Append(SectionContent(ctx, view, rules, unit, unlocked));
+            var tiles = view.Visible(unit).Where(s => s.Kind is not (SectionKind.Rules or SectionKind.Closing)).ToList();
+            if (tiles.Count > 0)
+            {
+                sb.Append("<h3>").Append(H(ctx.T("guestguide.guest.allGuide"))).Append("</h3><nav class=\"gg-tiles gg-tiles-small\" aria-label=\"").Append(H(ctx.T("guestguide.pub.sections"))).Append("\">");
+                foreach (var s in tiles)
+                    sb.Append("<a class=\"gg-tile gg-tile-").Append(s.Kind).Append("\" href=\"").Append(H(Url(ctx, unit.Slug, s.Slug))).Append("\"><span class=\"gg-tile-icon\"><i class=\"ti ")
+                      .Append(H(s.ShownIcon)).Append("\" aria-hidden=\"true\"></i></span><span class=\"gg-tile-title\">").Append(H(TitleOf(ctx, s))).Append("</span></a>");
+                sb.Append("</nav>");
+            }
+            if (sb.Length > 0) steps.Add(("ti-home-heart", ctx.T("guestguide.guest.step.stay"), sb.ToString(), today > g.Departure));
+        }
+
+        // 6. departure: the time, what to do, and — at the end — the review and booking again
+        {
+            var sb = new StringBuilder();
+            if (unit.CheckOut.Length > 0) sb.Append("<p class=\"gg-when\"><i class=\"ti ti-clock\" aria-hidden=\"true\"></i> ").Append(H(ctx.T("guestguide.guest.checkOutUntil", unit.CheckOut))).Append("</p>");
+            if (unit.CheckoutNotes.Trim().Length > 0) sb.Append("<div class=\"gg-text\">").Append(Render(unit.CheckoutNotes)).Append("</div>");
+            if (view.Visible(unit).FirstOrDefault(s => s.Kind == SectionKind.Closing) is { } closing) sb.Append(SectionContent(ctx, view, closing, unit, unlocked));
+            if (sb.Length > 0) steps.Add(("ti-door-exit", ctx.T("guestguide.guest.step.departure"), sb.ToString(), today > g.Departure));
+        }
+
+        // the head: welcome by name, the unit, the dates, how long until (or how long still)
+        var hero = new StringBuilder("<header class=\"gg-hero gg-hero-guest").Append(unit.Image.Length > 0 && SafeImage(unit.Image).Length > 0 ? " gg-hero-img" : "").Append('"');
+        if (SafeImage(unit.Image) is { Length: > 0 } img)
+            hero.Append(" style=\"background-image:url('").Append(H(CssUrl(ImageUrl(ctx, img, 1200)))).Append("')").Append(Focus(ctx, img) is { } f ? ";background-position:" + H(f) : "").Append('"');
+        hero.Append("><div class=\"gg-hero-in\">");
+        if (AsApp(ctx) && Logo(ctx) is { Length: > 0 } logo) hero.Append("<img class=\"gg-hero-logo\" src=\"").Append(H(logo)).Append("\" alt=\"").Append(H(ctx.Site.Name)).Append("\">");
+        hero.Append("<p class=\"gg-kicker\">").Append(H(unit.Name)).Append("</p><h1>").Append(H(ctx.T("guestguide.guest.hello", g.FirstName))).Append("</h1>")
+            .Append("<p class=\"gg-lead\"><i class=\"ti ti-calendar\" aria-hidden=\"true\"></i> ").Append(H(GuideGuests.Shown(g.Arrival, ctx.Locale))).Append(" – ")
+            .Append(H(GuideGuests.Shown(g.Departure, ctx.Locale))).Append("</p><p class=\"gg-countdown\">").Append(H(Countdown(ctx, g, today))).Append("</p></div></header>");
+
+        var list = new StringBuilder("<ol class=\"gg-steps\" aria-label=\"").Append(H(ctx.T("guestguide.guest.steps"))).Append("\">");
+        for (var i = 0; i < steps.Count; i++)
+        {
+            var (icon, title, body, done) = steps[i];
+            list.Append("<li class=\"gg-step").Append(done ? " is-done" : "").Append("\"><span class=\"gg-step-n\" aria-hidden=\"true\">")
+                .Append(done ? "<i class=\"ti ti-check\"></i>" : I(i + 1)).Append("</span><div class=\"gg-step-body\"><h2><i class=\"ti ").Append(icon).Append("\" aria-hidden=\"true\"></i> ")
+                .Append(H(title)).Append("</h2>").Append(body).Append("</div></li>");
+        }
+        list.Append("</ol>");
+
+        var (phone, whatsapp, hostName) = view.Host(unit);
+        var host = new StringBuilder();
+        if (TelUrl(phone).Length > 0 || WhatsappUrl(whatsapp.Length > 0 ? whatsapp : phone).Length > 0)
+        {
+            host.Append("<div class=\"gg-quick gg-host\"><i class=\"ti ti-user-heart\" aria-hidden=\"true\"></i><div><small>").Append(H(ctx.T("guestguide.pub.yourHost"))).Append("</small>")
+                .Append(hostName.Length > 0 ? "<b class=\"gg-host-name\">" + H(hostName) + "</b>" : "").Append("<span class=\"gg-btns\">");
+            if (TelUrl(phone) is { Length: > 0 } t) host.Append(Button(t, "ti-phone", ctx.T("guestguide.pub.call"), false));
+            if (WhatsappUrl(whatsapp.Length > 0 ? whatsapp : phone) is { Length: > 0 } wa) host.Append(Button(wa, "ti-brand-whatsapp", "WhatsApp", true));
+            host.Append("</span></div></div>");
+        }
+
+        var html = "<div class=\"gg gg-guest\">" + TopBar(ctx, "", Languages(ctx, GuideGuests.Segment + "/" + token, null)) + hero + host + list + "</div>";
+        // no-referrer: the token is in the address, and a click on a map or a restaurant's site must not hand it over
+        var page = Page(ctx, html, ctx.T("guestguide.pub.title") + " · " + unit.Name, GuideGuests.Segment + "/" + token, null, "no-referrer");
+        // in the window the whole guide knows the guest (Wi-Fi on the unit's page too) — up to the end of the day of departure, never longer
+        if (open) page = page.WithCookie(GuideGuests.Cookie, token, TimeSpan.FromDays(Math.Clamp(g.Departure.DayNumber - today.DayNumber + 1, 1, 30)));
+        return page;
+    }
+
+    /// <summary>The way to the online check-in of the stay's own plugin: asked only on a click (it makes a fresh link there), never on every view.</summary>
+    private static async Task<PluginResult> GuestCheckinAsync(IPluginContext ctx, CancellationToken ct)
+    {
+        var token = ctx.Request.R("token");
+        var (g, problem) = await GuestOfAsync(ctx, token, ct);
+        if (g is null) return problem!;
+        var (_, _, path) = await GuideGuests.CheckinAsync(ctx, g, true, ct);
+        return PluginResult.Redirect(path.Length > 0 ? path : GuideGuests.LocalPath(ctx, token, ctx.Locale)).WithHeader("Referrer-Policy", "no-referrer").WithHeader("Cache-Control", "no-store");
+    }
+
+    /// <summary>The link of a token — or the answer for one that does not open: too many wrong ones from this address, unknown (counted), ended or revoked.</summary>
+    private static async Task<(GuestLink? Link, PluginResult? Problem)> GuestOfAsync(IPluginContext ctx, string token, CancellationToken ct)
+    {
+        if (GuideAccess.Blocked(ctx)) return (null, Gone(ctx));
+        var g = await GuideGuests.FindAsync(ctx.Data, token, ct);
+        if (g is null) { GuideAccess.CountWrong(ctx); return (null, Gone(ctx)); }
+        if (!GuideGuests.Valid(g, GuideGuests.Today, GuideGuests.Days(ctx))) return (null, Gone(ctx));
+        // a direct booking's link follows its stay: cancelled → does not open; moved → new dates/unit
+        if (await GuideGuests.FollowStayAsync(ctx, g, ct) is not { } current || !GuideGuests.Valid(current, GuideGuests.Today, GuideGuests.Days(ctx))) return (null, Gone(ctx));
+        return (current, null);
+    }
+
+    /// <summary>One answer for every link that does not open (unknown, ended, revoked, blocked): nothing that tells a guesser which one it was.</summary>
+    private static PluginResult Gone(IPluginContext ctx)
+    {
+        var html = "<div class=\"gg gg-gone\"><div class=\"gg-card gg-scan\"><i class=\"ti ti-link-off\" aria-hidden=\"true\"></i><div><h1>" + H(ctx.T("guestguide.guest.goneTitle")) +
+                   "</h1><p>" + H(ctx.T("guestguide.guest.goneText")) + "</p><span class=\"gg-btns\">" + Button(Url(ctx), "ti-book-2", ctx.T("guestguide.guest.goneOpen"), false) + "</span></div></div></div>";
+        return Page(ctx, html, ctx.T("guestguide.pub.title"), null, null, "no-referrer").WithStatus(404);
+    }
+
+    private static string Countdown(IPluginContext ctx, GuestLink g, DateOnly today)
+    {
+        var days = g.Arrival.DayNumber - today.DayNumber;
+        if (days > 1) return ctx.T("guestguide.guest.countdown", days);
+        if (days == 1) return ctx.T("guestguide.guest.tomorrow");
+        if (days == 0) return ctx.T("guestguide.guest.today");
+        if (today < g.Departure) return ctx.T("guestguide.guest.during", GuideGuests.Shown(g.Departure, ctx.Locale));
+        if (today == g.Departure) return ctx.T("guestguide.guest.lastDay");
+        return ctx.T("guestguide.guest.after");
+    }
+
+    /// <summary>The onboarding's own look, added to <see cref="Css"/>.</summary>
+    public const string GuestCss = """
+.gg-hero-guest .gg-lead .ti{vertical-align:-2px}
+.gg-countdown{margin:10px 0 0;display:inline-block;background:rgba(255,255,255,.18);border-radius:999px;padding:5px 12px;font-weight:700;font-size:.9rem}
+.gg-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px;counter-reset:none}
+.gg-step{display:flex;gap:14px;align-items:flex-start;background:var(--gg-bg);border:1px solid var(--gg-line);border-radius:var(--gg-r);padding:16px}
+.gg-step-n{flex:none;width:34px;height:34px;border-radius:999px;display:grid;place-items:center;font-weight:800;background:var(--gg-accent);color:var(--gg-on-accent)}
+.gg-step.is-done .gg-step-n{background:#15803d;color:#fff}
+.gg-step-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}
+.gg-step-body h2{display:flex;align-items:center;gap:8px}.gg-step-body h2 .ti{color:var(--gg-accent)}
+.gg-step-body h3{margin:6px 0 0;font-size:1rem;font-family:var(--gg-head)}
+.gg-step-body p{margin:0}.gg-when{font-weight:600}.gg-when .ti{color:var(--gg-accent)}
+.gg-step .gg-card,.gg-step .gg-quick{border-color:var(--gg-line)}
+.gg-form{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.gg-form label{font-weight:600;font-size:.9rem}
+.gg-form input[type=time]{font:inherit;font-size:1.05rem;padding:8px 10px;border:1px solid var(--gg-line);border-radius:12px;background:var(--gg-bg);color:var(--gg-ink);min-height:42px}
+.gg-ok{color:#15803d;font-weight:600}.gg-err{color:#b91c1c;font-weight:600}.gg-told{font-weight:600}
+.gg-secret-in{background:var(--gg-soft);border-radius:12px;padding:10px 12px}
+.gg-tiles-small .gg-tile{min-height:92px;padding:12px;gap:10px}.gg-tiles-small .gg-tile-icon .ti{font-size:22px;padding:8px}
+.gg-gone h1{font-size:1.3rem;margin-bottom:6px}
+""";
+}

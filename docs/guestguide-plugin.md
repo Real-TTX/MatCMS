@@ -1,7 +1,8 @@
 # Guest Guide — die digitale Gästemappe (Plugin-Entwurf)
 
 Stand: 09.12.2026 — **Phase 1 gebaut** (`plugins/guestguide` 0.1, Buchungen 0.18 mit `lodging.units`); Entwurf am 09.12. von Matthias abgenommen („Ja, Vorschläge so“).
-Phase 2 wartet auf ein eigenes OK. Was beim Bau anders wurde als im Entwurf, steht in §15.
+Was beim Bau anders wurde als im Entwurf, steht in §15; 0.2/0.3 in §16/§17. **Phase 2 (persönliche Gästelinks mit Onboarding) gebaut in 0.4** (§18,
+freigegeben „Ja, so bauen“); Wetter steht noch aus.
 
 Auslöser (Matthias, 09.12.2026): Ein Gäste-Guide für Ferienhäuser, Villen und Ferienwohnungen, den Gäste per QR-Code im Apartment öffnen,
 allgemein und öffentlich im MatCMS Store. Erste Nutzer: Villa Nika (villa-nika.eu, de/en/hr/sk), Villa Šogi (villa-sogi.com, de/en/hr/sk),
@@ -160,7 +161,8 @@ Haus sehen. Darum:
   QR-Code zu scannen.
 - **Schlüssel neu erzeugen** (Backoffice) macht alle alten Karten und Cookies ungültig — nach einem Wechsel des WLAN-Passworts oder wenn eine
   Karte fotografiert im Netz steht. Danach neu drucken.
-- `secret_mode = open` schaltet das für eine Unit ab (z. B. ein Haus ohne WLAN-Passwort). Phase 2 bringt `stay` (§7.2).
+- `secret_mode = open` schaltet das für eine Unit ab (z. B. ein Haus ohne WLAN-Passwort). Der persönliche Gästelink (0.4, §18) öffnet das Geheime
+  zusätzlich vom Vortag der Anreise bis zum Abreisetag; ein eigener Modus „nur mit Gästelink“ (`stay`) ist nicht gebaut.
 - Falsche Schlüssel: 10 Versuche je Adresse und Stunde, dann wie ohne Schlüssel (kein Erraten).
 
 ## 6. Sprachen
@@ -191,7 +193,7 @@ vollständig — eine Finca legt ihre eine Unit von Hand an.
 
 Verworfen: die Mappe liest die Tabellen von `booking` mit — es gibt dafür keine API, und ein Umbau dort bräche die Mappe still.
 
-### 7.2 Gäste mit Buchung (Phase 2, erst nach OK)
+### 7.2 Gäste mit Buchung (Phase 2) — gebaut in 0.4 anders als hier skizziert, siehe §18
 
 - `lodging.stay` `{token}` → `{unit, arrival, departure}`: Die Gastseite des Buchungs-Plugins verlinkt „Gästemappe öffnen“ mit einem
   kurzlebigen, signierten Token; die Mappe fragt per Ereignis nach und zeigt Geheimes ab dem **Vortag der Anreise** bis zum Abreisetag
@@ -244,6 +246,7 @@ Aufruf als `guestguide.<name>`; jedes Schreiben antwortet mit `undo`. Übersetzu
 | `section.create`, `section.update`, `section.move`, `section.delete` (abschalten) | ja | nein |
 | `entry.list`, `entry.read`, `entry.create`, `entry.update`, `entry.delete` | ja/nein | nein |
 | intern: `unit.remove`, `unit.restore`, `section.remove`, `section.restore`, `entry.remove`, `entry.restore` | | |
+| 0.4: `guest.list`, `guest.read`, `guest.create` (Link nur in dieser Antwort), `guest.update`, `guest.revoke`; intern `guest.remove`, `guest.restore` | ja/nein | **ja** — alle |
 
 Damit kann der KI-Assistent einen Guide aus einem Dokument der Eigentümer füllen („hier unsere Restaurant-Tipps als Liste“), Einträge
 übersetzen und anlegen — gegen dieselben Prüfungen wie die Formulare.
@@ -322,3 +325,61 @@ Damit kann der KI-Assistent einen Guide aus einem Dokument der Eigentümer füll
   Website) oder **ohne** (`PluginResult.WithoutLayout`, neu in Plugin-API 2.4: der Kopf der Seite bleibt — Theme, Schriften, Admin-Leiste —, der
   Rahmen des Templates fällt weg; dann Logo + Name im Kasten und die eigene Sprachwahl der Mappe).
 - Restaurants der Villen: recherchiert (Google ≥ 4,5), mit Google-Maps-Link; ohne eigenen Link sucht der Knopf nach Name + Adresse.
+
+## 18. 0.4 — persönliche Gästelinks mit Onboarding (09.12.2026, Phase 2)
+
+Matthias: „Können wir im Plugin personalisierte Links anlegen, z. B. Willkommen <Gastname> … Anfahrt, Abfahrt, Einchecken, Schlüsselabholung … also das
+Onboarding?“ — Entwurf freigegeben: „Ja, so bauen“.
+
+**Der Link.** `/guide/g/{token}` (zwei feste Segmente gewinnen gegen `/guide/{unit}/{section}`; `g` ist als Adresse einer Unit gesperrt). Der Token hat
+192 Zufallsbits (32 Zeichen base64url) und wird **nur als SHA-256** gespeichert (Tabelle `guest_keys`, eindeutig) — ein Datenbank-Abzug öffnet keinen
+Link. Ein Link kann mehrere Tokens haben (jede Mail einer Buchung ihren eigenen, höchstens die 12 neuesten); „Neuen Link erzeugen“ ersetzt alle.
+Das Backoffice zeigt den Link **einmal**, als Antwort auf den POST selbst (keine Weiterleitung, kein Zwischenspeicher): kopieren, per WhatsApp
+(`https://wa.me/?text=` mit einer Nachricht in der Sprache des Gastes — ohne Nummer, der Gastgeber wählt den Chat), QR-Code.
+
+**Die Seite.** „Willkommen, Anna!“, Unterkunft, Anreise–Abreise, Countdown („Noch 10 Tage …“, „Morgen geht es los!“, „Schön, dass Sie da sind …“),
+die Kontaktleiste des Gastgebers, dann die Schritte (ein leerer erscheint nicht, erledigte bekommen einen Haken):
+1. **Anreise** — Text `ob_travel` der Unterkunft, Adresse mit Route und die Punkte (Parken, Lage …) aus dem Abschnitt „Ankommen“, Check-in-Zeit.
+2. **Ankunftszeit mitteilen** — Formular (`HH:mm`, Antiforgery, 10 POSTs je Minute), bis zum Anreisetag änderbar; steht im Backoffice.
+3. **Check-in** — Text `ob_checkin`; bei einer Direktbuchung der Online-Check-in des Buchungs-Plugins (Ereignis `lodging.checkin`, s. u.).
+4. **Schlüsselübergabe** — Ort und Uhrzeit (`ob_keys`, nicht geheim), der Code aus „Zugang“ (geheim).
+5. **Vor Ort** — WLAN-Karte, Hausregeln, Kacheln der ganzen Mappe.
+6. **Abreise** — Check-out-Zeit, Hinweise vor der Abreise, Bewerten / direkt wieder buchen aus dem Abschnitt „Bis bald“.
+Die drei neuen Texte je Unterkunft sind übersetzbar (Spalten der Unit + `texts`). Gäste-Beschriftungen in de/en/hr/sk/es/it/fr/nl/pl.
+
+**Geheimes.** WLAN-Passwort und Zugang zeigt der Link **vom Tag vor der Anreise bis zum Abreisetag** (`SecretsOpen`, Tag in Europe/Berlin wie im
+Buchungs-Plugin), vorher „Steht hier ab dem …“. In diesem Fenster setzt der Besuch das Cookie `guest` (HttpOnly, bis Ende des Abreisetags), mit dem
+auch `/guide/{unit}` dieser einen Unterkunft das Geheime zeigt (und sie bei „Nur die eigene“ öffnet). Der QR-Schlüssel der Karte gilt daneben weiter.
+
+**Missbrauch.** Ein unbekannter Token zählt wie ein falscher Kartenschlüssel (gemeinsamer Zähler: 10 je Adresse und Stunde, danach öffnet von dort
+nichts, auch kein richtiger Link). Unbekannt, abgelaufen, gesperrt und blockiert sehen gleich aus (404 „Dieser Link öffnet nicht (mehr)“). Seiten
+mit Token: `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store`, `noindex`. Alles kodiert ausgegeben (auch der Vorname).
+
+**Zwei Wege zum Link.**
+- *Von Hand* (Portal-Gäste, kabri.es ohne Buchungs-Plugin): Backoffice → Gästelinks, oder Operation `guest.create`.
+- *Automatisch* bei Direktbuchungen (Buchungen 0.19), über Ereignisse ohne Typ-Referenz:
+  - `lodging.guide_link` {source, unit, ref, name, arrival, departure, locale, checkin, mint} → mit `mint` {url, path, expires}, sonst {available}.
+    Die Mappe findet die Unit über `source:unit` (übernommene) oder den Slug; derselbe `ref` (`booking:{id}`) ergibt dieselbe Zeile (Daten werden
+    nachgezogen, ein gesperrter Link wird nicht wiederbelebt). Vom Namen bleibt nur das erste Wort. Die Gastseite fragt ohne `mint` (nur ob es die
+    Mappe gibt), der Klick auf „Gästemappe öffnen“ (`/buchung/gast/{key}/mappe`) und die Check-in-/Zugangs-Mail (`{{gaestemappe}}`) mit.
+  - `lodging.checkin` {ref, mint} → {available, done, path}: der Check-in-Schritt fragt ohne `mint` beim Anzeigen und mit erst beim Klick
+    (`/guide/g/{token}/checkin`). Der dafür erzeugte Buchungsschlüssel trägt `via = guide` (höchstens einer je Buchung, der neue ersetzt den alten) und
+    öffnet **nur das Check-in-Formular, nur zum Ausfüllen**: keine Buchungsseite, kein PDF, kein weiterer Gästelink, keine schon eingetragenen oder
+    gemerkten Angaben (der Gästelink kann mit Mitreisenden geteilt sein); nach dem Check-in oder nach der Anreise öffnet er nichts mehr. Ändern geht über
+    den Link aus der Mail.
+  - `lodging.stay` {ref} → {status, source, unit, arrival, departure}: bei JEDER Nutzung eines Buchungs-Links (Seite und Cookie) gefragt. Nicht mehr
+    bestätigt (storniert …) → der Link öffnet nicht (der Türcode erreicht keinen Gast, der nicht mehr kommt); verschobene Daten oder eine andere Unit
+    werden übernommen. Keine Antwort (Buchungs-Plugin aus) lässt den Link, wie er ist.
+  - Die Unit wird über `source:unit` gefunden; nur wenn die Mappe aus dieser Quelle gar nichts übernommen hat, über den Slug.
+  - „Löschen“ eines Buchungs-Links sperrt ihn (sonst legte die nächste Mail ihn neu an); der Job löscht ihn am Ende der Frist.
+  - Portal-Buchungen (Rentlio) bekommen keinen automatischen Link (der Gast hört vom Portal); dafür der Weg von Hand.
+
+**Weitere Grenzen.** Daten eines Links liegen zwischen einem Jahr zurück und drei Jahren voraus (sonst abgelehnt); alle Datumsrechnungen sind gegen
+den Rand des Kalenders geklemmt, der Löschjob fängt Fehler je Zeile. Eine eigene Gäste-Adresse (`guestUrl`) wird für Gästelinks nur mit https benutzt.
+Das Cookie-Weg prüft die Sperre der Adresse ebenfalls. Bekannt und hingenommen: Der Token steht in der Adresse — Skripte der Website (z. B. GA4 nach
+Einwilligung) sehen ihn; die Gäste-Adresse ohne Token wäre nicht mehr teilbar. Gemeinsame Sperre hinter einem WLAN (NAT) wie bei den Karten.
+
+**Datenschutz.** Gespeichert: Vorname, Unterkunft, Anreise, Abreise, Sprache, Ankunftszeit (+ Herkunft `ref`). Kein Mitgliedskonto beteiligt, daher
+kein Export-/Löschweg über `host.member.*` nötig. Einstellung `linkDays` (Standard 14): danach öffnet der Link nicht mehr, der tägliche Job
+`guest-links` löscht ihn samt Tokens (auch verwaiste Tokens). Die Tabellen reisen wie alle Plugin-Tabellen im Backup. Operationen `guest.*` sind alle
+`PersonalData` (der Assistent schickt sie nie an ein Modell, ein MCP-Schlüssel braucht `guestguide:personal`).

@@ -346,6 +346,14 @@ members (`AddAdminMenu`, `AddBlock`, …) stay for the plugins already written a
   0.3: setting `chrome` (site | app — app = `PluginResult.WithoutLayout()`, API 2.4: `_Layout` renders only `<main class="site-bare">` with the
   site's head; then the guide shows its own language chips), the remembered unit (cookie `last`, `/guide?choose=1`) and the host's name (`host_name`).
   Plugin page meta (`PluginResult.Page(meta:)`) is written as `name=` (robots, description) and only keys with a colon (`og:…`) as `property=`.
+  0.4: **personal guest links** `/guide/g/{token}` ("Willkommen, Anna!" + onboarding steps; `GuideGuests`, tables `guests` + `guest_keys`): the token
+  (192 bit) is stored ONLY as its SHA-256 and shown once (back office answers the POST itself, `guest.create` op); only first name, unit, dates,
+  locale, arrival time are kept; a link ends `linkDays` (14) after departure and the job `guest-links` deletes it. Secrets only from the day before
+  arrival to departure (`GuideGuests.SecretsOpen`, Europe/Berlin day) — then the visit sets cookie `guest` and `GuideAccess.Unlocked/MaySee` accept
+  it for THAT unit. Wrong tokens share the QR-key limiter (`GuideAccess.Blocked/CountWrong`). Direct bookings: event `lodging.guide_link` (asked by
+  booking 0.19: guest page button `/buchung/gast/{key}/mappe`, mail placeholder `{{gaestemappe}}`) and `lodging.checkin` (answered by booking; its
+  key is `keys.via = guide`: it opens ONLY the check-in form to fill in — `IsGuideKeyAsync` refuses it on the guest page, PDF and `/mappe`, nothing entered or
+  remembered is shown, one per booking) and `lodging.stay` (answered by booking, asked on every use: a cancelled stay's link does not open, moved dates follow).
 - **The media library for plugins** (API 2.3, `IPluginSite.ReadMediaAsync/FindMediaAsync/AddMediaAsync`, implemented in `PluginSiteFacade`): read a stored
   `/uploads/{name}` file, find a byte-identical one, add one. ONE set of upload rules (`Services/MediaUpload.cs`: types, sizes, SafeSvg, random name, row,
   warmed thumbs) for the admin's `/admin/api/upload` and plugins — a plugin can never bring what an upload could not. `AddMediaAsync` reuses an identical

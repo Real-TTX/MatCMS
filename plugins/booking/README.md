@@ -3,7 +3,13 @@
 Ferienhäuser, Villen und Apartments für eine MatCMS-Seite, gebaut nur gegen `MatCMS.Plugin.Abstractions`. Key `booking`, Admin unter
 Admin → Buchungen. Entwurf und Phasen: [`docs/booking-plugin.md`](../../docs/booking-plugin.md). Erste Seiten: Villa Nika, Villa Sogi.
 
-## Stand: 0.17 — Feinschliff
+## Stand: 0.18 — Einheiten für die Gästemappe
+
+Das Plugin antwortet auf das Ereignis **`lodging.units`** {} → {source: "booking", units:[{key, name, house, summary, image, check_in, check_out, address, wifi, access}]}
+mit seinen aktiven Einheiten (Zeiten und Adresse vom Haus, WLAN und Zugang der Einheit — nur was ein Gast der Einheit ohnehin erfährt, keine Preise,
+Buchungen oder Gäste). Der Guest Guide (`plugins/guestguide`) übernimmt sie darüber als Kopie, ohne dass eines der Plugins das andere kennt.
+
+## Stand davor: 0.17 — Feinschliff
 
 Keine neue Funktion. Ein Durchgang über Ablauf, Kanäle, Datenschutz, Texte und das Handy, mit Tests (`BookingPolishTests`, neue Fälle in
 `BookingChannelsTests`). Gespeicherte Werte, Einstellungen, Adressen und Operationen sind unverändert.

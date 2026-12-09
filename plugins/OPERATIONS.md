@@ -34,6 +34,7 @@ Angesprochen wird eine Operation als `{Plugin-Key}.{Name}` (`leserstimmen.review
 | `bot` | eigene Operationen (siehe Plugin) | |
 | `docs` | eigene Operationen (siehe Plugin) | |
 | `forum` | eigene Operationen (siehe Plugin) | |
+| `guestguide` | eigene Operationen (siehe Plugin; WLAN-Passwort und Zugang nur über `unit.secrets`/`unit.set_secrets` = PersonalData) | |
 | `matcms-store` | eigene Operationen (siehe Plugin) | |
 | `moments` | eigene Operationen (siehe Plugin) | |
 | `shop` | eigene Operationen (siehe Plugin) | |

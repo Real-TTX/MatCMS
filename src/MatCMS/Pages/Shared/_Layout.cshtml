@@ -139,7 +139,15 @@
     {
         foreach (var hm in headMeta)
         {
-            <meta property="@hm.Key" content="@hm.Value" />
+            @* og:…/twitter:… are properties; robots, description … are names — a "property=robots" is read by no search engine *@
+            if (hm.Key.Contains(':'))
+            {
+                <meta property="@hm.Key" content="@hm.Value" />
+            }
+            else
+            {
+                <meta name="@hm.Key" content="@hm.Value" />
+            }
         }
     }
     <link href="@fontsHref" rel="stylesheet" />

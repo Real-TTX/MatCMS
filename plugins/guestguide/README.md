@@ -1,0 +1,39 @@
+# Guest Guide (natives Plugin)
+
+Die digitale Gästemappe für Ferienhäuser, Villen und Ferienwohnungen: Gäste öffnen sie per QR-Code in der Unterkunft und sehen sie auf dem Handy
+wie eine App, in Farbe und Schrift der Website. Key `guestguide`, öffentlich unter `/guide`, gebaut nur gegen `MatCMS.Plugin.Abstractions`.
+In der deutschen Oberfläche heißt es „Gästemappe“. Entwurf und Entscheidungen: `docs/guestguide-plugin.md`.
+
+**Was es kann (0.1)**
+
+- **Unterkünfte (Units)** mit Name, Kurzinfo, Bild, Check-in/-out, Hinweisen vor der Abreise und zu den Geräten, WLAN (Name, Passwort, optional
+  WLAN-QR-Code) und Zugang (Schlüsselbox-Code …). Eine einzelne Finca ist eine Unit — `/guide` zeigt dann gleich ihre Seite.
+- **Abschnitte** = die Kacheln der Startseite, frei anlegbar, sortierbar, abschaltbar, für alle oder ausgewählte Units. Arten: Ankommen (Adresse mit
+  Route, Zugang, Hinweise wie Parken/Schlüssel/Anreise), Apartment (Daten der Unit), Hausregeln (Symbol + Text), Hilfe & Notfall (Gastgeber anrufen,
+  WhatsApp, Notruf 112, Kontakte wie Arzt und Apotheke), Orte & Tipps (Strände, Einkaufen, Essen & Bars, Ausflüge: Kategorie-Filter, Öffnungszeiten,
+  Telefon, Karten-Link, Rabatt-Hinweis), Abschluss (Bewerten, direkt wieder buchen, Stammgast-Code), freier Text. Ohne Inhalt erscheint ein Abschnitt nicht.
+- **Alle Inhalte in jeder Sprache der Website** (Tabelle `texts`, Feld für Feld über der Standardsprache; fehlt eine Übersetzung, gilt die Standardsprache).
+  Backoffice → Übersetzungen zeigt, was fehlt. Die Beschriftungen für Gäste gibt es auf Deutsch, Englisch, Kroatisch, Slowakisch, Spanisch,
+  Italienisch, Französisch, Niederländisch und Polnisch; das Backoffice Deutsch/Englisch.
+- **QR-Schlüssel**: WLAN-Passwort und Zugang sieht nur, wer mit dem Link der Karte kommt (`?k=…` → Cookie mit einem Fingerabdruck, Weiterleitung auf die
+  Adresse ohne Schlüssel); 10 falsche Versuche je Adresse und Stunde. „Neuen QR-Schlüssel erzeugen“ macht alte Karten ungültig. Je Unit abschaltbar („Jedem mit der Adresse“).
+- **QR-Karten als PDF** (Server, eigener QR-Encoder und PDF-Writer, keine Bibliothek): A6-Karte und Aufsteller (A4 quer zum Falten), Sprache wählbar,
+  optional Englisch darunter, Logo der Website, Farbe aus den Einstellungen; alle Units auf einmal unter QR-Karten.
+- **Eigene Domain**: Einstellungen → Domains `guide.villa.eu | /guide` + Alias in der Cloud; in den Plugin-Einstellungen „Adresse für die QR-Karten“
+  `https://guide.villa.eu`. Alle Links sind relativ.
+- **Theme**: Template-Teile `guestguide-home.html` und `guestguide-section.html`; CSS nur über Variablen (`--guide-accent` → `--accent` …).
+- **Nicht auffindbar**: `noindex` als Meta und `X-Robots-Tag`, kein Sitemap-Eintrag, keine Website-Suche.
+- **Units aus dem Buchungs-Plugin** übernehmen (Ereignis `lodging.units`, ab Buchungen 0.18) — als Kopie; ein zweites Übernehmen frischt Name und Zeiten auf.
+
+**Operationen (KI/MCP)** (`GuestGuideOps.cs`, Aufruf als `guestguide.<name>`): `unit.list/read/create/update/delete/import`, `unit.secrets` und
+`unit.set_secrets` (PersonalData — WLAN-Passwort und Zugang gehen nie an das Modell des Assistenten), `section.list/read/create/update/move/delete`,
+`entry.list/read/create/update/delete`; intern `*.remove`, `*.restore`, `unit.restore_secrets`, `section.order`. Mit `locale` werden Texte als Übersetzung geschrieben.
+
+**Bauen und paketieren**: `./pack-native.ps1 -Path ./guestguide` → `dist/guestguide-<version>.zip`, dann `tools/StoreSign sign-code` und `sign-package`.
+Tests: `dotnet test tests/MatCMS.Plugins.Tests --filter GuestGuide` (lädt die gebaute DLL mit dem Buchungs-Plugin in die ganze Anwendung; Entladen inklusive).
+
+**Fallen**
+
+- Das Image läuft mit invariant globalization: `Normalize(FormD)` entfernt dort keine Akzente. Slugs und PDF nutzen deshalb die eigene Tabelle `GuideText.Plain`.
+- Der QR-Encoder ist gegen `qrcode.min.js` (Kazuhiko Arase) geprüft — Modul für Modul bei gleicher Maske; zwei Referenzmatrizen stehen im Test.
+- Ein Abschnitt oder Eintrag NUR für eine gelöschte Unit wird abgeschaltet (sonst würde aus „nur für sie“ eine leere Liste = „für alle“).

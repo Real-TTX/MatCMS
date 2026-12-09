@@ -1,6 +1,7 @@
 # Guest Guide — die digitale Gästemappe (Plugin-Entwurf)
 
-Stand: 09.12.2026 — **Entwurf (Phase 0), wartet auf Abnahme.**
+Stand: 09.12.2026 — **Phase 1 gebaut** (`plugins/guestguide` 0.1, Buchungen 0.18 mit `lodging.units`); Entwurf am 09.12. von Matthias abgenommen („Ja, Vorschläge so“).
+Phase 2 wartet auf ein eigenes OK. Was beim Bau anders wurde als im Entwurf, steht in §15.
 
 Auslöser (Matthias, 09.12.2026): Ein Gäste-Guide für Ferienhäuser, Villen und Ferienwohnungen, den Gäste per QR-Code im Apartment öffnen,
 allgemein und öffentlich im MatCMS Store. Erste Nutzer: Villa Nika (villa-nika.eu, de/en/hr/sk), Villa Šogi (villa-sogi.com, de/en/hr/sk),
@@ -38,7 +39,7 @@ Nicht in Phase 1: Wetter, Buchungs-Erkennung, Nachrichten an den Gastgeber, Best
 
 | Spalte | Bedeutung |
 | --- | --- |
-| `slug` | Adresse (`/guide/{slug}`), eindeutig; reserviert: `info`, `qr`, `-` |
+| `slug` | Adresse (`/guide/{slug}`), eindeutig; reserviert: `info`, `qr`, `assets`, `print` |
 | `name`, `summary` | Anzeige („Apartment Lavanda“, „2 Schlafzimmer, Terrasse mit Meerblick“) — übersetzbar |
 | `image` | Bild aus der Mediathek (Kopf der Unit-Startseite) |
 | `wifi_name`, `wifi_pass` | WLAN; das Passwort ist **geheim** (§5) |
@@ -111,7 +112,7 @@ Alias): dort schreibt der Host `/guide/x` zu `/x` um, Links und Weiterleitungen 
 | `rules` | **Hausregeln** | Raster aus Symbol + kurzem Text, darunter Freitext |
 | `help` | **Hilfe & Notfall** | große Knöpfe „Gastgeber anrufen“ / „WhatsApp“ / „Notruf 112“; darunter Einträge mit Telefon (Arzt, Apotheke, Taxi, Tierarzt) |
 | `places` | **Strände**, **Einkaufen**, **Essen & Bars**, **Ausflüge** | Karten-Liste: Bild, Name, Kategorie, Entfernung, Öffnungszeiten, Knöpfe Route/Anrufen/Website, Rabatt-Abzeichen; Filter-Chips nach Kategorie, sobald es mehr als eine gibt |
-| `closing` | **Bis bald** | Dank, Knöpfe „Bewerten“ (Einträge = Bewertungsportale mit Link), „Direkt wieder buchen“ (Link, Standard `/` der Website), optional Rabattcode zum Kopieren |
+| `closing` | **Bis bald** | Dank, Knöpfe „Bewerten“ (Einträge = Bewertungsportale mit Link), „Direkt wieder buchen“ (Link; ohne Link kein Knopf), optional Rabattcode zum Kopieren |
 | `text` | — (frei anlegbar) | Freitext mit Bild |
 
 Abschnitte lassen sich **frei anlegen** (jede Art, auch mehrmals — zweimal `places` für „Strände“ und „Ausflüge“ ist der Normalfall),
@@ -275,12 +276,25 @@ Damit kann der KI-Assistent einen Guide aus einem Dokument der Eigentümer füll
 | 2 | (nach OK) Gäste mit Buchung (`lodging.stay`, ab Vortag), Wetter serverseitig |
 | danach | Einrichten auf villa-nika.eu, villa-sogi.com, kabri.es mit Inhalten und Subdomain — eigener Schritt |
 
-## 14. Offene Fragen an Matthias
+## 14. Entschieden (09.12.2026, alle fünf Vorschläge angenommen)
 
-1. **Öffentliche Beschriftungen in weiteren Sprachen** (hr, sk, es, …) mitliefern, Rückfall Englisch? (§6) — Vorschlag: ja.
-2. **QR-Schlüssel für Geheimes** als Standard (§5), oder zeigt die Mappe das WLAN einfach jedem mit der Adresse (wie digizme)? — Vorschlag: Schlüssel.
-3. **Aufrufzähler** je Unit und Tag (ohne Cookie/Adresse) fürs Backoffice — ja oder nein? — Vorschlag: nein in 0.1.
+1. **Öffentliche Beschriftungen in weiteren Sprachen** (hr, sk, es, …) mitliefern, Rückfall Englisch? (§6) — **ja**: hr, sk, es, it, fr, nl, pl (nur die Beschriftungen für Gäste und die Karte); Rückfall: Standardsprache der Website, dann Englisch (Regel des Hosts).
+2. **QR-Schlüssel für Geheimes** als Standard (§5), oder zeigt die Mappe das WLAN einfach jedem mit der Adresse (wie digizme)? — **Schlüssel** (Standard; je Unit auf „Jedem mit der Adresse“ umstellbar).
+3. **Aufrufzähler** je Unit und Tag (ohne Cookie/Adresse) fürs Backoffice — ja oder nein? — **nein** in 0.1.
 4. **Kopf und Fuß der Website**: die Mappe steht im Layout der Website (Theme gratis). Ein echter Vollbild-„App-Modus“ ohne Kopf/Fuß
-   bräuchte eine kleine Host-Erweiterung (`PluginResult.Page` mit schlankem Layout). Jetzt mitbauen oder später? — Vorschlag: später;
-   0.1 im normalen Layout, mit eigener Kopfzeile der Mappe.
-5. **Buchungs-Plugin anfassen** für `lodging.units` (kleine neue Version 0.18) in diesem PR? — Vorschlag: ja, sonst gibt es nichts zu übernehmen.
+   bräuchte eine kleine Host-Erweiterung (`PluginResult.Page` mit schlankem Layout). Jetzt mitbauen oder später? — **später**; 0.1 im normalen Layout.
+5. **Buchungs-Plugin anfassen** für `lodging.units` (kleine neue Version 0.18) in diesem PR? — **ja**, Buchungen 0.18.
+
+## 15. Beim Bau (Phase 1)
+
+- **Akzente ohne ICU**: Das Image läuft mit invariant globalization — `Normalize(FormD)` lässt dort „č“ stehen. Slugs („Šogi Ruža“ → `sogi-ruza`) und
+  die PDF-Schrift (WinAnsi) gehen deshalb über eine eigene Tabelle (`GuideText.Plain`).
+- **QR-Encoder geprüft**: Byte-Modus, Stufe M, Versionen 1–20; Modul für Modul gleich mit `qrcode.min.js` bei gleicher Maske (Versionen 1, 4, 5, 9, 13, 19
+  verglichen; zwei Referenzmatrizen im Test). Die Maske wählt jeder Encoder selbst (Strafpunkte) — jede ist gültig.
+- **Fund im Kern**: Plugin-Meta-Angaben wurden als `<meta property="robots">` geschrieben, was keine Suchmaschine liest. `_Layout.cshtml` schreibt
+  jetzt `name=` für Schlüssel ohne Doppelpunkt (`robots`, `description`) und `property=` nur für `og:…`/`twitter:…` — betrifft auch die Seiten des Buchungs-Plugins.
+- **Undo**: `section.move` antwortet mit dem internen `section.order` (die alte Reihenfolge aller Abschnitte); `unit.set_secrets` mit dem internen,
+  personenbezogenen `unit.restore_secrets`. Der Zustand für ein Undo einer gewöhnlichen Operation enthält WLAN-Passwort und Zugang nie.
+- **Gelöschte Unit**: Ein Abschnitt/Eintrag nur für sie wird abgeschaltet statt „für alle“.
+- **Übernahme aus Buchungen** setzt zusätzlich die Adresse des Hauses in den Abschnitt „Ankommen“, solange der keine hat.
+- **Wetter**, Gäste mit Buchung: Phase 2.

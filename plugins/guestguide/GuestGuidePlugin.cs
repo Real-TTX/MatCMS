@@ -20,6 +20,10 @@ public sealed class GuestGuidePlugin : IPlugin
         {
             new FieldOption("all", "guestguide.set.unitListAll"), new FieldOption("own", "guestguide.set.unitListOwn")
         }, "guestguide.set.unitListHelp");
+        b.Settings.Choice(GuidePublic.ChromeKey, "guestguide.set.chrome", "site", new[]
+        {
+            new FieldOption("site", "guestguide.set.chromeSite"), new FieldOption("app", "guestguide.set.chromeApp")
+        }, "guestguide.set.chromeHelp");
         GuidePublic.Register(b);
         GuideAdmin.Register(b);
         GuideOps.Register(b);

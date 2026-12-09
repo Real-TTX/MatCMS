@@ -44,7 +44,12 @@ public static class GuideStrings
         ("guestguide.set.guestUrlHelp", "Leer = die Adresse der Website + /guide. Hat die Gästemappe eine eigene Domain (Einstellungen → Domains, z. B. „guide.villa.eu | /guide“), hier diese eintragen: https://guide.villa.eu – die Karten werden kürzer und der QR-Code leichter lesbar. Nach einer Änderung die Karten neu drucken.",
             "Empty = the site's address + /guide. If the guide has a domain of its own (Settings → Domains, e.g. \"guide.villa.eu | /guide\"), enter it here: https://guide.villa.eu – the cards get shorter and the QR code easier to read. Reprint the cards after a change."),
         ("guestguide.set.cardColor", "Farbe der QR-Karten", "Colour of the QR cards"),
-        ("guestguide.set.unitList", "Unterkünfte für Gäste", "Units for guests"),
+        ("guestguide.set.chrome", "Darstellung", "Display"),
+        ("guestguide.set.chromeSite", "Mit Kopf und Fuß der Website", "With the website's header and footer"),
+        ("guestguide.set.chromeApp", "Ohne – wie eine App (Logo und Name oben in der Gästemappe)", "Without – like an app (logo and name at the top of the guide)"),
+        ("guestguide.set.chromeHelp", "„Mit“: die Gästemappe steht im Rahmen der Website, ihr Kasten oben heißt „Gästemappe“ (der Name steht ja schon im Kopf), die Sprachwahl ist die der Website. „Ohne“: nur die Gästemappe auf dem Bildschirm – in Farbe und Schrift der Website, mit Logo und Name oben und eigener Sprachwahl. Braucht MatCMS mit Plugin-API 2.4; ältere zeigen sie mit Rahmen.",
+            "\"With\": the guide sits in the website's frame, its top box says \"Guest Guide\" (the name is in the header already), languages are switched with the website's switch. \"Without\": the guide alone on the screen – in the website's colours and fonts, with logo and name at the top and its own language switch. Needs MatCMS with plugin API 2.4; older ones show it with the frame."),
+        ("guestguide.set.unitList","Unterkünfte für Gäste", "Units for guests"),
         ("guestguide.set.unitListAll", "Alle zeigen – Gäste können zwischen den Unterkünften wechseln", "Show all – guests can switch between the units"),
         ("guestguide.set.unitListOwn", "Nur die eigene – die Unterkunft, deren QR-Karte gescannt wurde", "Only their own – the unit whose QR card was scanned"),
         ("guestguide.set.unitListHelp", "„Nur die eigene“: /guide führt Gäste direkt zu ihrer Unterkunft, die Seiten der anderen sehen sie nicht (dort steht „QR-Code scannen“). Allgemeine Abschnitte sehen alle. Eine Unterkunft mit „Jedem mit der Adresse“ bleibt für alle offen.",
@@ -253,6 +258,8 @@ public static class GuideStrings
         ("guestguide.field.entryAddressHelp", "Optional: zeigt einen Routen-Knopf (z. B. zum Parkplatz).", "Optional: shows a directions button (e.g. to the car park)."),
         ("guestguide.field.mapUrl", "Karten-Link", "Map link"),
         ("guestguide.field.mapUrlHelp", "Leer = Google-Maps-Suche nach der Adresse. Sonst ein https-Link (z. B. aus „Teilen“ in Google Maps).", "Empty = a Google Maps search for the address. Otherwise an https link (e.g. from \"Share\" in Google Maps)."),
+        ("guestguide.field.hostName", "Name", "Name"),
+        ("guestguide.field.hostNameHelp", "Wer für die Gäste da ist, z. B. „Andrea“ – erscheint in der Schnellleiste und auf den Knöpfen („Andrea anrufen“).", "Who is there for the guests, e.g. \"Andrea\" – shown in the quick bar and on the buttons (\"Call Andrea\")."),
         ("guestguide.field.hostPhone", "Telefon des Gastgebers", "Host's phone"),
         ("guestguide.field.hostWhatsapp", "WhatsApp des Gastgebers", "Host's WhatsApp"),
         ("guestguide.field.whatsappHelp", "Leer = dieselbe Nummer wie das Telefon. Mit Ländervorwahl (+385 …).", "Empty = the same number as the phone. With the country code (+385 …)."),
@@ -318,7 +325,7 @@ public static class GuideStrings
         ("guestguide.pub.wifiQr", "QR-Code zum Verbinden zeigen", "Show QR code to connect"),
         ("guestguide.pub.checkIn", "Check-in", "Check-in"),
         ("guestguide.pub.checkOut", "Check-out", "Check-out"),
-        ("guestguide.pub.yourHost", "Ihr Gastgeber", "Your host"),
+        ("guestguide.pub.yourHost", "Ihr Kontakt", "Your host"),
         ("guestguide.pub.call", "Anrufen", "Call"),
         ("guestguide.pub.address", "Adresse", "Address"),
         ("guestguide.pub.route", "Route", "Directions"),
@@ -328,6 +335,9 @@ public static class GuideStrings
         ("guestguide.pub.appliances", "Geräte & Hinweise", "Appliances & tips"),
         ("guestguide.pub.callHost", "Gastgeber anrufen", "Call your host"),
         ("guestguide.pub.writeHost", "Nachricht an den Gastgeber", "Message your host"),
+        ("guestguide.pub.callName", "{0} anrufen", "Call {0}"),
+        ("guestguide.pub.switchUnit", "Andere Unterkunft wählen", "Choose another accommodation"),
+        ("guestguide.pub.writeName", "Nachricht an {0}", "Message {0}"),
         ("guestguide.pub.emergency", "Notruf {0}", "Emergency {0}"),
         ("guestguide.pub.emergencyText", "Polizei, Feuerwehr, Rettungsdienst", "Police, fire brigade, ambulance"),
         ("guestguide.pub.all", "Alle", "All"),
@@ -366,7 +376,7 @@ public static class GuideStrings
         "guestguide.pub.emergencyText", "guestguide.pub.all", "guestguide.pub.website", "guestguide.pub.review", "guestguide.pub.bookAgain", "guestguide.pub.bookAgainText",
         "guestguide.pub.code", "guestguide.pub.bookNow", "guestguide.card.kicker", "guestguide.card.scan", "guestguide.card.wifi", "guestguide.card.password",
         "guestguide.kind.arrival", "guestguide.kind.apartment", "guestguide.kind.rules", "guestguide.kind.help", "guestguide.kind.places", "guestguide.kind.closing",
-        "guestguide.kind.text", "guestguide.preset.beaches", "guestguide.preset.shopping", "guestguide.preset.food", "guestguide.preset.trips", "guestguide.pub.scanHint"
+        "guestguide.kind.text", "guestguide.preset.beaches", "guestguide.preset.shopping", "guestguide.preset.food", "guestguide.preset.trips", "guestguide.pub.scanHint", "guestguide.pub.callName", "guestguide.pub.writeName", "guestguide.pub.switchUnit"
     };
 
     /// <summary>The guests' labels in further languages, one array per language in the order of <see cref="PublicKeys"/>.</summary>
@@ -377,84 +387,84 @@ public static class GuideStrings
             "Vodič za goste", "Dobro došli", "Sve za vaš boravak – Wi-Fi, kućni red, savjeti i pomoć.", "Vaš smještaj", "Teme", "Vodič za goste upravo se priprema.",
             "Pregled", "Jezik", "Wi-Fi", "Lozinka", "Kopiraj lozinku", "Bez lozinke",
             "Kopirano", "Kopiraj", "Nalazi se na kartici u vašem smještaju – skenirajte ondje QR kod.", "Prikaži QR kod za spajanje", "Prijava", "Odjava",
-            "Vaš domaćin", "Nazovi", "Adresa", "Ruta", "Kopiraj adresu", "Ulaz",
+            "Vaš kontakt", "Nazovi", "Adresa", "Ruta", "Kopiraj adresu", "Ulaz",
             "Prije odlaska", "Uređaji i savjeti", "Nazovite domaćina", "Poruka domaćinu", "Hitni broj {0}",
             "Policija, vatrogasci, hitna pomoć", "Sve", "Web stranica", "Je li vam se svidjelo?", "Rezervirajte ponovno izravno", "Sljedeći put rezervirajte izravno kod nas – bez posrednika.",
             "Vaš kod za stalne goste", "Pošaljite upit", "Vodič za goste", "Skenirajte: Wi-Fi, kućni red i savjeti", "Wi-Fi", "Lozinka",
             "Dolazak", "Vaš apartman", "Kućni red", "Pomoć i hitni slučajevi", "Savjeti", "Do skorog viđenja",
-            "Informacije", "Plaže", "Kupovina", "Hrana i barovi", "Izleti", "Skenirajte QR kod u svom smještaju kako biste otvorili vodič za goste."
+            "Informacije", "Plaže", "Kupovina", "Hrana i barovi", "Izleti", "Skenirajte QR kod u svom smještaju kako biste otvorili vodič za goste.", "Nazovite: {0}", "Poruka za: {0}", "Odaberite drugi smještaj"
         },
         ["sk"] = new[]
         {
             "Sprievodca pre hostí", "Vitajte", "Všetko pre váš pobyt – Wi-Fi, domový poriadok, tipy a pomoc.", "Vaše ubytovanie", "Témy", "Sprievodca pre hostí sa práve pripravuje.",
             "Prehľad", "Jazyk", "Wi-Fi", "Heslo", "Kopírovať heslo", "Bez hesla",
             "Skopírované", "Kopírovať", "Nájdete ho na karte vo vašom ubytovaní – naskenujte tam QR kód.", "Zobraziť QR kód na pripojenie", "Príchod", "Odchod",
-            "Váš hostiteľ", "Zavolať", "Adresa", "Trasa", "Kopírovať adresu", "Vstup",
+            "Váš kontakt", "Zavolať", "Adresa", "Trasa", "Kopírovať adresu", "Vstup",
             "Pred odchodom", "Spotrebiče a tipy", "Zavolať hostiteľovi", "Správa hostiteľovi", "Tiesňové volanie {0}",
             "Polícia, hasiči, záchranná služba", "Všetko", "Webová stránka", "Páčilo sa vám u nás?", "Rezervujte znova priamo", "Nabudúce rezervujte priamo u nás – bez sprostredkovateľa.",
             "Váš kód pre stálych hostí", "Poslať dopyt", "Sprievodca pre hostí", "Naskenujte: Wi-Fi, domový poriadok a tipy", "Wi-Fi", "Heslo",
             "Príchod", "Váš apartmán", "Domový poriadok", "Pomoc a núdzové situácie", "Tipy", "Dovidenia",
-            "Informácie", "Pláže", "Nákupy", "Jedlo a bary", "Výlety", "Naskenujte QR kód vo svojom ubytovaní a otvorte si sprievodcu pre hostí."
+            "Informácie", "Pláže", "Nákupy", "Jedlo a bary", "Výlety", "Naskenujte QR kód vo svojom ubytovaní a otvorte si sprievodcu pre hostí.", "Zavolať: {0}", "Správa pre: {0}", "Vybrať iné ubytovanie"
         },
         ["es"] = new[]
         {
             "Guía para huéspedes", "Bienvenidos", "Todo para su estancia: wifi, normas de la casa, consejos y ayuda.", "Su alojamiento", "Temas", "La guía para huéspedes se está preparando.",
             "Inicio", "Idioma", "Wifi", "Contraseña", "Copiar contraseña", "Sin contraseña",
             "Copiado", "Copiar", "Está en la tarjeta de su alojamiento: escanee allí el código QR.", "Mostrar código QR para conectarse", "Entrada", "Salida",
-            "Su anfitrión", "Llamar", "Dirección", "Cómo llegar", "Copiar dirección", "Acceso",
+            "Su contacto", "Llamar", "Dirección", "Cómo llegar", "Copiar dirección", "Acceso",
             "Antes de irse", "Aparatos y consejos", "Llamar al anfitrión", "Mensaje al anfitrión", "Emergencias {0}",
             "Policía, bomberos, ambulancia", "Todos", "Sitio web", "¿Le ha gustado?", "Vuelva a reservar directamente", "La próxima vez, reserve directamente con nosotros, sin intermediarios.",
             "Su código de cliente habitual", "Consultar disponibilidad", "Guía para huéspedes", "Escanee: wifi, normas de la casa y consejos", "Wifi", "Contraseña",
             "Llegada", "Su apartamento", "Normas de la casa", "Ayuda y emergencias", "Consejos", "Hasta pronto",
-            "Información", "Playas", "Compras", "Comer y beber", "Excursiones", "Escanee el código QR de su alojamiento para abrir su guía."
+            "Información", "Playas", "Compras", "Comer y beber", "Excursiones", "Escanee el código QR de su alojamiento para abrir su guía.", "Llamar a {0}", "Mensaje a {0}", "Elegir otro alojamiento"
         },
         ["it"] = new[]
         {
             "Guida per gli ospiti", "Benvenuti", "Tutto per il vostro soggiorno: Wi-Fi, regole della casa, consigli e aiuto.", "Il vostro alloggio", "Argomenti", "La guida per gli ospiti è in preparazione.",
             "Panoramica", "Lingua", "Wi-Fi", "Password", "Copia password", "Senza password",
             "Copiato", "Copia", "Si trova sulla scheda nel vostro alloggio: scansionate lì il codice QR.", "Mostra il codice QR per connettersi", "Check-in", "Check-out",
-            "Il vostro host", "Chiama", "Indirizzo", "Percorso", "Copia indirizzo", "Accesso",
+            "Il vostro contatto", "Chiama", "Indirizzo", "Percorso", "Copia indirizzo", "Accesso",
             "Prima della partenza", "Elettrodomestici e consigli", "Chiama l'host", "Messaggio all'host", "Emergenza {0}",
             "Polizia, vigili del fuoco, ambulanza", "Tutti", "Sito web", "Vi è piaciuto?", "Prenotate di nuovo direttamente", "La prossima volta prenotate direttamente da noi, senza intermediari.",
             "Il vostro codice cliente abituale", "Verifica disponibilità", "Guida per gli ospiti", "Scansiona: Wi-Fi, regole della casa e consigli", "Wi-Fi", "Password",
             "Arrivo", "Il vostro appartamento", "Regole della casa", "Aiuto ed emergenze", "Consigli", "A presto",
-            "Informazioni", "Spiagge", "Shopping", "Cibo e bar", "Escursioni", "Scansionate il codice QR nel vostro alloggio per aprire la guida."
+            "Informazioni", "Spiagge", "Shopping", "Cibo e bar", "Escursioni", "Scansionate il codice QR nel vostro alloggio per aprire la guida.", "Chiama {0}", "Messaggio a {0}", "Scegli un altro alloggio"
         },
         ["fr"] = new[]
         {
             "Livret d'accueil", "Bienvenue", "Tout pour votre séjour : Wi-Fi, règlement intérieur, conseils et aide.", "Votre logement", "Rubriques", "Le livret d'accueil est en préparation.",
             "Accueil", "Langue", "Wi-Fi", "Mot de passe", "Copier le mot de passe", "Sans mot de passe",
             "Copié", "Copier", "Il figure sur la carte dans votre logement : scannez-y le code QR.", "Afficher le code QR pour se connecter", "Arrivée", "Départ",
-            "Votre hôte", "Appeler", "Adresse", "Itinéraire", "Copier l'adresse", "Accès",
+            "Votre contact", "Appeler", "Adresse", "Itinéraire", "Copier l'adresse", "Accès",
             "Avant de partir", "Équipements et conseils", "Appeler votre hôte", "Écrire à votre hôte", "Urgences {0}",
             "Police, pompiers, ambulance", "Tous", "Site web", "Votre séjour vous a plu ?", "Réservez à nouveau en direct", "La prochaine fois, réservez directement chez nous, sans intermédiaire.",
             "Votre code fidélité", "Vérifier les disponibilités", "Livret d'accueil", "Scannez : Wi-Fi, règlement et bons plans", "Wi-Fi", "Mot de passe",
             "Arrivée", "Votre appartement", "Règlement intérieur", "Aide et urgences", "Bons plans", "À bientôt",
-            "Infos", "Plages", "Courses", "Restaurants et bars", "Excursions", "Scannez le code QR de votre logement pour ouvrir votre livret d'accueil."
+            "Infos", "Plages", "Courses", "Restaurants et bars", "Excursions", "Scannez le code QR de votre logement pour ouvrir votre livret d'accueil.", "Appeler {0}", "Message à {0}", "Choisir un autre logement"
         },
         ["nl"] = new[]
         {
             "Gastenmap", "Welkom", "Alles voor uw verblijf – wifi, huisregels, tips en hulp.", "Uw accommodatie", "Onderwerpen", "De gastenmap wordt voorbereid.",
             "Overzicht", "Taal", "Wifi", "Wachtwoord", "Wachtwoord kopiëren", "Zonder wachtwoord",
             "Gekopieerd", "Kopiëren", "Staat op de kaart in uw accommodatie – scan daar de QR-code.", "QR-code tonen om te verbinden", "Inchecken", "Uitchecken",
-            "Uw gastheer", "Bellen", "Adres", "Route", "Adres kopiëren", "Toegang",
+            "Uw contactpersoon", "Bellen", "Adres", "Route", "Adres kopiëren", "Toegang",
             "Voor vertrek", "Apparaten en tips", "Gastheer bellen", "Bericht aan de gastheer", "Noodnummer {0}",
             "Politie, brandweer, ambulance", "Alle", "Website", "Heeft u genoten?", "Direct opnieuw boeken", "Boek de volgende keer direct bij ons – zonder tussenpersoon.",
             "Uw vaste-gastcode", "Beschikbaarheid bekijken", "Gastenmap", "Scan: wifi, huisregels en tips", "Wifi", "Wachtwoord",
             "Aankomst", "Uw appartement", "Huisregels", "Hulp en noodgevallen", "Tips", "Tot ziens",
-            "Info", "Stranden", "Winkelen", "Eten en drinken", "Uitstapjes", "Scan de QR-code in uw accommodatie om uw gastenmap te openen."
+            "Info", "Stranden", "Winkelen", "Eten en drinken", "Uitstapjes", "Scan de QR-code in uw accommodatie om uw gastenmap te openen.", "{0} bellen", "Bericht aan {0}", "Andere accommodatie kiezen"
         },
         ["pl"] = new[]
         {
             "Przewodnik dla gości", "Witamy", "Wszystko na czas pobytu – Wi-Fi, regulamin, wskazówki i pomoc.", "Zakwaterowanie", "Tematy", "Przewodnik dla gości jest w przygotowaniu.",
             "Przegląd", "Język", "Wi-Fi", "Hasło", "Kopiuj hasło", "Bez hasła",
             "Skopiowano", "Kopiuj", "Znajduje się na karcie w miejscu zakwaterowania – zeskanuj tam kod QR.", "Pokaż kod QR do połączenia", "Zameldowanie", "Wymeldowanie",
-            "Gospodarz", "Zadzwoń", "Adres", "Trasa", "Kopiuj adres", "Wejście",
+            "Kontakt", "Zadzwoń", "Adres", "Trasa", "Kopiuj adres", "Wejście",
             "Przed wyjazdem", "Urządzenia i wskazówki", "Zadzwoń do gospodarza", "Wiadomość do gospodarza", "Numer alarmowy {0}",
             "Policja, straż pożarna, pogotowie", "Wszystkie", "Strona internetowa", "Podobało się?", "Zarezerwuj ponownie bezpośrednio", "Następnym razem zarezerwuj bezpośrednio u nas – bez pośredników.",
             "Kod stałego gościa", "Sprawdź dostępność", "Przewodnik dla gości", "Zeskanuj: Wi-Fi, regulamin i wskazówki", "Wi-Fi", "Hasło",
             "Przyjazd", "Twój apartament", "Regulamin", "Pomoc i nagłe wypadki", "Wskazówki", "Do zobaczenia",
-            "Informacje", "Plaże", "Zakupy", "Jedzenie i bary", "Wycieczki", "Zeskanuj kod QR w miejscu zakwaterowania, aby otworzyć przewodnik."
+            "Informacje", "Plaże", "Zakupy", "Jedzenie i bary", "Wycieczki", "Zeskanuj kod QR w miejscu zakwaterowania, aby otworzyć przewodnik.", "Zadzwoń: {0}", "Wiadomość do: {0}", "Wybierz inne zakwaterowanie"
         }
     };
 

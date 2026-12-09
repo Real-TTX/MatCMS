@@ -212,7 +212,7 @@ public class GuestGuideTests : IClassFixture<GuestGuideApp>
         var html = Decode(raw);
         Assert.Contains("Konoba Marina", html);
         Assert.Contains("tel:+38523383123", html);
-        Assert.Contains("https://www.google.com/maps/search/?api=1&query=Obala%2012%2C%20Biograd", html);
+        Assert.Contains("https://www.google.com/maps/search/?api=1&query=Konoba%20Marina%2C%20Obala%2012%2C%20Biograd", html);
         Assert.Contains("10 % mit dieser Mappe", html);
         Assert.Contains("<strong>frisch</strong>", html);
         Assert.DoesNotContain("href=\"javascript:", html);
@@ -233,8 +233,8 @@ public class GuestGuideTests : IClassFixture<GuestGuideApp>
         Assert.DoesNotContain("Poolbar Mirta", Decode(await guest.GetStringAsync("/guide/" + a.Slug + "/food")));
         Assert.DoesNotContain("Poolbar Mirta", Decode(await guest.GetStringAsync("/guide/info/food")));
 
-        // several units: /guide lets the guest choose
-        var home = Decode(await guest.GetStringAsync("/guide"));
+        // several units: /guide lets the guest choose (a new browser — this one opened units already, and /guide now goes to the last of them)
+        var home = Decode(await _f.App.Browser().GetStringAsync("/guide"));
         Assert.Contains("href=\"/guide/" + a.Slug + "\"", home);
         Assert.Contains("href=\"/guide/" + b.Slug + "\"", home);
         Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync("/guide/gibt-es-nicht")).StatusCode);
@@ -254,7 +254,7 @@ public class GuestGuideTests : IClassFixture<GuestGuideApp>
         Assert.Contains("No smoking", en);
         Assert.Contains("Auch nicht auf dem Balkon.", en);                         // text not translated: the default language's
         Assert.Contains("House rules", en);                                         // the default title follows the guest's language
-        Assert.DoesNotContain("gg-langs", en);                                       // …and the guide has no second switch of its own
+        Assert.DoesNotContain("<nav class=\"gg-langs\"", en);                                      // …and the guide has no second switch of its own
         var de = Decode(await guest.GetStringAsync("/guide/" + u.Slug + "/house-rules"));
         Assert.Contains("Nicht rauchen", de);
         Assert.Contains("Hausregeln", de);
@@ -388,6 +388,65 @@ public class GuestGuideTests : IClassFixture<GuestGuideApp>
         }
         finally { SetSetting("unitList", null); }
         Assert.Equal(HttpStatusCode.OK, (await _f.App.Browser().GetAsync("/guide/" + b.Slug)).StatusCode);   // "all" again: open to every guest
+    }
+
+    [Fact]
+    public async Task The_guide_remembers_the_chosen_unit_and_offers_another_choice()
+    {
+        var a = await UnitAsync(await NewUnitAsync("Wahl A"));
+        await NewUnitAsync("Wahl B");
+        var guest = _f.App.Browser();
+        var choice = Decode(await guest.GetStringAsync("/guide"));
+        Assert.Contains("href=\"/guide/" + a.Slug + "\"", choice);                    // first visit: the choice
+        var unitPage = Decode(await guest.GetStringAsync("/guide/" + a.Slug));
+        Assert.Contains("href=\"/guide?choose=1\"", unitPage);                       // "choose another accommodation"
+        var again = await guest.GetAsync("/guide");
+        Assert.Equal(HttpStatusCode.Redirect, again.StatusCode);                     // next time: straight to the chosen unit
+        Assert.Equal("/guide/" + a.Slug, again.Headers.Location!.ToString());
+        Assert.Contains("href=\"/guide/" + a.Slug + "\"", Decode(await guest.GetStringAsync("/guide?choose=1")));
+    }
+
+    [Fact]
+    public async Task The_guide_sits_in_the_site_or_alone_like_an_app()
+    {
+        await NewUnitAsync("Rahmen A");
+        await NewUnitAsync("Rahmen B");
+        var framed = await _f.App.Browser().GetStringAsync("/guide?choose=1");
+        Assert.DoesNotContain("site-bare", framed);
+        Assert.Contains("<h1>Gästemappe</h1>", WebUtility.HtmlDecode(framed));      // the site's name is in its header already
+        Assert.DoesNotContain("<nav class=\"gg-langs\"", framed);
+        SetSetting("chrome", "app");
+        try
+        {
+            var app = await _f.App.Browser().GetStringAsync("/guide?choose=1");
+            Assert.Contains("<main class=\"site-bare\">", app);                      // no header, menu or footer of the site …
+            Assert.DoesNotContain("class=\"site-header\"", app);
+            Assert.DoesNotContain("class=\"site-footer\"", app);
+            Assert.Contains("<nav class=\"gg-langs\"", app);                                      // … so the guide brings its own language switch
+            Assert.Contains("href=\"/en/guide\"", app);
+            Assert.DoesNotContain("<h1>Gästemappe</h1>", WebUtility.HtmlDecode(app));
+        }
+        finally { SetSetting("chrome", null); }
+    }
+
+    [Fact]
+    public async Task The_host_has_a_name_on_the_buttons()
+    {
+        await NewUnitAsync("Gastgeberin");
+        var set = await _f.OpAsync("section.update", new JsonObject { ["slug"] = "help", ["host_name"] = "Andrea", ["host_phone"] = "+385 99 441 3180" });
+        Assert.Equal("applied", set["status"]!.GetValue<string>());
+        try
+        {
+            var help = Decode(await _f.App.Browser().GetStringAsync("/guide/info/help"));
+            Assert.Contains("Andrea anrufen", help);
+            Assert.Contains("Nachricht an Andrea", help);
+            var en = Decode(await _f.App.Browser().GetStringAsync("/en/guide/info/help"));
+            Assert.Contains("Call Andrea", en);
+            var home = Decode(await _f.App.Browser().GetStringAsync("/guide?choose=1"));
+            Assert.Contains("Ihr Kontakt", home);
+            Assert.Contains("Andrea", home);
+        }
+        finally { await _f.UndoAsync(set); }
     }
 
     [Fact]

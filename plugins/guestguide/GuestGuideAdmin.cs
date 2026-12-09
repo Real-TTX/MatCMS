@@ -427,6 +427,7 @@ public static class GuideAdmin
                     fields.Add(Ui.Input("map_url", ctx.T("guestguide.field.mapUrl"), V("map_url", section?.Get("map_url") ?? "")) with { Help = ctx.T("guestguide.field.mapUrlHelp") });
                     break;
                 case SectionKind.Help:
+                    fields.Add(Ui.Input("host_name", ctx.T("guestguide.field.hostName"), V("host_name", section?.Get("host_name") ?? "")) with { MaxLength = 60, Placeholder = "Andrea", Help = ctx.T("guestguide.field.hostNameHelp") });
                     fields.Add(Ui.Input("host_phone", ctx.T("guestguide.field.hostPhone"), V("host_phone", section?.Get("host_phone") ?? "")) with { Placeholder = "+385 91 234 5678", Help = ctx.T("guestguide.field.phoneHelp") });
                     fields.Add(Ui.Input("host_whatsapp", ctx.T("guestguide.field.hostWhatsapp"), V("host_whatsapp", section?.Get("host_whatsapp") ?? "")) with { Help = ctx.T("guestguide.field.whatsappHelp") });
                     fields.Add(Ui.Input("emergency", ctx.T("guestguide.field.emergency"), V("emergency", section?.Get("emergency") is { Length: > 0 } em ? em : "112")) with { MaxLength = 20 });

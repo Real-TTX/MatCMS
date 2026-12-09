@@ -310,3 +310,15 @@ Damit kann der KI-Assistent einen Guide aus einem Dokument der Eigentümer füll
 - „Warum kann man doppelt Sprache umschalten?“ → die eigene Sprachwahl der Mappe ist weg; der Umschalter der Website bekommt über
   `PluginResult.WithAlternates` dieselbe Gästemappen-Seite in jeder Sprache (vorher führte er zur Startseite der Sprache, deshalb gab es die eigene).
 - Abschnitts-Seite im Backoffice: Einträge zuerst, Einstellungen des Abschnitts darunter.
+
+## 17. 0.3 (09.12.2026)
+
+- „Wäre es nicht gut, dass man eine Auswahl hat, wo man seine Unterkunft auswählen kann?“ → mit „Alle zeigen“ ist `/guide` die Auswahl, und die Mappe
+  merkt sich die Wahl (Cookie `last`, kein Geheimnis): das nächste `/guide` öffnet die gewählte Unterkunft, `/guide?choose=1` und der Link „Andere
+  Unterkunft wählen“ führen zurück zur Auswahl. WLAN und Zugang bleiben an die Karte gebunden. Die Villen stehen deshalb wieder auf „Alle zeigen“.
+- „Der Gastgeber ist bestimmt einstellbar? Es ist Andrea“ → Feld `host_name` im Abschnitt Hilfe; die Beschriftung der Schnellleiste ist jetzt
+  „Ihr Kontakt“ (neutral, in allen 9 Sprachen), die Knöpfe „{Name} anrufen“ / „Nachricht an {Name}“.
+- „Villa Šogi ist ja schon in der Überschrift … mit und ohne Header?“ → Einstellung **Darstellung**: mit Rahmen (Kasten „Gästemappe“, Sprachwahl der
+  Website) oder **ohne** (`PluginResult.WithoutLayout`, neu in Plugin-API 2.4: der Kopf der Seite bleibt — Theme, Schriften, Admin-Leiste —, der
+  Rahmen des Templates fällt weg; dann Logo + Name im Kasten und die eigene Sprachwahl der Mappe).
+- Restaurants der Villen: recherchiert (Google ≥ 4,5), mit Google-Maps-Link; ohne eigenen Link sucht der Knopf nach Name + Adresse.

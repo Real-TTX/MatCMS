@@ -54,12 +54,12 @@ public sealed class GuideView
         };
     }
 
-    /// <summary>The host's phone for the quick bar: the first help section that has one.</summary>
-    public (string Phone, string Whatsapp) Host(Unit? unit)
+    /// <summary>The host for the quick bar: phone, WhatsApp and name of the first help section that has a number.</summary>
+    public (string Phone, string Whatsapp, string Name) Host(Unit? unit)
     {
         foreach (var s in Sections.Where(s => s.Kind == SectionKind.Help && (unit is null ? s.Units.Count == 0 : s.AppliesTo(unit.Id))))
-            if (s.Get("host_phone").Length > 0 || s.Get("host_whatsapp").Length > 0) return (s.Get("host_phone"), s.Get("host_whatsapp"));
-        return ("", "");
+            if (s.Get("host_phone").Length > 0 || s.Get("host_whatsapp").Length > 0) return (s.Get("host_phone"), s.Get("host_whatsapp"), s.Get("host_name"));
+        return ("", "", "");
     }
 }
 

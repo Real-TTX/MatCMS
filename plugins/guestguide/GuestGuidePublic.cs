@@ -14,6 +14,8 @@ public static class GuidePublic
 {
     public const string Root = "/guide";
     public const string NoUnit = "info";
+    /// <summary>The unit the guest chose last ("show all"): /guide opens it directly.</summary>
+    public const string LastCookie = "last";
     private static readonly KeyValuePair<string, string>[] NoIndex = { new("robots", "noindex, nofollow") };
 
     public static void Register(IPluginBuilder b)
@@ -78,6 +80,9 @@ public static class GuidePublic
         // "only their own": the units this visitor may open — one (the card they scanned) is where /guide leads them
         var mine = view.Units.Where(u => GuideAccess.MaySee(ctx, u)).ToList();
         if (GuideAccess.OwnOnly(ctx) && view.Units.Count > 1 && mine.Count == 1 && !ctx.User.IsAdmin) return PluginResult.Redirect(Url(ctx, mine[0].Slug));
+        // "show all": the guest chose (or scanned) a unit before — /guide opens it again; "?choose=1" is the way back to the choice
+        if (!GuideAccess.OwnOnly(ctx) && view.Units.Count > 1 && ctx.Request.Q("choose") != "1"
+            && view.Units.FirstOrDefault(u => u.Slug == ctx.Request.Cookie(LastCookie)) is { } last) return PluginResult.Redirect(Url(ctx, last.Slug));
         // one unit (a finca): its home is the guide's home
         return view.Units.Count == 1 && mine.Count == 1 ? await DrawHomeAsync(ctx, view, view.Units[0], true, ct) : await DrawHomeAsync(ctx, view, null, true, ct, mine);
     }
@@ -91,7 +96,9 @@ public static class GuidePublic
         if (unit is null) return PluginResult.NotFound();
         if (ctx.Request.Query.ContainsKey("k")) return GuideAccess.Take(ctx, unit, Url(ctx, unit.Slug));
         if (!GuideAccess.MaySee(ctx, unit)) return PluginResult.Redirect(Url(ctx));            // "only their own": the house page says to scan the card
-        return await DrawHomeAsync(ctx, view, unit, false, ct);
+        var page = await DrawHomeAsync(ctx, view, unit, false, ct);
+        // remembered (not a secret — the name of a unit), so the next /guide opens it at once
+        return view.Units.Count > 1 ? page.WithCookie(LastCookie, unit.Slug, GuideAccess.CookieAge) : page;
     }
 
     private static async Task<PluginResult> SectionAsync(IPluginContext ctx, CancellationToken ct)
@@ -111,7 +118,7 @@ public static class GuidePublic
         var content = SectionContent(ctx, view, section, unit, unlocked);
         var part = ctx.RenderPart("section", new Dictionary<string, string>
         {
-            ["lang_html"] = "", ["back_url"] = back,
+            ["lang_html"] = Languages(ctx, unit?.Slug ?? NoUnit, section.Slug), ["back_url"] = back,
             ["back_label"] = ctx.T("guestguide.pub.back"), ["icon"] = section.ShownIcon, ["title"] = title,
             ["intro_html"] = Render(section.Intro), ["content_html"] = content + (section.Body.Trim().Length > 0 ? "<div class=\"gg-text gg-body\">" + Render(section.Body) + "</div>" : ""),
             ["unit_name"] = unit?.Name ?? ""
@@ -136,8 +143,11 @@ public static class GuidePublic
             var focus = Focus(ctx, img);
             hero.Append(" style=\"background-image:url('").Append(H(CssUrl(ImageUrl(ctx, img, 1200)))).Append("')").Append(focus is null ? "" : ";background-position:" + H(focus)).Append('"');
         }
-        hero.Append("><div class=\"gg-hero-in\"><p class=\"gg-kicker\">").Append(H(ctx.T("guestguide.pub.welcome"))).Append("</p><h1>")
-            .Append(H(unit?.Name ?? ctx.Site.Name)).Append("</h1>");
+        var app = AsApp(ctx);
+        hero.Append("><div class=\"gg-hero-in\">");
+        if (app && Logo(ctx) is { Length: > 0 } logo) hero.Append("<img class=\"gg-hero-logo\" src=\"").Append(H(logo)).Append("\" alt=\"").Append(H(ctx.Site.Name)).Append("\">");
+        hero.Append("<p class=\"gg-kicker\">").Append(H(app && unit is not null ? ctx.Site.Name : ctx.T("guestguide.pub.welcome"))).Append("</p><h1>")
+            .Append(H(unit?.Name ?? (app ? ctx.Site.Name : ctx.T("guestguide.pub.title")))).Append("</h1>");
         if (unit is { Summary.Length: > 0 }) hero.Append("<p class=\"gg-lead\">").Append(H(unit.Summary)).Append("</p>");
         else if (unit is null) hero.Append("<p class=\"gg-lead\">").Append(H(ctx.T("guestguide.pub.houseLead"))).Append("</p>");
         hero.Append("</div></header>");
@@ -155,10 +165,11 @@ public static class GuidePublic
                 quick.Append("</div></div>");
             }
         }
-        var (phone, whatsapp) = view.Host(unit);
+        var (phone, whatsapp, hostName) = view.Host(unit);
         if (TelUrl(phone).Length > 0 || WhatsappUrl(whatsapp.Length > 0 ? whatsapp : phone).Length > 0)
         {
-            quick.Append("<div class=\"gg-quick gg-host\"><i class=\"ti ti-user-heart\" aria-hidden=\"true\"></i><div><small>").Append(H(ctx.T("guestguide.pub.yourHost"))).Append("</small><span class=\"gg-btns\">");
+            quick.Append("<div class=\"gg-quick gg-host\"><i class=\"ti ti-user-heart\" aria-hidden=\"true\"></i><div><small>").Append(H(ctx.T("guestguide.pub.yourHost"))).Append("</small>")
+                 .Append(hostName.Length > 0 ? "<b class=\"gg-host-name\">" + H(hostName) + "</b>" : "").Append("<span class=\"gg-btns\">");
             if (TelUrl(phone) is { Length: > 0 } t) quick.Append(Button(t, "ti-phone", ctx.T("guestguide.pub.call"), false));
             if (WhatsappUrl(whatsapp.Length > 0 ? whatsapp : phone) is { Length: > 0 } wa) quick.Append(Button(wa, "ti-brand-whatsapp", "WhatsApp", true));
             quick.Append("</span></div></div>");
@@ -198,7 +209,11 @@ public static class GuidePublic
 
         var part = ctx.RenderPart("home", new Dictionary<string, string>
         {
-            ["lang_html"] = "",
+            ["lang_html"] = TopBar(ctx,
+                unit is not null && !atRoot && view.Units.Count > 1 && !GuideAccess.OwnOnly(ctx)
+                    ? "<a class=\"gg-back\" href=\"" + H(Url(ctx) + "?choose=1") + "\"><i class=\"ti ti-arrows-exchange\" aria-hidden=\"true\"></i> " + H(ctx.T("guestguide.pub.switchUnit")) + "</a>"
+                    : "",
+                Languages(ctx, unit is null || (single && atRoot) ? null : unit.Slug, null)),
             ["hero_html"] = hero.ToString(), ["quickbar_html"] = quick.Length > 0 ? "<div class=\"gg-quickbar\">" + quick + "</div>" : "",
             ["units_html"] = units.ToString(), ["tiles_html"] = tiles.ToString(), ["unit_name"] = unit?.Name ?? "", ["site_name"] = ctx.Site.Name
         });
@@ -259,14 +274,15 @@ public static class GuidePublic
             case SectionKind.Help:
             {
                 var phone = s.Get("host_phone");
+                var name = s.Get("host_name");
                 var wa = WhatsappUrl(s.Get("host_whatsapp").Length > 0 ? s.Get("host_whatsapp") : phone);
                 var emergency = s.Get("emergency").Length > 0 ? s.Get("emergency") : "112";
                 sb.Append("<div class=\"gg-help\">");
                 if (TelUrl(phone) is { Length: > 0 } tel)
-                    sb.Append("<a class=\"gg-big\" href=\"").Append(H(tel)).Append("\"><i class=\"ti ti-phone\" aria-hidden=\"true\"></i><span><b>").Append(H(ctx.T("guestguide.pub.callHost"))).Append("</b><small>").Append(H(phone)).Append("</small></span></a>");
+                    sb.Append("<a class=\"gg-big\" href=\"").Append(H(tel)).Append("\"><i class=\"ti ti-phone\" aria-hidden=\"true\"></i><span><b>").Append(H(name.Length > 0 ? ctx.T("guestguide.pub.callName", name) : ctx.T("guestguide.pub.callHost"))).Append("</b><small>").Append(H(phone)).Append("</small></span></a>");
                 if (wa.Length > 0)
                     sb.Append("<a class=\"gg-big gg-big-wa\" href=\"").Append(H(wa)).Append("\" target=\"_blank\" rel=\"noopener\"><i class=\"ti ti-brand-whatsapp\" aria-hidden=\"true\"></i><span><b>WhatsApp</b><small>")
-                      .Append(H(ctx.T("guestguide.pub.writeHost"))).Append("</small></span></a>");
+                      .Append(H(name.Length > 0 ? ctx.T("guestguide.pub.writeName", name) : ctx.T("guestguide.pub.writeHost"))).Append("</small></span></a>");
                 if (TelUrl(emergency) is { Length: > 0 } sos)
                     sb.Append("<a class=\"gg-big gg-big-sos\" href=\"").Append(H(sos)).Append("\"><i class=\"ti ti-ambulance\" aria-hidden=\"true\"></i><span><b>").Append(H(ctx.T("guestguide.pub.emergency", emergency))).Append("</b><small>")
                       .Append(H(ctx.T("guestguide.pub.emergencyText"))).Append("</small></span></a>");
@@ -346,7 +362,8 @@ public static class GuidePublic
             if (e.Hours.Length > 0) sb.Append("<p class=\"gg-hours\"><i class=\"ti ti-clock\" aria-hidden=\"true\"></i> ").Append(H(e.Hours).Replace("\n", "<br>")).Append("</p>");
             if (e.Address.Length > 0) sb.Append("<p class=\"gg-addr\"><i class=\"ti ti-map-pin\" aria-hidden=\"true\"></i> ").Append(H(e.Address).Replace("\n", ", ")).Append("</p>");
             var buttons = new StringBuilder();
-            if (MapUrl(e.MapUrl, e.Address) is { Length: > 0 } map) buttons.Append(Button(map, "ti-route", ctx.T("guestguide.pub.route"), true));
+            // a place is found by its NAME and address: Google then opens the place itself (reviews, hours), not only a pin on the street
+            if (MapUrl(e.MapUrl, e.Address.Length > 0 && e.Name.Length > 0 ? e.Name + ", " + e.Address : e.Address) is { Length: > 0 } map) buttons.Append(Button(map, "ti-route", ctx.T("guestguide.pub.route"), true));
             if (TelUrl(e.Phone) is { Length: > 0 } tel) buttons.Append(Button(tel, "ti-phone", ctx.T("guestguide.pub.call"), false));
             if (WhatsappUrl(e.Whatsapp) is { Length: > 0 } wa) buttons.Append(Button(wa, "ti-brand-whatsapp", "WhatsApp", true));
             if (SafeUrl(e.WebUrl) is { Length: > 0 } web) buttons.Append(Button(web, "ti-world", ctx.T("guestguide.pub.website"), web.StartsWith("https://", StringComparison.Ordinal)));
@@ -412,9 +429,50 @@ public static class GuidePublic
     /// The page inside the site's layout. The site's OWN language switch (the flag in the header) leads to the same guide page in the other language
     /// (<see cref="PluginResult.WithAlternates"/>) — a second switch of the guide's own sat beside it and was one too many.
     /// </summary>
-    private static PluginResult Page(IPluginContext ctx, string part, string title, string? unit, string? section) =>
-        WithLanguages(ctx, PluginResult.Page("<style>" + Css + "</style>" + "<section class=\"gg-wrap\">" + part + "</section><script>" + Script + "</script>", title, null, NoIndex), unit, section)
-            .WithHeader("X-Robots-Tag", "noindex, nofollow").WithHeader("Cache-Control", "private, no-store").WithHeader("Referrer-Policy", "same-origin");
+    private static PluginResult Page(IPluginContext ctx, string part, string title, string? unit, string? section)
+    {
+        var page = WithLanguages(ctx, PluginResult.Page("<style>" + Css + "</style>" + "<section class=\"gg-wrap" + (AsApp(ctx) ? " gg-app" : "") + "\">" + part + "</section><script>" + Script + "</script>", title, null, NoIndex), unit, section);
+        if (AsApp(ctx)) page = Bare(page);
+        return page.WithHeader("X-Robots-Tag", "noindex, nofollow").WithHeader("Cache-Control", "private, no-store").WithHeader("Referrer-Policy", "same-origin");
+    }
+
+    /// <summary>The setting "Darstellung": <c>site</c> (default) inside the site's header and footer, <c>app</c> alone on the screen like an app.</summary>
+    public const string ChromeKey = "chrome";
+    public static bool AsApp(IPluginContext ctx) => ctx.Settings.Get(ChromeKey) == "app";
+
+    /// <summary>The page without the site's header and footer (API 2.4); an older host keeps it in the layout — still a working guide.</summary>
+    private static PluginResult Bare(PluginResult page)
+    {
+        try { return BareCall(page); }
+        catch (MissingMethodException) { return page; }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static PluginResult BareCall(PluginResult page) => page.WithoutLayout();
+
+    private static string Logo(IPluginContext ctx)
+    {
+        try { return SafeImage(ctx.Site.LogoUrl); } catch (MissingMethodException) { return ""; }
+    }
+
+    /// <summary>The row above the hero: the way back to the choice of units and — as an app — the language chips.</summary>
+    private static string TopBar(IPluginContext ctx, string left, string right) =>
+        left.Length == 0 && right.Length == 0 ? "" : "<div class=\"gg-top" + (left.Length == 0 ? " gg-top-end" : "") + "\">" + left + right + "</div>";
+
+    /// <summary>
+    /// The guide's OWN language chips — only as an app, where the site's header with its language switch is not on the page. Inside the layout the
+    /// site's switch does it (it leads to the same guide page, <see cref="WithLanguages"/>); two switches side by side were one too many.
+    /// </summary>
+    private static string Languages(IPluginContext ctx, string? unit, string? section)
+    {
+        var locales = ctx.Site.Locales;
+        if (!AsApp(ctx) || locales.Count < 2) return "";
+        var sb = new StringBuilder("<nav class=\"gg-langs\" aria-label=\"").Append(H(ctx.T("guestguide.pub.language"))).Append("\">");
+        foreach (var l in locales)
+            sb.Append("<a href=\"").Append(H(Url(ctx, unit, section, l))).Append("\" hreflang=\"").Append(H(l)).Append('"').Append(l == ctx.Locale ? " class=\"is-on\" aria-current=\"true\"" : "").Append('>')
+              .Append(H(l.ToUpperInvariant())).Append("</a>");
+        return sb.Append("</nav>").ToString();
+    }
 
     private static PluginResult WithLanguages(IPluginContext ctx, PluginResult page, string? unit, string? section)
     {
@@ -447,7 +505,12 @@ max-width:760px;margin:0 auto;padding:0 16px;color:var(--gg-ink);display:flex;fl
 .gg h1{font-size:clamp(1.6rem,6vw,2.3rem)}.gg h2{font-size:1.1rem}
 .gg small{display:block;font-size:.78rem;color:var(--gg-muted);text-transform:none;letter-spacing:0}
 .gg a{color:inherit}
-.gg-top{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:36px}
+.gg-top{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:36px}.gg-top-end{justify-content:flex-end}
+.gg-langs{display:flex;gap:4px;flex-wrap:wrap;margin-left:auto}
+.gg-langs a{font-size:.75rem;font-weight:700;text-decoration:none;padding:5px 9px;border-radius:999px;border:1px solid var(--gg-line);color:var(--gg-muted)!important}
+.gg-langs a.is-on{background:var(--gg-accent);border-color:var(--gg-accent);color:var(--gg-on-accent)!important}
+.gg-app{padding-top:12px}
+.gg-hero-logo{display:block;max-height:54px;max-width:60%;margin-bottom:12px;background:#fff;border-radius:10px;padding:6px 10px}
 .gg-back{display:inline-flex;align-items:center;gap:6px;text-decoration:none;font-weight:600;color:var(--gg-accent)!important;padding:8px 0}
 .gg-hero{position:relative;border-radius:var(--gg-r);overflow:hidden;background:linear-gradient(135deg,var(--gg-accent),color-mix(in srgb,var(--gg-accent) 55%,#000));color:#fff;min-height:200px;display:flex;align-items:flex-end;background-size:cover;background-position:center}
 .gg-hero-img::before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,0) 25%,rgba(0,0,0,.65))}
@@ -519,6 +582,7 @@ max-width:760px;margin:0 auto;padding:0 16px;color:var(--gg-ink);display:flex;fl
 .gg-code b{font-size:1.2rem;letter-spacing:.06em}
 .gg-wifiqr summary{cursor:pointer;color:var(--gg-accent);font-weight:600;margin-top:8px}.gg-wifiqr svg{width:180px;max-width:100%;margin-top:8px;border-radius:8px}
 .gg-empty{color:var(--gg-muted)}
+.gg-host-name{font-size:1.05rem}
 .gg-scan{display:flex;gap:14px;align-items:center}.gg-scan .ti{font-size:34px;color:var(--gg-accent);background:var(--gg-soft);border-radius:14px;padding:10px;flex:none}.gg-scan p{margin:0;font-weight:600}
 .gg-body{margin-top:4px}
 """;

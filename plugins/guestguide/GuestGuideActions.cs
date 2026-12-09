@@ -32,7 +32,7 @@ public static class GuideActions
     public static readonly Dictionary<string, (string Kind, int Max, bool Url)> SectionData = new()
     {
         ["address"] = (SectionKind.Arrival, 300, false), ["map_url"] = (SectionKind.Arrival, 1000, true),
-        ["host_phone"] = (SectionKind.Help, 40, false), ["host_whatsapp"] = (SectionKind.Help, 40, false), ["emergency"] = (SectionKind.Help, 20, false),
+        ["host_name"] = (SectionKind.Help, 60, false), ["host_phone"] = (SectionKind.Help, 40, false), ["host_whatsapp"] = (SectionKind.Help, 40, false), ["emergency"] = (SectionKind.Help, 20, false),
         ["book_url"] = (SectionKind.Closing, 1000, true), ["code"] = (SectionKind.Closing, 40, false)
     };
 

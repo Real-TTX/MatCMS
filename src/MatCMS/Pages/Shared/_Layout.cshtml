@@ -236,7 +236,12 @@
 {
     @Html.Raw(Site.BodyStartCode)
 }
-@if (useCustomLayout)
+@if (ViewData["BareLayout"] is true)
+{
+    @* A plugin page that is an app of its own (PluginResult.WithoutLayout): the site's head, theme and scripts, no header, menu or footer. *@
+    <main class="site-bare">@Html.Raw(MatCMS.Shared.Web.LocalFonts.Rewrite(contentHtml))</main>
+}
+else if (useCustomLayout)
 {
     @Html.Raw(MatCMS.Shared.Web.LocalFonts.Rewrite(customBody))
 }

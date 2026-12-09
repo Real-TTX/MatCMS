@@ -128,6 +128,8 @@ public class PluginPageModel : PageModel
         if (result.Meta.Count > 0) ViewData["HeadMeta"] = result.Meta.ToList();
         // The page's translations, for the language switcher (SiteContext.LanguageLinks): plain strings only, nothing of the plugin is kept.
         if (result.Alternates.Count > 0) HttpContext.Items[SiteContext.AlternatesItemKey] = SiteContext.CleanAlternates(result.Alternates);
+        // A page that is an app of its own: the layout leaves out the template's header, menu and footer (PluginResult.WithoutLayout).
+        if (result.Bare) ViewData["BareLayout"] = true;
         if (result.StatusCode != StatusCodes.Status200OK) Response.StatusCode = result.StatusCode;
         return Page();
     }

@@ -100,6 +100,7 @@ public sealed class BookingPlugin : IPlugin
             return notes;
         });
         b.Route(PricePath, PriceAsync, new PublicRouteOptions { Methods = PluginMethod.Get });
+        b.On(LodgingUnitsEvent, LodgingUnitsAsync);
 
         // the row the write lock of HoldAsync updates — a transaction that starts with a write queues behind another instead of being refused
         b.Lifecycle.OnLoad(async ctx =>
@@ -108,6 +109,31 @@ public sealed class BookingPlugin : IPlugin
             if (await meta.FindAsync(DataQuery.Everything.Eq("name", "__lock"), default) is null)
                 await meta.InsertAsync(new Dictionary<string, object?> { ["name"] = "__lock", ["value"] = "" });
         });
+    }
+
+    /// <summary>The event convention for plugins that need this site's rentable units without knowing this plugin (the Guest Guide takes them over).</summary>
+    public const string LodgingUnitsEvent = "lodging.units";
+
+    /// <summary>
+    /// <c>lodging.units</c> {} → {source, units:[{key, name, house, summary, image, check_in, check_out, address, wifi, access}]}: the ACTIVE units with their
+    /// house's address and times. Only what a guest of the unit is told anyway — no prices, no bookings, no guests.
+    /// </summary>
+    private static async Task<JsonNode?> LodgingUnitsAsync(IPluginContext ctx, JsonNode? payload, CancellationToken ct)
+    {
+        var store = new BookingStore(ctx.Data);
+        var houses = (await store.PropertiesAsync(ct)).ToDictionary(p => p.Id);
+        var units = new JsonArray();
+        foreach (var u in (await store.UnitsAsync(ct)).Where(u => u.Active).OrderBy(u => u.Sort).ThenBy(u => u.Id))
+        {
+            var house = houses.GetValueOrDefault(u.PropertyId);
+            var summary = (u.Description ?? "").Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "";
+            units.Add(new JsonObject
+            {
+                ["key"] = u.Slug, ["name"] = u.Name, ["house"] = house?.Name ?? "", ["summary"] = summary.Length > 300 ? summary[..300] : summary, ["image"] = u.Image,
+                ["check_in"] = house?.CheckIn ?? "", ["check_out"] = house?.CheckOut ?? "", ["address"] = house?.Address ?? "", ["wifi"] = u.Wifi, ["access"] = u.AccessInfo
+            });
+        }
+        return units.Count == 0 ? null : new JsonObject { ["source"] = "booking", ["units"] = units };
     }
 
     /// <summary>

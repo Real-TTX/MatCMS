@@ -332,6 +332,16 @@ members (`AddAdminMenu`, `AddBlock`, …) stay for the plugins already written a
   Markdown renderer, and its script is embedded in the DLL and written into the page. **Roles from other plugins** come through the event convention `member.roles`
   {member_id} → {roles} (and `member.roles.list` for suggestions): the club plugin (1.23) answers with the person's club roles, `mitglied` and `vorstand` —
   neither plugin knows the other. Files and the log are `PersonalData` operations (folders are not). Tests: `AblageTests`, `AblageRightsTests`, `AblageOpsTests`.
+- **Guest Guide — the guest folder of a holiday home** (`plugins/guestguide`, native, key `guestguide`, German UI "Gästemappe", design `docs/guestguide-plugin.md`):
+  units (Wi-Fi, check-in/-out, access, appliances), sections as tiles by KIND (arrival, apartment, rules, help, places, closing, text) with entries, every
+  text in every content language (table `texts`, field by field over the row's default-language text — never assume which languages a site has).
+  Public at `/guide`, `/guide/{unit}`, `/guide/{unit}/{section}` (`info` = no unit), links always local so a domain of its own works through Domain
+  routing; `noindex` (meta + `X-Robots-Tag`), no sitemap, no site search. Wi-Fi password and access show only with the card's QR key (`?k=` → cookie with a
+  fingerprint, redirect to the clean address; a new key ends old cards) — and never in an answer of a non-`PersonalData` operation (`unit.secrets` /
+  `unit.set_secrets` are). Cards (A6, tent) are server-made PDFs with the plugin's OWN QR encoder (checked module by module against `qrcode.min.js`).
+  Units of the booking plugin come over the event `lodging.units` (booking 0.18) as copies. Slugs and PDF text fold accents through `GuideText.Plain` —
+  `Normalize(FormD)` does nothing under the image's invariant globalization. Guests' labels ship in de/en + hr/sk/es/it/fr/nl/pl.
+  Plugin page meta (`PluginResult.Page(meta:)`) is written as `name=` (robots, description) and only keys with a colon (`og:…`) as `property=`.
 - **The media library for plugins** (API 2.3, `IPluginSite.ReadMediaAsync/FindMediaAsync/AddMediaAsync`, implemented in `PluginSiteFacade`): read a stored
   `/uploads/{name}` file, find a byte-identical one, add one. ONE set of upload rules (`Services/MediaUpload.cs`: types, sizes, SafeSvg, random name, row,
   warmed thumbs) for the admin's `/admin/api/upload` and plugins — a plugin can never bring what an upload could not. `AddMediaAsync` reuses an identical

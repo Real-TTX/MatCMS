@@ -1,6 +1,6 @@
 {
   "Key": "booking",
   "Name": "Buchungen",
-  "Version": "0.17",
+  "Version": "0.18",
   "Description": "Ferienhäuser, Villen und Apartments: Objekte mit buchbaren Einheiten (Apartment, Zimmer oder das ganze Haus), Saisons mit Rang, Preise je Nacht mit Mindestaufenthalt, Anreisetag, Wochenpreis und Personenaufschlag, Gebühren und Kurtaxe, Belegung ohne Doppelbuchung. Buchungsanfragen mit Zeitraum-Kalender (belegte Nächte gesperrt), Angebot und Bestätigung, Zahlungsplan, Gästekartei, Abgleich mit Airbnb/Booking.com per iCal und über den Channel-Manager Rentlio (Portal-Buchungen als echte Buchungen, Belegung in Sekunden zurück), Online-Check-in, Gästemails, Reinigung, Verbund mehrerer Häuser mit Zentrale (Anfragen und Buchungen aller Häuser an einer Stelle). Natives Plugin (braucht „Native Plugins erlauben“)."
 }

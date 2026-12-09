@@ -45,6 +45,9 @@
     <!-- The document store (plugins/ablage), native: AblageTests run it inside the whole application; the test assembly also compiles against it
          (its rights and file checks are pure functions, tested on their own). -->
     <ProjectReference Include="..\..\plugins\ablage\Ablage.csproj" />
+    <!-- Guest Guide (plugins/guestguide), native: GuestGuideTests run it inside the whole application next to the booking plugin; the test assembly also
+         compiles against it (QR code, text format, PDF are pure and tested on their own). -->
+    <ProjectReference Include="..\..\plugins\guestguide\GuestGuide.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -106,6 +109,10 @@
       <AblageFiles Include="$(MSBuildProjectDirectory)\..\..\plugins\ablage\bin\$(Configuration)\net10.0\Ablage.dll" />
     </ItemGroup>
     <Copy SourceFiles="@(AblageFiles)" DestinationFolder="$(OutDir)fixtures\ablage" />
+    <ItemGroup>
+      <GuestGuideFiles Include="$(MSBuildProjectDirectory)\..\..\plugins\guestguide\bin\$(Configuration)\net10.0\GuestGuide.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(GuestGuideFiles)" DestinationFolder="$(OutDir)fixtures\guestguide" />
   </Target>
 
 </Project>

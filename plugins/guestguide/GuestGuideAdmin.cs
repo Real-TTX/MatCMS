@@ -21,12 +21,14 @@ public static class GuideAdmin
             .Page("units", null, UnitsAsync)
             .Page("units/{id}", null, UnitAsync)
             .Page("units/{id}/card", null, CardAsync)
+            .Page("access", null, AccessAsync)
             .Page("sections", null, SectionsAsync)
             .Page("sections/{id}", null, SectionAsync)
             .Page("entries/{id}", null, EntryAsync)
             .Page("translations", null, TranslationsAsync)
             .Page("print", null, PrintAsync)
             .Link("guestguide.admin.units", "units", "ti-home", also: new[] { "units/{id}" })
+            .Link("guestguide.admin.access", "access", "ti-wifi")
             .Link("guestguide.admin.sections", "sections", "ti-layout-grid", also: new[] { "sections/{id}", "entries/{id}" })
             .Link("guestguide.admin.translations", "translations", "ti-language")
             .Link("guestguide.admin.print", "print", "ti-qrcode")
@@ -249,6 +251,40 @@ public static class GuideAdmin
         return PluginResult.File(bytes, "application/pdf").WithHeader("Content-Disposition", $"inline; filename=\"{name}-{format}.pdf\"").WithHeader("Cache-Control", "no-store");
     }
 
+    // ---- Wi-Fi and access, for the phone ---------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Every unit as one small card with what changes most and is typed on the spot, standing in the apartment with the phone: Wi-Fi name and password,
+    /// the way in. Each card saves on its own (a guest guide of eight apartments is filled in one after another), and the page comes back to that card.
+    /// The default language only — the access text in other languages is on the unit's own page.
+    /// </summary>
+    public static async Task<PluginResult> AccessAsync(IPluginContext ctx, CancellationToken ct)
+    {
+        var store = new GuideStore(ctx.Data);
+        var req = ctx.Request;
+        if (req.IsPost && req.Action == "save" && long.TryParse(req.F("id"), out var id) && await store.UnitAsync(id, ct) is { } unit)
+        {
+            var values = Posted(ctx, new[] { "wifi_name", "wifi_pass", "access" });
+            values["wifi_qr"] = On(req.F("wifi_qr")) ? "1" : "0";
+            var r = await GuideActions.SaveUnitAsync(ctx, unit.Id, values, GuideView.DefaultLocale(ctx), ct);
+            return PluginResult.Redirect(Section + "/access", r.Error ?? ctx.T("guestguide.admin.savedUnit", unit.Name), r.Error is not null);
+        }
+        var units = await store.UnitsAsync(ct);
+        var nodes = new List<UiNode?> { Ui.Muted(ctx.T("guestguide.admin.accessHelp")) };
+        if (units.Count == 0) nodes.Add(Ui.Empty(ctx.T("guestguide.admin.noUnits")));
+        foreach (var u in units)
+            nodes.Add(Ui.Card(u.Name + (u.Active ? "" : " · " + ctx.T("guestguide.admin.off")),
+                Ui.Form(
+                    Ui.Hidden("id", I(u.Id)),
+                    Ui.Input("wifi_name", ctx.T("guestguide.field.wifiName"), u.WifiName) with { MaxLength = 100, Id = "wn" + I(u.Id) },
+                    Ui.Input("wifi_pass", ctx.T("guestguide.field.wifiPass"), u.WifiPass) with { MaxLength = 100, Id = "wp" + I(u.Id) },
+                    Ui.TextArea("access", ctx.T("guestguide.field.access"), u.Access, 3) with { Help = ctx.T("guestguide.field.accessHelp"), Id = "ac" + I(u.Id) },
+                    Ui.Checkbox("wifi_qr", ctx.T("guestguide.field.wifiQr"), u.WifiQr) with { Id = "wq" + I(u.Id) },
+                    Ui.FormActions(Ui.Submit(ctx.T("guestguide.admin.save"), name: "action", value: "save"),
+                        Ui.Button(ctx.T("guestguide.admin.openUnit"), UnitUrl(u.Id), UiButtonKind.Ghost, "ti-pencil", small: true)))));
+        return PluginResult.Page(Ui.Stack(nodes.ToArray()), ctx.T("guestguide.admin.access"));
+    }
+
     // ---- print all ------------------------------------------------------------------------------------------------------
 
     public static async Task<PluginResult> PrintAsync(IPluginContext ctx, CancellationToken ct)
@@ -421,7 +457,9 @@ public static class GuideAdmin
                 Ui.FormActions(Ui.Submit(ctx.T("guestguide.admin.save"), name: "action", value: "save")));
         }
 
-        var main = new List<UiNode?> { section is null ? null : LanguageTabs(ctx, SectionUrl(section.Id), lang, def), Ui.Card(form) };
+        // the entries (the restaurants, the rules …) FIRST: they are what is added most, and on a phone the section's own form below would mean scrolling past it every time
+        var main = new List<UiNode?> { section is null ? null : LanguageTabs(ctx, SectionUrl(section.Id), lang, def) };
+        var settingsCard = Ui.Card(section is null ? null : ctx.T("guestguide.admin.sectionSettings"), form);
         if (section is not null && SectionKind.HasEntries(kind))
         {
             var entries = await store.EntriesAsync(section.Id, ct);
@@ -443,6 +481,7 @@ public static class GuideAdmin
                 Below = new UiNode[] { Ui.Button(ctx.T("guestguide.kind." + kind + ".add"), EntryUrl(0) + "?section=" + I(section.Id), icon: "ti-plus") }
             }));
         }
+        main.Add(settingsCard);
         var side = new List<UiNode?> { Ui.Card(ctx.T("guestguide.admin.formatTitle"), Ui.Muted(ctx.T("guestguide.admin.formatHelp"))) };
         if (section is not null)
             side.Insert(0, Ui.Card(Ui.Button(ctx.T("guestguide.admin.viewSection"), GuidePublic.Url(ctx, section.Units.Count == 0 ? GuidePublic.NoUnit : units.FirstOrDefault(u => section.Units.Contains(u.Id))?.Slug ?? GuidePublic.NoUnit, section.Slug, def),

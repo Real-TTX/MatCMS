@@ -298,3 +298,15 @@ Damit kann der KI-Assistent einen Guide aus einem Dokument der Eigentümer füll
 - **Gelöschte Unit**: Ein Abschnitt/Eintrag nur für sie wird abgeschaltet statt „für alle“.
 - **Übernahme aus Buchungen** setzt zusätzlich die Adresse des Hauses in den Abschnitt „Ankommen“, solange der keine hat.
 - **Wetter**, Gäste mit Buchung: Phase 2.
+
+## 16. 0.2 (09.12.2026, Wünsche von Matthias nach dem ersten Einsatz)
+
+- „Kann man das so machen, dass man nur seine Unterkunft sieht (also beide Optionen gibt?)“ → Einstellung **Unterkünfte für Gäste**: `all`
+  (Standard) | `own`. Mit `own` darf ein Gast eine Unterkunft nur mit ihrer Karte öffnen (`GuideAccess.MaySee`: Cookie des aktuellen Schlüssels,
+  Unterkunft „offen“ oder Backoffice); `/guide` führt zur einzigen eigenen, sonst Hinweis „QR-Code scannen“ + allgemeine Abschnitte. Andere
+  Unterkünfte leiten auf `/guide` (kein 404 — ein abgelaufenes Cookie soll nicht wie eine kaputte Seite aussehen).
+- „WLAN usw. hinterlegen, vor allem Handy-optimiert“ → Backoffice-Seite **WLAN & Zugang** (`access`): eine Karte je Unterkunft, jede speichert für
+  sich, nur die Standardsprache (Übersetzungen des Zugangs auf der Unterkunftsseite).
+- „Warum kann man doppelt Sprache umschalten?“ → die eigene Sprachwahl der Mappe ist weg; der Umschalter der Website bekommt über
+  `PluginResult.WithAlternates` dieselbe Gästemappen-Seite in jeder Sprache (vorher führte er zur Startseite der Sprache, deshalb gab es die eigene).
+- Abschnitts-Seite im Backoffice: Einträge zuerst, Einstellungen des Abschnitts darunter.

@@ -76,8 +76,20 @@ public static class GuideAccess
     private static readonly ConcurrentDictionary<string, (int Count, DateTime Since)> Wrong = new();
     public const int MaxWrongPerHour = 10;
 
-    public static bool Unlocked(IPluginContext ctx, Unit u) =>
-        u.Open || !u.HasSecrets || ctx.User.IsAdmin || (u.QrKey.Length > 0 && SameText(ctx.Request.Cookie(CookieName(u)), Fingerprint(u.Id, u.QrKey)));
+    public static bool Unlocked(IPluginContext ctx, Unit u) => u.Open || !u.HasSecrets || ctx.User.IsAdmin || HasKey(ctx, u);
+
+    /// <summary>The guest came with this unit's card (a cookie with the fingerprint of its CURRENT key).</summary>
+    public static bool HasKey(IPluginContext ctx, Unit u) => u.QrKey.Length > 0 && SameText(ctx.Request.Cookie(CookieName(u)), Fingerprint(u.Id, u.QrKey));
+
+    /// <summary>The setting "Unterkünfte für Gäste": <c>all</c> (default) — every guest may look at every unit; <c>own</c> — only the unit whose card was scanned.</summary>
+    public const string UnitListKey = "unitList";
+    public static bool OwnOnly(IPluginContext ctx) => ctx.Settings.Get(UnitListKey) == "own";
+
+    /// <summary>
+    /// May this visitor open the unit's pages? Always with "all"; with "own" only with its card (or for a unit set to "everybody with the address", or for
+    /// the admin). Not a secret like the Wi-Fi — the other apartments' pages are simply not the guest's business, and a guest finds their own at once.
+    /// </summary>
+    public static bool MaySee(IPluginContext ctx, Unit u) => !OwnOnly(ctx) || u.Open || ctx.User.IsAdmin || HasKey(ctx, u);
 
     /// <summary>The answer to a request that carries <c>?k=</c>: always a redirect to the address without it; with the right key it sets the cookie.</summary>
     public static PluginResult Take(IPluginContext ctx, Unit u, string cleanPath)

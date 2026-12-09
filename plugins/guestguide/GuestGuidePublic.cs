@@ -75,8 +75,11 @@ public static class GuidePublic
     private static async Task<PluginResult> HomeAsync(IPluginContext ctx, CancellationToken ct)
     {
         var view = await GuideView.LoadAsync(ctx, ct);
+        // "only their own": the units this visitor may open — one (the card they scanned) is where /guide leads them
+        var mine = view.Units.Where(u => GuideAccess.MaySee(ctx, u)).ToList();
+        if (GuideAccess.OwnOnly(ctx) && view.Units.Count > 1 && mine.Count == 1 && !ctx.User.IsAdmin) return PluginResult.Redirect(Url(ctx, mine[0].Slug));
         // one unit (a finca): its home is the guide's home
-        return view.Units.Count == 1 ? await DrawHomeAsync(ctx, view, view.Units[0], true, ct) : await DrawHomeAsync(ctx, view, null, true, ct);
+        return view.Units.Count == 1 && mine.Count == 1 ? await DrawHomeAsync(ctx, view, view.Units[0], true, ct) : await DrawHomeAsync(ctx, view, null, true, ct, mine);
     }
 
     private static async Task<PluginResult> UnitAsync(IPluginContext ctx, CancellationToken ct)
@@ -87,6 +90,7 @@ public static class GuidePublic
         var unit = view.Units.FirstOrDefault(u => u.Slug == slug);
         if (unit is null) return PluginResult.NotFound();
         if (ctx.Request.Query.ContainsKey("k")) return GuideAccess.Take(ctx, unit, Url(ctx, unit.Slug));
+        if (!GuideAccess.MaySee(ctx, unit)) return PluginResult.Redirect(Url(ctx));            // "only their own": the house page says to scan the card
         return await DrawHomeAsync(ctx, view, unit, false, ct);
     }
 
@@ -96,7 +100,8 @@ public static class GuidePublic
         var slug = ctx.Request.R("unit");
         Unit? unit = null;
         if (slug != NoUnit && (unit = view.Units.FirstOrDefault(u => u.Slug == slug)) is null) return PluginResult.NotFound();
-        if (unit is null && view.Units.Count == 1) unit = view.Units[0];
+        if (unit is not null && !GuideAccess.MaySee(ctx, unit)) return PluginResult.Redirect(Url(ctx));
+        if (unit is null && view.Units.Count == 1 && GuideAccess.MaySee(ctx, view.Units[0])) unit = view.Units[0];
         var section = view.Sections.FirstOrDefault(s => s.Slug == ctx.Request.R("section"));
         if (section is null || !(unit is null ? section.Units.Count == 0 : section.AppliesTo(unit.Id)) || !view.HasContent(section, unit)) return PluginResult.NotFound();
 
@@ -106,18 +111,19 @@ public static class GuidePublic
         var content = SectionContent(ctx, view, section, unit, unlocked);
         var part = ctx.RenderPart("section", new Dictionary<string, string>
         {
-            ["lang_html"] = Languages(ctx, unit is null ? null : unit.Slug, section.Slug, view.Units.Count == 1), ["back_url"] = back,
+            ["lang_html"] = "", ["back_url"] = back,
             ["back_label"] = ctx.T("guestguide.pub.back"), ["icon"] = section.ShownIcon, ["title"] = title,
             ["intro_html"] = Render(section.Intro), ["content_html"] = content + (section.Body.Trim().Length > 0 ? "<div class=\"gg-text gg-body\">" + Render(section.Body) + "</div>" : ""),
             ["unit_name"] = unit?.Name ?? ""
         });
-        return Page(ctx, part, title + (unit is null ? "" : " · " + unit.Name));
+        return Page(ctx, part, title + (unit is null ? "" : " · " + unit.Name), unit?.Slug ?? NoUnit, section.Slug);
     }
 
     // ---- the home page ------------------------------------------------------------------------------------------------
 
-    private static Task<PluginResult> DrawHomeAsync(IPluginContext ctx, GuideView view, Unit? unit, bool atRoot, CancellationToken ct)
+    private static Task<PluginResult> DrawHomeAsync(IPluginContext ctx, GuideView view, Unit? unit, bool atRoot, CancellationToken ct, IReadOnlyList<Unit>? listed = null)
     {
+        listed ??= view.Units;
         var single = view.Units.Count == 1;
         var unlocked = unit is not null && GuideAccess.Unlocked(ctx, unit);
         var sections = view.Visible(unit);
@@ -160,10 +166,12 @@ public static class GuidePublic
 
         // the units of a house (several apartments, none chosen yet)
         var units = new StringBuilder();
-        if (unit is null && view.Units.Count > 1)
+        if (unit is null && listed.Count == 0 && view.Units.Count > 0)
+            units.Append("<div class=\"gg-card gg-scan\"><i class=\"ti ti-qrcode\" aria-hidden=\"true\"></i><p>").Append(H(ctx.T("guestguide.pub.scanHint"))).Append("</p></div>");
+        else if (unit is null && (view.Units.Count > 1 || listed.Count != view.Units.Count))
         {
             units.Append("<section class=\"gg-units\"><h2>").Append(H(ctx.T("guestguide.pub.chooseUnit"))).Append("</h2><div class=\"gg-unit-list\">");
-            foreach (var u in view.Units)
+            foreach (var u in listed)
             {
                 units.Append("<a class=\"gg-unit\" href=\"").Append(H(Url(ctx, u.Slug))).Append("\">");
                 if (SafeImage(u.Image) is { Length: > 0 } ui)
@@ -190,11 +198,11 @@ public static class GuidePublic
 
         var part = ctx.RenderPart("home", new Dictionary<string, string>
         {
-            ["lang_html"] = "<div class=\"gg-top gg-top-end\">" + Languages(ctx, unit is null || (single && atRoot) ? null : unit.Slug, null, single) + "</div>",
+            ["lang_html"] = "",
             ["hero_html"] = hero.ToString(), ["quickbar_html"] = quick.Length > 0 ? "<div class=\"gg-quickbar\">" + quick + "</div>" : "",
             ["units_html"] = units.ToString(), ["tiles_html"] = tiles.ToString(), ["unit_name"] = unit?.Name ?? "", ["site_name"] = ctx.Site.Name
         });
-        return Task.FromResult(Page(ctx, part, unit is null ? ctx.T("guestguide.pub.title") : unit.Name + " · " + ctx.T("guestguide.pub.title")));
+        return Task.FromResult(Page(ctx, part, unit is null ? ctx.T("guestguide.pub.title") : unit.Name + " · " + ctx.T("guestguide.pub.title"), unit is null || (single && atRoot) ? null : unit.Slug, null));
     }
 
     // ---- one section ------------------------------------------------------------------------------------------------
@@ -383,21 +391,6 @@ public static class GuidePublic
         "<button type=\"button\" class=\"gg-btn" + (primary ? " gg-btn-primary" : "") + "\" data-gg-copy=\"" + H(value) + "\" data-gg-done=\"" + H(ctx.T("guestguide.pub.copied")) +
         "\"><i class=\"ti ti-copy\" aria-hidden=\"true\"></i> <span>" + H(label) + "</span></button>";
 
-    /// <summary>The site's languages as small links to the same page in each (only when there is more than one).</summary>
-    private static string Languages(IPluginContext ctx, string? unit, string? section, bool single)
-    {
-        var locales = ctx.Site.Locales;
-        if (locales.Count < 2) return "";
-        var sb = new StringBuilder("<nav class=\"gg-langs\" aria-label=\"").Append(H(ctx.T("guestguide.pub.language"))).Append("\">");
-        foreach (var l in locales)
-        {
-            var href = section is null ? Url(ctx, unit, null, l) : Url(ctx, unit ?? NoUnit, section, l);
-            sb.Append("<a href=\"").Append(H(href)).Append("\" hreflang=\"").Append(H(l)).Append('"').Append(l == ctx.Locale ? " class=\"is-on\" aria-current=\"true\"" : "").Append('>')
-              .Append(H(l.ToUpperInvariant())).Append("</a>");
-        }
-        return sb.Append("</nav>").ToString();
-    }
-
     public static string TitleOf(IPluginContext ctx, Section s)
     {
         if (s.Title.Trim().Length > 0) return s.Title.Trim();
@@ -415,9 +408,19 @@ public static class GuidePublic
         try { return ctx.Site.ImageFocus(url); } catch (Exception) { return null; }
     }
 
-    private static PluginResult Page(IPluginContext ctx, string part, string title) =>
-        PluginResult.Page("<style>" + Css + "</style>" + "<section class=\"gg-wrap\">" + part + "</section><script>" + Script + "</script>", title, null, NoIndex)
+    /// <summary>
+    /// The page inside the site's layout. The site's OWN language switch (the flag in the header) leads to the same guide page in the other language
+    /// (<see cref="PluginResult.WithAlternates"/>) — a second switch of the guide's own sat beside it and was one too many.
+    /// </summary>
+    private static PluginResult Page(IPluginContext ctx, string part, string title, string? unit, string? section) =>
+        WithLanguages(ctx, PluginResult.Page("<style>" + Css + "</style>" + "<section class=\"gg-wrap\">" + part + "</section><script>" + Script + "</script>", title, null, NoIndex), unit, section)
             .WithHeader("X-Robots-Tag", "noindex, nofollow").WithHeader("Cache-Control", "private, no-store").WithHeader("Referrer-Policy", "same-origin");
+
+    private static PluginResult WithLanguages(IPluginContext ctx, PluginResult page, string? unit, string? section)
+    {
+        try { return page.WithAlternates(ctx.Site.Locales.Select(l => new KeyValuePair<string, string>(l, Url(ctx, unit, section, l))).ToList()); }
+        catch (MissingMethodException) { return page; }      // a host before API 2.2: its switch goes to the language's home page
+    }
 
     private static string? _script;
 
@@ -444,11 +447,8 @@ max-width:760px;margin:0 auto;padding:0 16px;color:var(--gg-ink);display:flex;fl
 .gg h1{font-size:clamp(1.6rem,6vw,2.3rem)}.gg h2{font-size:1.1rem}
 .gg small{display:block;font-size:.78rem;color:var(--gg-muted);text-transform:none;letter-spacing:0}
 .gg a{color:inherit}
-.gg-top{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:36px}.gg-top-end{justify-content:flex-end}
+.gg-top{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:36px}
 .gg-back{display:inline-flex;align-items:center;gap:6px;text-decoration:none;font-weight:600;color:var(--gg-accent)!important;padding:8px 0}
-.gg-langs{display:flex;gap:4px;flex-wrap:wrap}
-.gg-langs a{font-size:.75rem;font-weight:700;text-decoration:none;padding:5px 9px;border-radius:999px;border:1px solid var(--gg-line);color:var(--gg-muted)!important}
-.gg-langs a.is-on{background:var(--gg-accent);border-color:var(--gg-accent);color:var(--gg-on-accent)!important}
 .gg-hero{position:relative;border-radius:var(--gg-r);overflow:hidden;background:linear-gradient(135deg,var(--gg-accent),color-mix(in srgb,var(--gg-accent) 55%,#000));color:#fff;min-height:200px;display:flex;align-items:flex-end;background-size:cover;background-position:center}
 .gg-hero-img::before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,0) 25%,rgba(0,0,0,.65))}
 .gg-hero-in{position:relative;padding:24px 22px}.gg-hero h1{color:#fff}
@@ -519,6 +519,7 @@ max-width:760px;margin:0 auto;padding:0 16px;color:var(--gg-ink);display:flex;fl
 .gg-code b{font-size:1.2rem;letter-spacing:.06em}
 .gg-wifiqr summary{cursor:pointer;color:var(--gg-accent);font-weight:600;margin-top:8px}.gg-wifiqr svg{width:180px;max-width:100%;margin-top:8px;border-radius:8px}
 .gg-empty{color:var(--gg-muted)}
+.gg-scan{display:flex;gap:14px;align-items:center}.gg-scan .ti{font-size:34px;color:var(--gg-accent);background:var(--gg-soft);border-radius:14px;padding:10px;flex:none}.gg-scan p{margin:0;font-weight:600}
 .gg-body{margin-top:4px}
 """;
 }

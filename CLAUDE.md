@@ -341,6 +341,8 @@ members (`AddAdminMenu`, `AddBlock`, …) stay for the plugins already written a
   `unit.set_secrets` are). Cards (A6, tent) are server-made PDFs with the plugin's OWN QR encoder (checked module by module against `qrcode.min.js`).
   Units of the booking plugin come over the event `lodging.units` (booking 0.18) as copies. Slugs and PDF text fold accents through `GuideText.Plain` —
   `Normalize(FormD)` does nothing under the image's invariant globalization. Guests' labels ship in de/en + hr/sk/es/it/fr/nl/pl.
+  0.2: setting `unitList` (all | own — with own a guest opens only the unit of the scanned card, `GuideAccess.MaySee`), the phone page "WLAN & Zugang",
+  and NO language switch of its own: the site's switcher gets the same guide page per language through `WithAlternates`.
   Plugin page meta (`PluginResult.Page(meta:)`) is written as `name=` (robots, description) and only keys with a colon (`og:…`) as `property=`.
 - **The media library for plugins** (API 2.3, `IPluginSite.ReadMediaAsync/FindMediaAsync/AddMediaAsync`, implemented in `PluginSiteFacade`): read a stored
   `/uploads/{name}` file, find a byte-identical one, add one. ONE set of upload rules (`Services/MediaUpload.cs`: types, sizes, SafeSvg, random name, row,

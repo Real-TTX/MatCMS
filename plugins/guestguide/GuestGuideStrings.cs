@@ -44,7 +44,12 @@ public static class GuideStrings
         ("guestguide.set.guestUrlHelp", "Leer = die Adresse der Website + /guide. Hat die Gästemappe eine eigene Domain (Einstellungen → Domains, z. B. „guide.villa.eu | /guide“), hier diese eintragen: https://guide.villa.eu – die Karten werden kürzer und der QR-Code leichter lesbar. Nach einer Änderung die Karten neu drucken.",
             "Empty = the site's address + /guide. If the guide has a domain of its own (Settings → Domains, e.g. \"guide.villa.eu | /guide\"), enter it here: https://guide.villa.eu – the cards get shorter and the QR code easier to read. Reprint the cards after a change."),
         ("guestguide.set.cardColor", "Farbe der QR-Karten", "Colour of the QR cards"),
-        ("guestguide.set.cardColorHelp", "Band und Akzente der gedruckten Karten. Auf dem Handy folgt die Gästemappe der Farbe der Website.", "Band and accents of the printed cards. On the phone the guide follows the site's colour."),
+        ("guestguide.set.unitList", "Unterkünfte für Gäste", "Units for guests"),
+        ("guestguide.set.unitListAll", "Alle zeigen – Gäste können zwischen den Unterkünften wechseln", "Show all – guests can switch between the units"),
+        ("guestguide.set.unitListOwn", "Nur die eigene – die Unterkunft, deren QR-Karte gescannt wurde", "Only their own – the unit whose QR card was scanned"),
+        ("guestguide.set.unitListHelp", "„Nur die eigene“: /guide führt Gäste direkt zu ihrer Unterkunft, die Seiten der anderen sehen sie nicht (dort steht „QR-Code scannen“). Allgemeine Abschnitte sehen alle. Eine Unterkunft mit „Jedem mit der Adresse“ bleibt für alle offen.",
+            "\"Only their own\": /guide takes guests straight to their unit, the other units' pages stay hidden from them (they read \"scan the QR code\"). General sections are seen by everybody. A unit set to \"everybody with the address\" stays open to all."),
+        ("guestguide.set.cardColorHelp","Band und Akzente der gedruckten Karten. Auf dem Handy folgt die Gästemappe der Farbe der Website.", "Band and accents of the printed cards. On the phone the guide follows the site's colour."),
 
         // template parts
         ("guestguide.part.home", "Gästemappe – Startseite", "Guest guide – home"),
@@ -105,6 +110,12 @@ public static class GuideStrings
 
         // the admin
         ("guestguide.admin.units", "Unterkünfte", "Units"),
+        ("guestguide.admin.access", "WLAN & Zugang", "Wi-Fi & access"),
+        ("guestguide.admin.accessHelp", "WLAN und Zugang aller Unterkünfte auf einer Seite – gut zum Eintragen am Handy, direkt in der Unterkunft. Jede Karte speichert für sich. Den Zugang in weiteren Sprachen gibt es auf der Seite der Unterkunft („Alle Angaben“).",
+            "Wi-Fi and access of every unit on one page – easy to fill in on the phone, right in the unit. Each card saves on its own. The access text in further languages is on the unit's own page (\"All details\")."),
+        ("guestguide.admin.savedUnit", "„{0}“ gespeichert.", "\"{0}\" saved."),
+        ("guestguide.admin.openUnit", "Alle Angaben", "All details"),
+        ("guestguide.admin.sectionSettings", "Einstellungen des Abschnitts", "Section settings"),
         ("guestguide.admin.sections", "Abschnitte", "Sections"),
         ("guestguide.admin.translations", "Übersetzungen", "Translations"),
         ("guestguide.admin.print", "QR-Karten", "QR cards"),
@@ -326,6 +337,7 @@ public static class GuideStrings
         ("guestguide.pub.bookAgainText", "Beim nächsten Mal direkt bei uns buchen – ohne Umweg über ein Portal.", "Next time, book directly with us – no booking portal in between."),
         ("guestguide.pub.code", "Ihr Stammgast-Code", "Your returning-guest code"),
         ("guestguide.pub.bookNow", "Jetzt anfragen", "Check availability"),
+        ("guestguide.pub.scanHint", "Scannen Sie den QR-Code in Ihrer Unterkunft, um Ihre Gästemappe zu öffnen.", "Scan the QR code in your accommodation to open your guest guide."),
         ("guestguide.card.kicker", "Gästemappe", "Guest Guide"),
         ("guestguide.card.scan", "Scannen: WLAN, Hausregeln & Tipps", "Scan for Wi-Fi, house rules & tips"),
         ("guestguide.card.wifi", "WLAN", "Wi-Fi"),
@@ -354,7 +366,7 @@ public static class GuideStrings
         "guestguide.pub.emergencyText", "guestguide.pub.all", "guestguide.pub.website", "guestguide.pub.review", "guestguide.pub.bookAgain", "guestguide.pub.bookAgainText",
         "guestguide.pub.code", "guestguide.pub.bookNow", "guestguide.card.kicker", "guestguide.card.scan", "guestguide.card.wifi", "guestguide.card.password",
         "guestguide.kind.arrival", "guestguide.kind.apartment", "guestguide.kind.rules", "guestguide.kind.help", "guestguide.kind.places", "guestguide.kind.closing",
-        "guestguide.kind.text", "guestguide.preset.beaches", "guestguide.preset.shopping", "guestguide.preset.food", "guestguide.preset.trips"
+        "guestguide.kind.text", "guestguide.preset.beaches", "guestguide.preset.shopping", "guestguide.preset.food", "guestguide.preset.trips", "guestguide.pub.scanHint"
     };
 
     /// <summary>The guests' labels in further languages, one array per language in the order of <see cref="PublicKeys"/>.</summary>
@@ -370,7 +382,7 @@ public static class GuideStrings
             "Policija, vatrogasci, hitna pomoć", "Sve", "Web stranica", "Je li vam se svidjelo?", "Rezervirajte ponovno izravno", "Sljedeći put rezervirajte izravno kod nas – bez posrednika.",
             "Vaš kod za stalne goste", "Pošaljite upit", "Vodič za goste", "Skenirajte: Wi-Fi, kućni red i savjeti", "Wi-Fi", "Lozinka",
             "Dolazak", "Vaš apartman", "Kućni red", "Pomoć i hitni slučajevi", "Savjeti", "Do skorog viđenja",
-            "Informacije", "Plaže", "Kupovina", "Hrana i barovi", "Izleti"
+            "Informacije", "Plaže", "Kupovina", "Hrana i barovi", "Izleti", "Skenirajte QR kod u svom smještaju kako biste otvorili vodič za goste."
         },
         ["sk"] = new[]
         {
@@ -382,7 +394,7 @@ public static class GuideStrings
             "Polícia, hasiči, záchranná služba", "Všetko", "Webová stránka", "Páčilo sa vám u nás?", "Rezervujte znova priamo", "Nabudúce rezervujte priamo u nás – bez sprostredkovateľa.",
             "Váš kód pre stálych hostí", "Poslať dopyt", "Sprievodca pre hostí", "Naskenujte: Wi-Fi, domový poriadok a tipy", "Wi-Fi", "Heslo",
             "Príchod", "Váš apartmán", "Domový poriadok", "Pomoc a núdzové situácie", "Tipy", "Dovidenia",
-            "Informácie", "Pláže", "Nákupy", "Jedlo a bary", "Výlety"
+            "Informácie", "Pláže", "Nákupy", "Jedlo a bary", "Výlety", "Naskenujte QR kód vo svojom ubytovaní a otvorte si sprievodcu pre hostí."
         },
         ["es"] = new[]
         {
@@ -394,7 +406,7 @@ public static class GuideStrings
             "Policía, bomberos, ambulancia", "Todos", "Sitio web", "¿Le ha gustado?", "Vuelva a reservar directamente", "La próxima vez, reserve directamente con nosotros, sin intermediarios.",
             "Su código de cliente habitual", "Consultar disponibilidad", "Guía para huéspedes", "Escanee: wifi, normas de la casa y consejos", "Wifi", "Contraseña",
             "Llegada", "Su apartamento", "Normas de la casa", "Ayuda y emergencias", "Consejos", "Hasta pronto",
-            "Información", "Playas", "Compras", "Comer y beber", "Excursiones"
+            "Información", "Playas", "Compras", "Comer y beber", "Excursiones", "Escanee el código QR de su alojamiento para abrir su guía."
         },
         ["it"] = new[]
         {
@@ -406,7 +418,7 @@ public static class GuideStrings
             "Polizia, vigili del fuoco, ambulanza", "Tutti", "Sito web", "Vi è piaciuto?", "Prenotate di nuovo direttamente", "La prossima volta prenotate direttamente da noi, senza intermediari.",
             "Il vostro codice cliente abituale", "Verifica disponibilità", "Guida per gli ospiti", "Scansiona: Wi-Fi, regole della casa e consigli", "Wi-Fi", "Password",
             "Arrivo", "Il vostro appartamento", "Regole della casa", "Aiuto ed emergenze", "Consigli", "A presto",
-            "Informazioni", "Spiagge", "Shopping", "Cibo e bar", "Escursioni"
+            "Informazioni", "Spiagge", "Shopping", "Cibo e bar", "Escursioni", "Scansionate il codice QR nel vostro alloggio per aprire la guida."
         },
         ["fr"] = new[]
         {
@@ -418,7 +430,7 @@ public static class GuideStrings
             "Police, pompiers, ambulance", "Tous", "Site web", "Votre séjour vous a plu ?", "Réservez à nouveau en direct", "La prochaine fois, réservez directement chez nous, sans intermédiaire.",
             "Votre code fidélité", "Vérifier les disponibilités", "Livret d'accueil", "Scannez : Wi-Fi, règlement et bons plans", "Wi-Fi", "Mot de passe",
             "Arrivée", "Votre appartement", "Règlement intérieur", "Aide et urgences", "Bons plans", "À bientôt",
-            "Infos", "Plages", "Courses", "Restaurants et bars", "Excursions"
+            "Infos", "Plages", "Courses", "Restaurants et bars", "Excursions", "Scannez le code QR de votre logement pour ouvrir votre livret d'accueil."
         },
         ["nl"] = new[]
         {
@@ -430,7 +442,7 @@ public static class GuideStrings
             "Politie, brandweer, ambulance", "Alle", "Website", "Heeft u genoten?", "Direct opnieuw boeken", "Boek de volgende keer direct bij ons – zonder tussenpersoon.",
             "Uw vaste-gastcode", "Beschikbaarheid bekijken", "Gastenmap", "Scan: wifi, huisregels en tips", "Wifi", "Wachtwoord",
             "Aankomst", "Uw appartement", "Huisregels", "Hulp en noodgevallen", "Tips", "Tot ziens",
-            "Info", "Stranden", "Winkelen", "Eten en drinken", "Uitstapjes"
+            "Info", "Stranden", "Winkelen", "Eten en drinken", "Uitstapjes", "Scan de QR-code in uw accommodatie om uw gastenmap te openen."
         },
         ["pl"] = new[]
         {
@@ -442,7 +454,7 @@ public static class GuideStrings
             "Policja, straż pożarna, pogotowie", "Wszystkie", "Strona internetowa", "Podobało się?", "Zarezerwuj ponownie bezpośrednio", "Następnym razem zarezerwuj bezpośrednio u nas – bez pośredników.",
             "Kod stałego gościa", "Sprawdź dostępność", "Przewodnik dla gości", "Zeskanuj: Wi-Fi, regulamin i wskazówki", "Wi-Fi", "Hasło",
             "Przyjazd", "Twój apartament", "Regulamin", "Pomoc i nagłe wypadki", "Wskazówki", "Do zobaczenia",
-            "Informacje", "Plaże", "Zakupy", "Jedzenie i bary", "Wycieczki"
+            "Informacje", "Plaże", "Zakupy", "Jedzenie i bary", "Wycieczki", "Zeskanuj kod QR w miejscu zakwaterowania, aby otworzyć przewodnik."
         }
     };
 

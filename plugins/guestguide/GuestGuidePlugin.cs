@@ -16,6 +16,10 @@ public sealed class GuestGuidePlugin : IPlugin
         GuideStore.Declare(b.Data);
         b.Settings.Add(new SettingSpec(GuidePrint.GuestUrlKey, "guestguide.set.guestUrl") { Group = "guestguide.set.group", Help = "guestguide.set.guestUrlHelp" });
         b.Settings.Add(new SettingSpec(GuidePrint.CardColorKey, "guestguide.set.cardColor", SettingKind.Color) { Default = "#0f766e", Help = "guestguide.set.cardColorHelp" });
+        b.Settings.Choice(GuideAccess.UnitListKey, "guestguide.set.unitList", "all", new[]
+        {
+            new FieldOption("all", "guestguide.set.unitListAll"), new FieldOption("own", "guestguide.set.unitListOwn")
+        }, "guestguide.set.unitListHelp");
         GuidePublic.Register(b);
         GuideAdmin.Register(b);
         GuideOps.Register(b);

@@ -859,7 +859,9 @@ public class InstanceService
         _db.InstanceEvents.Add(new InstanceEvent
         {
             InstanceId = instance.Id,
-            Instance = instance,
+            // Only a TRACKED instance may ride along as the navigation: an instance read without tracking (the plugin operations, REST and MCP)
+            // would be attached as Added and the save would try to insert it a second time — run_plugin_operation failed on every call that way.
+            Instance = _db.Entry(instance).State == EntityState.Detached ? null : instance,
             Kind = kind,
             Message = message,
             Notified = notified

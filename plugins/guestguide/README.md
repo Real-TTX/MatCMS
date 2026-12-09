@@ -25,6 +25,17 @@ In der deutschen Oberfläche heißt es „Gästemappe“. Entwurf und Entscheidu
 - **Nicht auffindbar**: `noindex` als Meta und `X-Robots-Tag`, kein Sitemap-Eintrag, keine Website-Suche.
 - **Units aus dem Buchungs-Plugin** übernehmen (Ereignis `lodging.units`, ab Buchungen 0.18) — als Kopie; ein zweites Übernehmen frischt Name und Zeiten auf.
 
+**Neu in 0.2**
+
+- **Unterkünfte für Gäste** (Einstellung `unitList`): „Alle zeigen“ (wie bisher) oder **„Nur die eigene“** – dann führt `/guide` einen Gast mit
+  QR-Karte direkt zu seiner Unterkunft, die Seiten der anderen leiten zu `/guide`, wo ohne Karte nur „QR-Code scannen“ und die allgemeinen
+  Abschnitte stehen. Eine Unterkunft auf „Jedem mit der Adresse“ bleibt offen; das Backoffice sieht alles.
+- **WLAN & Zugang** (Backoffice): alle Unterkünfte untereinander, je eine Karte mit WLAN-Name, Passwort, Zugang, WLAN-QR – zum Eintragen am Handy
+  direkt in der Unterkunft, jede Karte speichert für sich.
+- **Eine Sprachwahl**: die der Website (die Gästemappe gibt ihr per `WithAlternates` dieselbe Seite in jeder Sprache); die eigene Sprachwahl der
+  Mappe ist weg (`{{lang_html}}` bleibt als leerer Platzhalter für Template-Teile, die ihn verwenden).
+- Abschnitte im Backoffice: die Einträge stehen oben, die Einstellungen des Abschnitts darunter (am Handy kein Scrollen mehr bis zu „Ort hinzufügen“).
+
 **Operationen (KI/MCP)** (`GuestGuideOps.cs`, Aufruf als `guestguide.<name>`): `unit.list/read/create/update/delete/import`, `unit.secrets` und
 `unit.set_secrets` (PersonalData — WLAN-Passwort und Zugang gehen nie an das Modell des Assistenten), `section.list/read/create/update/move/delete`,
 `entry.list/read/create/update/delete`; intern `*.remove`, `*.restore`, `unit.restore_secrets`, `section.order`. Mit `locale` werden Texte als Übersetzung geschrieben.

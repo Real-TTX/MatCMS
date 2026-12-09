@@ -1,6 +1,6 @@
 {
   "Key": "guestguide",
   "Name": "Guest Guide",
-  "Version": "0.1",
+  "Version": "0.2",
   "Description": "Guest Guide – die digitale Gästemappe für Ferienhäuser, Villen und Ferienwohnungen: Gäste öffnen sie per QR-Code im Apartment und sehen sie wie eine App auf dem Handy, in Farbe und Schrift der Website. Je Unterkunft WLAN mit Kopier-Knopf, Check-in und Check-out, Zugang und Hinweise zu den Geräten; Kacheln für Ankommen (Adresse, Route, Parken, Schlüssel), Hausregeln mit Symbolen, Hilfe und Notfall (Gastgeber anrufen, WhatsApp, Notruf 112, Arzt, Apotheke), Strände, Einkaufen, Essen und Bars, Ausflüge (mit Kategorie, Öffnungszeiten, Telefon, Karten-Link und Rabatt-Hinweis) und zum Schluss Bewerten und direkt wieder buchen. Abschnitte frei anlegen, sortieren und abschalten, für alle oder einzelne Unterkünfte; alle Inhalte in jeder Sprache der Website. WLAN-Passwort und Zugangscode sehen nur Gäste mit dem QR-Link. QR-Karten (A6) und Aufsteller als PDF, Unterkünfte aus dem Buchungs-Plugin übernehmen, nicht in Suchmaschinen. Natives Plugin."
 }

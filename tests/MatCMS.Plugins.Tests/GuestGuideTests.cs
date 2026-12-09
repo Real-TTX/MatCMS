@@ -254,7 +254,7 @@ public class GuestGuideTests : IClassFixture<GuestGuideApp>
         Assert.Contains("No smoking", en);
         Assert.Contains("Auch nicht auf dem Balkon.", en);                         // text not translated: the default language's
         Assert.Contains("House rules", en);                                         // the default title follows the guest's language
-        Assert.Contains("href=\"/guide/" + u.Slug + "/house-rules\"", en);           // the language switch
+        Assert.DoesNotContain("gg-langs", en);                                       // …and the guide has no second switch of its own
         var de = Decode(await guest.GetStringAsync("/guide/" + u.Slug + "/house-rules"));
         Assert.Contains("Nicht rauchen", de);
         Assert.Contains("Hausregeln", de);
@@ -348,13 +348,74 @@ public class GuestGuideTests : IClassFixture<GuestGuideApp>
         Assert.Single((await _f.OpAsync("unit.list", new JsonObject()))["data"]!.AsArray(), x => x!["source"]!.GetValue<string>() == "booking:maslina");
     }
 
+    private void SetSetting(string key, string? value) => _f.Db(db =>
+    {
+        var row = db.Plugins.Single(p => p.Key == "guestguide");
+        var config = string.IsNullOrWhiteSpace(row.ConfigJson) ? new JsonObject() : JsonNode.Parse(row.ConfigJson) as JsonObject ?? new JsonObject();
+        if (value is null) config.Remove(key); else config[key] = value;
+        row.ConfigJson = config.ToJsonString();
+        return db.SaveChanges();
+    });
+
+    [Fact]
+    public async Task With_only_their_own_a_guest_sees_the_unit_of_the_card_and_no_other()
+    {
+        var a = await UnitAsync(await NewUnitAsync("Eigene A"));
+        var b = await UnitAsync(await NewUnitAsync("Fremde B"));
+        SetSetting("unitList", "own");
+        try
+        {
+            var guest = _f.App.Browser();
+            var home = Decode(await guest.GetStringAsync("/guide"));
+            Assert.Contains("QR-Code in Ihrer Unterkunft", home);                      // nothing to choose from — scan the card
+            Assert.DoesNotContain("href=\"/guide/" + a.Slug + "\"", home);
+            Assert.DoesNotContain("href=\"/guide/" + b.Slug + "\"", home);
+            var other = await guest.GetAsync("/guide/" + b.Slug);
+            Assert.Equal(HttpStatusCode.Redirect, other.StatusCode);
+            Assert.Equal("/guide", other.Headers.Location!.ToString());
+            Assert.Equal(HttpStatusCode.Redirect, (await guest.GetAsync("/guide/" + b.Slug + "/arrival")).StatusCode);
+
+            // the card of A: /guide leads there, B stays closed
+            Assert.Equal(HttpStatusCode.Redirect, (await guest.GetAsync("/guide/" + a.Slug + "?k=" + a.QrKey)).StatusCode);
+            var led = await guest.GetAsync("/guide");
+            Assert.Equal(HttpStatusCode.Redirect, led.StatusCode);
+            Assert.Equal("/guide/" + a.Slug, led.Headers.Location!.ToString());
+            Assert.Equal(HttpStatusCode.OK, (await guest.GetAsync("/guide/" + a.Slug)).StatusCode);
+            Assert.Equal(HttpStatusCode.Redirect, (await guest.GetAsync("/guide/" + b.Slug)).StatusCode);
+
+            // the back office sees everything, also on the public pages
+            Assert.Equal(HttpStatusCode.OK, (await _f.Admin.GetAsync("/guide/" + b.Slug)).StatusCode);
+        }
+        finally { SetSetting("unitList", null); }
+        Assert.Equal(HttpStatusCode.OK, (await _f.App.Browser().GetAsync("/guide/" + b.Slug)).StatusCode);   // "all" again: open to every guest
+    }
+
+    [Fact]
+    public async Task Wifi_and_access_of_every_unit_are_filled_in_on_one_page()
+    {
+        var id = await NewUnitAsync("Handy");
+        var page = Decode(await _f.Admin.GetStringAsync("/admin/p/guestguide/access"));
+        Assert.Contains("Netz-Handy", page);
+        var saved = await _f.PostAsync("/admin/p/guestguide/access", new Dictionary<string, string>
+        {
+            ["action"] = "save", ["id"] = id.ToString(), ["wifi_name"] = "Handy-Netz", ["wifi_pass"] = "Getippt123", ["access"] = "Box 9876", ["wifi_qr"] = "true"
+        });
+        Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
+        var secrets = await _f.OpAsync("unit.secrets", new JsonObject { ["id"] = id });
+        Assert.Equal("Handy-Netz", secrets["data"]!["wifi_name"]!.GetValue<string>());
+        Assert.Equal("Getippt123", secrets["data"]!["wifi_pass"]!.GetValue<string>());
+        Assert.Contains("Box 9876", secrets["data"]!["access"]!.ToJsonString());
+        var read = await _f.OpAsync("unit.read", new JsonObject { ["id"] = id });
+        Assert.Equal("15:00", read["data"]!["check_in"]!.GetValue<string>());          // what the page does not carry stays
+    }
+
     [Fact]
     public async Task The_cards_are_a_pdf_and_every_admin_page_opens()
     {
         var id = await NewUnitAsync("Karte", "pw-auf-der-karte");
         foreach (var url in new[] { "/admin/p/guestguide/units", "/admin/p/guestguide/units/" + id, "/admin/p/guestguide/units/" + id + "?lang=en", "/admin/p/guestguide/sections",
                      "/admin/p/guestguide/sections/" + await SectionIdAsync("food"), "/admin/p/guestguide/sections/" + await SectionIdAsync("help") + "?lang=en",
-                     "/admin/p/guestguide/entries/0?section=" + await SectionIdAsync("house-rules"), "/admin/p/guestguide/translations", "/admin/p/guestguide/print",
+                     "/admin/p/guestguide/entries/0?section=" + await SectionIdAsync("house-rules"), "/admin/p/guestguide/translations", "/admin/p/guestguide/print", "/admin/p/guestguide/access",
                      "/admin/p/guestguide/_settings", "/admin" })
             Assert.True((await _f.Admin.GetAsync(url)).StatusCode == HttpStatusCode.OK, url);
         foreach (var url in new[] { "/admin/p/guestguide/units/" + id + "/card", "/admin/p/guestguide/units/" + id + "/card?format=tent&lang=en&en=1", "/admin/p/guestguide/print?pdf=1&format=a6" })

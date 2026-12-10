@@ -106,7 +106,6 @@ public static partial class GuideStrings
 
         // onboarding page
         ("guestguide.admin.step", "Schritt", "Step"),
-        ("guestguide.admin.stepsHelp", "Reihenfolge und An/Aus der Schritte eines persönlichen Gästelinks. Ein Schritt ohne Inhalt erscheint nicht.", "Order and on/off of a personal guest link's steps. A step without content does not show."),
         ("guestguide.steps.travel.from", "Anfahrt der Unterkunft, Adresse und Punkte aus „Ankommen“, Check-in-Zeit", "The unit's way here, address and points of \"Arrival\", check-in time"),
         ("guestguide.steps.time.from", "Formular für die Ankunftszeit (bis zum Anreisetag)", "Form for the arrival time (until the day of arrival)"),
         ("guestguide.steps.checkin.from", "Online-Check-in einer Direktbuchung und der Check-in-Text der Unterkunft", "Online check-in of a direct booking and the unit's check-in text"),

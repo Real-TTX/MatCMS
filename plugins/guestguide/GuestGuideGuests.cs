@@ -6,9 +6,14 @@ using static MatCMS.Plugin.GuestGuide.GuideText;
 
 namespace MatCMS.Plugin.GuestGuide;
 
-/// <summary>A guest's personal link (docs/guestguide-plugin.md §18): who (the name the guest is greeted with — "Anna", "Familie Muster"; column <c>first_name</c>), which unit, when, in which language — and the arrival time the guest told.</summary>
+/// <summary>
+/// A guest's personal link (docs/guestguide-plugin.md §18): who (the name the guest is greeted with — "Anna", "Familie Muster"; column <c>first_name</c>), which
+/// unit, when, in which language — the arrival time the guest told, and when the GUEST first and last opened it (0.6; an admin's look never counts).
+/// <see cref="NameSet"/>: the host (back office or an operation) wrote the name — a direct booking's next ask leaves it alone; before that the booking's
+/// corrected name still comes through.
+/// </summary>
 public sealed record GuestLink(long Id, string Name, long UnitId, DateOnly Arrival, DateOnly Departure, string Locale, string ArrivalTime, string Source,
-    string Ref, bool Checkin, DateTime? Created, bool Revoked)
+    string Ref, bool Checkin, DateTime? Created, bool Revoked, DateTime? OpenedFirst = null, DateTime? OpenedLast = null, bool NameSet = false)
 {
     /// <summary>Came from another plugin (a direct booking), not typed in the back office.</summary>
     public bool FromBooking => Ref.Length > 0;
@@ -26,6 +31,11 @@ public static class GuideGuests
     public const string TGuests = "guests", TKeys = "guest_keys";
     public const string LinkEvent = "lodging.guide_link", CheckinEvent = "lodging.checkin", StayEvent = "lodging.stay";
     public const string Segment = "g";
+    /// <summary>
+    /// The address an ADMIN previews a guest's page under (<c>/guide/g/vorschau</c>): never a token (<see cref="LooksLikeToken"/> needs 20 characters), so
+    /// for anybody else it is an unknown link like any other.
+    /// </summary>
+    public const string PreviewToken = "vorschau";
     /// <summary>The cookie a visit of the personal link leaves, so the whole guide (Wi-Fi on the unit's page too) knows the guest during the stay.</summary>
     public const string Cookie = "guest";
     public const string DaysKey = "linkDays";
@@ -35,7 +45,10 @@ public static class GuideGuests
     {
         b.Table(TGuests, t => t.Text("first_name", required: true, def: "").Int("unit_id", required: true, def: "0").Text("arrival", required: true, def: "")
             .Text("departure", required: true, def: "").Text("locale").Text("arrival_time").Timestamp("arrival_time_at").Text("source").Text("ref")
-            .Bool("checkin", def: "0").Timestamp("created").Bool("revoked", def: "0").Index("ref").Index("unit_id"));
+            .Bool("checkin", def: "0").Timestamp("created").Bool("revoked", def: "0").Index("ref").Index("unit_id")
+            // 0.6: the hash of the new-link form's one-time value (a reload of the answer must not make a second link), when the GUEST opened the link,
+            // whether the host wrote the name
+            .Text("once").Timestamp("opened_first").Timestamp("opened_last").Bool("name_set", def: "0"));
         b.Table(TKeys, t => t.Int("guest_id", required: true, def: "0").Text("hash", required: true, def: "").Timestamp("created").UniqueIndex("hash").Index("guest_id"));
     }
 
@@ -43,6 +56,13 @@ public static class GuideGuests
 
     /// <summary>The houses' day — Central European like the booking plugin's (Croatia, Spain, Germany): "the day before arrival" is a day there.</summary>
     public static DateOnly Today => DateOnly.FromDateTime(Local(DateTime.UtcNow));
+
+    /// <summary>A stored moment (UTC) as the back office reads it, in the houses' time: "12.07.2027, 18:30" / "12 Jul 2027, 18:30".</summary>
+    public static string ShownTime(DateTime utc, string lang)
+    {
+        var local = Local(DateTime.SpecifyKind(utc, DateTimeKind.Utc));
+        return Shown(DateOnly.FromDateTime(local), lang) + ", " + local.ToString("HH:mm", CultureInfo.InvariantCulture);
+    }
 
     private static TimeZoneInfo? _zone;
     private static DateTime Local(DateTime utc)
@@ -102,21 +122,35 @@ public static class GuideGuests
     /// <summary>The name as the host typed it — "Anna", "Familie Muster", "Anna & Ben": one line, single spaces, at most <see cref="NameMax"/> characters.</summary>
     public static string GuestName(string? name) => Line(string.Join(' ', Line(name, 4 * NameMax).Split(' ', StringSplitOptions.RemoveEmptyEntries)), NameMax);
 
-    /// <summary>A booking's guest name brings only its first name: the first word that is not a title ("Dr. Anna Muster" → "Anna"), at most 40 characters.</summary>
+    /// <summary>
+    /// How a booking's guest name greets: the first name ("Dr. Anna Muster" → "Anna") — but a family stays a family ("Familie Müller", "Fam. Müller") and a
+    /// name with only titles before it keeps them ("Herr Müller", "Mr Smith"): "Willkommen, Familie!" or "Willkommen, Müller!" greet nobody.
+    /// </summary>
     public static string FirstName(string? name)
     {
-        var words = Line(name, 80).Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var first = words.FirstOrDefault(w => !w.EndsWith('.') && !Titles.Contains(w)) ?? words.FirstOrDefault() ?? "";
-        return Line(first, 40);
+        var words = Line(name, 4 * NameMax).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length == 0) return "";
+        if (Families.Contains(words[0].TrimEnd('.'))) return GuestName(string.Join(' ', words));
+        var rest = words.Where(w => !IsTitle(w)).ToList();
+        if (rest.Count == 0) return GuestName(words[0]);
+        // only the family name is left after the titles: greet with them ("Herr Dr. Müller")
+        if (rest.Count == 1 && IsTitle(words[0])) return GuestName(string.Join(' ', words.TakeWhile(w => w != rest[0]).Append(rest[0])));
+        return GuestName(rest[0]);
     }
 
+    private static bool IsTitle(string w) => w.EndsWith('.') || Titles.Contains(w);
     private static readonly HashSet<string> Titles = new(StringComparer.OrdinalIgnoreCase) { "Herr", "Frau", "Mr", "Mrs", "Ms", "Dr", "Prof", "Gospodin", "Gospođa", "Sig", "Mme", "M" };
+    private static readonly HashSet<string> Families = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Familie", "Fam", "Family", "Obitelj", "Rodina", "Familia", "Famiglia", "Famille", "Gezin", "Rodzina"
+    };
 
     // ---- store ------------------------------------------------------------------------------------------------------
 
     public static GuestLink Of(DataRow r) => new(r.Id, r.Text("first_name"), r.Int("unit_id"), Day(r.Text("arrival")) ?? DateOnly.MinValue,
         Day(r.Text("departure")) ?? DateOnly.MinValue, r.Text("locale"), r.Text("arrival_time"), r.Text("source"), r.Text("ref"),
-        !r.IsNull("checkin") && r.Bool("checkin"), r.Timestamp("created"), !r.IsNull("revoked") && r.Bool("revoked"));
+        !r.IsNull("checkin") && r.Bool("checkin"), r.Timestamp("created"), !r.IsNull("revoked") && r.Bool("revoked"),
+        r.Timestamp("opened_first"), r.Timestamp("opened_last"), !r.IsNull("name_set") && r.Bool("name_set"));
 
     public static async Task<IReadOnlyList<GuestLink>> AllAsync(IPluginData data, CancellationToken ct = default) =>
         (await data.Table(TGuests).QueryAsync(DataQuery.Everything, ct)).Select(Of).OrderBy(g => g.Arrival).ThenBy(g => g.Id).ToList();
@@ -149,11 +183,41 @@ public static class GuideGuests
 
     public sealed record Saved(GuestLink? Link, string? Error);
 
+    /// <summary>The new-link form's one-time value: 128 random bits, hex. Only its hash is kept on the link it made.</summary>
+    public static string NewOnce() => Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+
+    /// <summary>A posted one-time value as this plugin makes them (32 hex characters), else "" — anything else is not looked up.</summary>
+    public static string Once(string? posted)
+    {
+        var v = (posted ?? "").Trim();
+        return v.Length == 32 && v.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f') ? v : "";
+    }
+
+    /// <summary>The link a one-time value already made (the same form posted again: a reload, the browser's "send again?"), or null.</summary>
+    public static async Task<GuestLink?> ByOnceAsync(IPluginData data, string once, CancellationToken ct = default) =>
+        Once(once) is { Length: > 0 } v && await data.Table(TGuests).FindAsync(DataQuery.Everything.Eq("once", Hash(v)), ct) is { } r ? Of(r) : null;
+
+    /// <summary>
+    /// A GUEST opened the link (never an admin's look, never the preview): the first time is kept, the last one at most once an hour — not a write on
+    /// every view.
+    /// </summary>
+    public static async Task MarkOpenedAsync(IPluginData data, GuestLink g, CancellationToken ct = default)
+    {
+        var now = DateTime.UtcNow;
+        if (g.OpenedFirst is null)
+            await data.Table(TGuests).UpdateAsync(g.Id, new Dictionary<string, object?> { ["opened_first"] = now, ["opened_last"] = now }, ct);
+        else if (g.OpenedLast is not { } last || now - DateTime.SpecifyKind(last, DateTimeKind.Utc) >= TimeSpan.FromHours(1))
+            await data.Table(TGuests).UpdateAsync(g.Id, new Dictionary<string, object?> { ["opened_last"] = now }, ct);
+    }
+
     /// <summary>
     /// Creates or changes a link from values by name (<c>first_name</c> = the guest's name as typed, <c>unit_id</c>, <c>arrival</c>, <c>departure</c>, <c>locale</c>); only the named
-    /// fields change. The same checks for the back office, the operations and the booking plugin's event.
+    /// fields change. The same checks for the back office, the operations and the booking plugin's event. <paramref name="nameSet"/>: null = the host wrote
+    /// the values (a new or changed name counts as the host's), else as given (the booking's event: false; an undo: what was stored before).
+    /// <paramref name="once"/>: the new-link form's one-time value, kept as its hash on a new link.
     /// </summary>
-    public static async Task<Saved> SaveAsync(IPluginContext ctx, long id, IReadOnlyDictionary<string, string> values, CancellationToken ct, string source = "", string reference = "", bool? checkin = null)
+    public static async Task<Saved> SaveAsync(IPluginContext ctx, long id, IReadOnlyDictionary<string, string> values, CancellationToken ct, string source = "", string reference = "",
+        bool? checkin = null, bool? nameSet = null, string once = "")
     {
         var table = ctx.Data.Table(TGuests);
         var existing = id > 0 ? await GetAsync(ctx.Data, id, ct) : null;
@@ -178,13 +242,17 @@ public static class GuideGuests
             ["first_name"] = name, ["unit_id"] = unitId, ["arrival"] = DayText(arrival.Value), ["departure"] = DayText(departure.Value), ["locale"] = locale
         };
         if (checkin is not null) row["checkin"] = checkin.Value ? 1L : 0L;
+        if (nameSet is { } set) row["name_set"] = set ? 1L : 0L;
+        else if (values.ContainsKey("first_name") && (existing is null || existing.Name != name)) row["name_set"] = 1L;
         if (existing is null)
         {
+            if (Once(once) is { Length: > 0 } o) row["once"] = Hash(o);
             row["source"] = Line(source, 40);
             row["ref"] = Line(reference, 80);
             row["created"] = DateTime.UtcNow;
             row["revoked"] = 0L;
             row.TryAdd("checkin", 0L);
+            row.TryAdd("name_set", 0L);
             var newId = await table.InsertAsync(row, ct);
             return new Saved(await GetAsync(ctx.Data, newId, ct), null);
         }
@@ -280,9 +348,10 @@ public static class GuideGuests
         {
             ["first_name"] = FirstName(S("name", 120)), ["unit_id"] = I(unit.Id), ["arrival"] = S("arrival", 10), ["departure"] = S("departure", 10), ["locale"] = S("locale", 10)
         };
-        // a link the booking made once keeps its name: the host may have changed "Anna" into "Familie Muster", and the next mail must not undo that
-        if (existing is not null) values.Remove("first_name");
-        var saved = await SaveAsync(ctx, existing?.Id ?? 0, values, ct, source, reference, B("checkin"));
+        // a name the HOST wrote stays: "Anna" made into "Familie Muster" must not be undone by the next mail — until then the booking's name comes through
+        // (a typo corrected in the booking reaches the guide)
+        if (existing is { NameSet: true }) values.Remove("first_name");
+        var saved = await SaveAsync(ctx, existing?.Id ?? 0, values, ct, source, reference, B("checkin"), nameSet: false);
         if (saved.Link is not { } g || !Valid(g, Today, Days(ctx))) return null;
         var token = await MintAsync(ctx.Data, g.Id, false, ct);
         return new JsonObject

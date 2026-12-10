@@ -142,6 +142,7 @@ public static partial class GuideAdmin
         var langs = await GuideChoices.LanguagesAsync(ctx, ct);
         var (lang, def, isDefault) = Language(ctx, langs);
         if (unit is null) (lang, isDefault) = (def, true);
+        var unitTexts = unit is null || langs.Count < 2 ? GuideTexts.None : await store.TextsAsync(null, ct);
         var req = ctx.Request;
         string? error = null;
         if (req.IsPost)
@@ -193,7 +194,7 @@ public static partial class GuideAdmin
             // the same cards as the default language's form, with only what is translated in them
             var translated = Ui.Form(
                 alert, Ui.Hidden("lang", lang),
-                LanguageTabs(ctx, langs, UnitUrl(unit.Id), lang, def),
+                LanguageTabs(ctx, langs, UnitUrl(unit.Id), lang, def, l => Untranslated(unitTexts, "unit", unit.Id, l, TextsOf(unit))),
                 Ui.Alert(ctx.T("guestguide.admin.translateHelp", GuideLanguages.Name(lang))),
                 Ui.Card(ctx.T("guestguide.admin.cardGeneral"),
                     Ui.Input("name", ctx.T("guestguide.field.name"), T("name")) with { MaxLength = 120, Placeholder = unit.Name },
@@ -220,7 +221,7 @@ public static partial class GuideAdmin
             : (houseIn.Length > 0 ? houseIn : "…") + " – " + (houseOut.Length > 0 ? houseOut : "…");
         var main = new UiNode?[]
         {
-            unit is null ? null : LanguageTabs(ctx, langs, UnitUrl(unit.Id), lang, def),
+            unit is null ? null : LanguageTabs(ctx, langs, UnitUrl(unit.Id), lang, def, l => Untranslated(unitTexts, "unit", unit.Id, l, TextsOf(unit))),
             Ui.Card(ctx.T("guestguide.admin.cardGeneral"),
                 Ui.Input("name", ctx.T("guestguide.field.name"), V("name", unit?.Name ?? "")) with { Required = true, MaxLength = 120, Placeholder = ctx.T("guestguide.field.namePlaceholder") },
                 Ui.Input("summary", ctx.T("guestguide.field.summary"), V("summary", unit?.Summary ?? "")) with { MaxLength = 300, Help = ctx.T("guestguide.field.summaryHelp") },
@@ -230,6 +231,7 @@ public static partial class GuideAdmin
                 Ui.Select("times_mode", ctx.T("guestguide.field.timesMode"), V("times_mode", unit is null ? GuideChoices.TimesHouse : GuideChoices.TimesMode(unit)),
                     Ui.Option(GuideChoices.TimesHouse, ctx.T("guestguide.times.house", houseTimes)), Ui.Option(GuideChoices.TimesOwn, ctx.T("guestguide.times.own")),
                     Ui.Option(GuideChoices.TimesNone, ctx.T("guestguide.times.none"))) with { Help = ctx.T("guestguide.field.timesModeHelp") },
+                Ui.Inline(HouseTimesButton(ctx)),
                 Ui.Grid(160,
                     GuideUi.When(Ui.Input("check_in", ctx.T("guestguide.field.checkIn"), V("check_in", unit?.CheckIn ?? "")) with { MaxLength = 40, Placeholder = "15:00" },
                         "times_mode", GuideChoices.TimesOwn),
@@ -311,13 +313,6 @@ public static partial class GuideAdmin
         var r = await GuideActions.SaveUnitAsync(ctx, unit.Id, Posted(ctx, GuideActions.UnitFieldNames, "wifi_qr", "active"), GuideView.DefaultLocale(ctx), ct);
         return r.Error;
     }
-
-    /// <summary>The text format's few rules, behind a button instead of a card on every editor (on a phone that card took a whole screen).</summary>
-    private static UiButton FormatButton(IPluginContext ctx) =>
-        Ui.Button(ctx.T("guestguide.unit.format"), "#", UiButtonKind.Ghost, "ti-typography") with { Opens = "gg-format" };
-
-    private static UiDialog FormatDialog(IPluginContext ctx) =>
-        Ui.Dialog("gg-format", ctx.T("guestguide.admin.formatTitle"), Ui.Text(ctx.T("guestguide.admin.formatHelp")));
 
     /// <summary>"booking:nada" → "Buchungen": the other plugin by its name.</summary>
     private static string SourcePlugin(IPluginContext ctx, string source)
@@ -470,7 +465,7 @@ public static partial class GuideAdmin
                 new UiNode?[] { table, several },
                 new UiNode?[]
                 {
-                    Ui.Card(ctx.T("guestguide.admin.guestUrl"), Ui.Text(GuidePrint.GuestBase(ctx, def)) with { Mono = true },
+                    Ui.Card(ctx.T("guestguide.admin.guestUrl"), GuestUrlWarning(ctx), Ui.Text(GuidePrint.GuestBase(ctx, def)) with { Mono = true },
                         Ui.Button(ctx.T("guestguide.admin.cardSettings"), Section + "/" + SettingsUrl(GuestGuidePlugin.GroupCards), UiButtonKind.Ghost, "ti-settings", small: true))
                 }),
             ctx.T("guestguide.admin.print"));

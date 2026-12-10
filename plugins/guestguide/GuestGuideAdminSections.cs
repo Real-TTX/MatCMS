@@ -193,7 +193,7 @@ public static partial class GuideAdmin
                 case SectionKind.Arrival:
                     cards.Add(Ui.Card(ctx.T("guestguide.admin.cardRoute"),
                         Ui.TextArea("address", ctx.T("guestguide.field.address"), D("address", ""), 2) with { Help = ctx.T("guestguide.field.houseAddressHelp") },
-                        MapModeField(ctx, V("map_mode", GuideChoices.MapMode(probe))),
+                        MapModeField(ctx, V("map_mode", GuideChoices.MapMode(probe))), Ui.Inline(MapServiceButton(ctx)),
                         GuideUi.When(Ui.Input("map_url", ctx.T("guestguide.field.mapUrl"), D("map_url", "")) with { Help = ctx.T("guestguide.field.mapUrlHelp") }, "map_mode", GuideChoices.MapOwn)));
                     break;
                 case SectionKind.Help:
@@ -472,7 +472,7 @@ public static partial class GuideAdmin
                     Ui.TextArea("text", ctx.T("guestguide.field.text"), V("text", entry?.Text ?? ""), 5)));
                 cards.Add(Ui.Card(ctx.T("guestguide.admin.cardRoute"),
                     Ui.Input("address", ctx.T("guestguide.field.address"), V("address", entry?.Address ?? "")) with { Help = ctx.T("guestguide.field.entryAddressHelp") },
-                    MapModeField(ctx, mapMode), MapUrl()));
+                    MapModeField(ctx, mapMode), Ui.Inline(MapServiceButton(ctx)), MapUrl()));
                 iconField = Icon(GuideIcons.Info, ctx.T("guestguide.admin.iconNone"));
                 break;
             case SectionKind.Closing:
@@ -492,7 +492,7 @@ public static partial class GuideAdmin
                     Ui.Image("image", ctx.T("guestguide.field.image"), V("image", entry?.Image ?? ""))));
                 cards.Add(Ui.Card(ctx.T("guestguide.admin.cardPlace"),
                     Ui.TextArea("address", ctx.T("guestguide.field.address"), V("address", entry?.Address ?? ""), 2),
-                    MapModeField(ctx, mapMode), MapUrl(),
+                    MapModeField(ctx, mapMode), Ui.Inline(MapServiceButton(ctx)), MapUrl(),
                     Ui.Input("distance", ctx.T("guestguide.field.distance"), V("distance", entry?.Distance ?? "")) with { MaxLength = 80, Placeholder = ctx.T("guestguide.field.distancePlaceholder") },
                     Ui.TextArea("hours", ctx.T("guestguide.field.hours"), V("hours", entry?.Hours ?? ""), 2) with { Placeholder = ctx.T("guestguide.field.hoursPlaceholder") }));
                 cards.Add(Ui.Card(ctx.T("guestguide.admin.cardContact"),

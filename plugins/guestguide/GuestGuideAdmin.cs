@@ -52,6 +52,13 @@ public static partial class GuideAdmin
     private static int Untranslated(GuideTexts texts, string kind, long id, string lang, IReadOnlyDictionary<string, string> filled) =>
         filled.Count(f => f.Value.Trim().Length > 0 && !texts.Has(kind, id, lang, f.Key));
 
+    /// <summary>A unit's texts that are translated (never the Wi-Fi name: it is the same in every language).</summary>
+    private static IReadOnlyDictionary<string, string> TextsOf(Unit u) => new Dictionary<string, string>
+    {
+        ["name"] = u.Name, ["summary"] = u.Summary, ["checkout_notes"] = u.CheckoutNotes, ["appliances"] = u.Appliances, ["access"] = u.Access,
+        ["ob_travel"] = u.ObTravel, ["ob_checkin"] = u.ObCheckin, ["ob_keys"] = u.ObKeys
+    };
+
     private static IReadOnlyDictionary<string, string> TextsOf(Section s) => new Dictionary<string, string> { ["title"] = s.Title, ["intro"] = s.Intro, ["body"] = s.Body };
 
     private static IReadOnlyDictionary<string, string> TextsOf(Entry e) => new Dictionary<string, string>
@@ -108,12 +115,20 @@ public static partial class GuideAdmin
         fromPost ? (ctx.Request.F("for") == "some" ? Ticked(ctx, units).Select(u => u.Id).ToList() : Array.Empty<long>()) : stored;
 
     /// <summary>The guide's little text format as a cheat sheet: what to type for a paragraph, a list, bold, a link, a call or an e-mail.</summary>
-    private static UiNode FormatHelp(IPluginContext ctx) => Ui.Card(ctx.T("guestguide.admin.formatTitle"), Ui.KeyValue(
+    private static UiNode FormatHelp(IPluginContext ctx) => Ui.Card(ctx.T("guestguide.admin.formatTitle"), FormatSheet(ctx));
+
+    /// <summary>The same cheat sheet behind a button (the unit editor, whose side column holds the QR card): <see cref="FormatButton"/> opens it.</summary>
+    private static UiDialog FormatDialog(IPluginContext ctx) => Ui.Dialog("gg-format", ctx.T("guestguide.admin.formatTitle"), FormatSheet(ctx));
+
+    private static UiButton FormatButton(IPluginContext ctx) =>
+        Ui.Button(ctx.T("guestguide.unit.format"), "#", UiButtonKind.Ghost, "ti-typography") with { Opens = "gg-format" };
+
+    private static UiNode FormatSheet(IPluginContext ctx) => Ui.KeyValue(
         (ctx.T("guestguide.fmt.paragraph"), ctx.T("guestguide.fmt.paragraphHow")),
         (ctx.T("guestguide.fmt.list"), ctx.T("guestguide.fmt.listHow")),
         (ctx.T("guestguide.fmt.bold"), ctx.T("guestguide.fmt.boldHow")),
         (ctx.T("guestguide.fmt.link"), ctx.T("guestguide.fmt.linkHow")),
-        (ctx.T("guestguide.fmt.callMail"), ctx.T("guestguide.fmt.callMailHow"))));
+        (ctx.T("guestguide.fmt.callMail"), ctx.T("guestguide.fmt.callMailHow")));
 
     /// <summary>A picture of the media library at a list's size (the stored small copy; the original on a host that has none).</summary>
     private static string Thumb(IPluginContext ctx, string url)

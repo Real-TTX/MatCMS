@@ -91,7 +91,7 @@ public static partial class GuideStrings
         ("guestguide.err.mapMissing", "„Eigener Link“ gewählt, aber kein gültiger https-Link eingetragen.", "\"Own link\" chosen, but no valid https link entered."),
         ("guestguide.err.noUnitChosen", "„Nur für ausgewählte“ gewählt, aber keine Unterkunft angehakt.", "\"Only the ones chosen\" chosen, but no unit ticked."),
 
-        ("guestguide.err.timesIgnored", "Diese Unterkunft zeigt nicht ihre eigenen Zeiten. Für eigene Zeiten bitte auch „Eigene Zeiten“ wählen (times_mode own).", "This unit does not show its own times. For own times please also choose \"Own times\" (times_mode own)."),
+        ("guestguide.err.timesIgnored", "Diese Unterkunft zeigt nicht ihre eigenen Zeiten. Für eigene Zeiten bitte auch „Eigene Zeiten“ wählen.", "This unit does not show its own times. For own times please also choose \"Own times\"."),
         ("guestguide.err.whatsappIgnored", "Die WhatsApp-Nummer gilt nur bei „Eigene WhatsApp-Nummer“. Bitte das mitwählen (host_whatsapp_mode own).", "The WhatsApp number applies only with \"Own WhatsApp number\". Please choose that too (host_whatsapp_mode own)."),
         ("guestguide.err.whatsappNumber", "Für WhatsApp braucht die Nummer die Ländervorwahl (+385 …) – oder „Kein WhatsApp“ wählen.", "For WhatsApp the number needs its country code (+385 …) – or choose \"No WhatsApp\"."),
         ("guestguide.err.mapIgnored", "Der Link gilt nur bei „Eigener Link“. Bitte das mitwählen (map_mode own).", "The link applies only with \"Own link\". Please choose that too (map_mode own)."),

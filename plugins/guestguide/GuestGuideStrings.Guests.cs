@@ -9,7 +9,6 @@ public static partial class GuideStrings
         ("guestguide.set.linkDaysHelp", "Danach öffnet ein persönlicher Gästelink nicht mehr und wird gelöscht (Name, Daten, Ankunftszeit). Standard 14 – genug für die Bewertung.",
             "After that a personal guest link no longer opens and is deleted (name, dates, arrival time). Default 14 – enough for a review."),
 
-        ("guestguide.admin.onboarding", "Onboarding (persönliche Gästelinks)", "Onboarding (personal guest links)"),
         ("guestguide.admin.guests", "Gästelinks", "Guest links"),
         ("guestguide.admin.newGuest", "Neuer Gästelink", "New guest link"),
         ("guestguide.admin.guestsHelp", "Gespeichert: Name, Unterkunft, Daten, Sprache, Ankunftszeit und wann der Gast den Link geöffnet hat. Gelöscht {0} Tage nach der Abreise.",

@@ -65,10 +65,10 @@ public static partial class GuideAdmin
             return PluginResult.Redirect(Section + "/languages", ctx.T("guestguide.admin.saved"));
         }
         var offered = await GuideChoices.LanguagesAsync(ctx, ct);
-        var boxes = site.Select(l => (UiNode)(Ui.Checkbox("lang_" + l, l.ToUpperInvariant() + (l == def ? " · " + ctx.T("guestguide.admin.defaultLang") : ""), offered.Contains(l))
+        var boxes = site.Select(l => (UiNode)(Ui.Checkbox("lang_" + l, GuideLanguages.Name(l) + (l == def ? " · " + ctx.T("guestguide.admin.defaultLang") : ""), offered.Contains(l))
             with { Disabled = l == def })).ToList();
         var form = Ui.Form(
-            new UiNode?[] { Ui.Muted(ctx.T("guestguide.admin.languagesHelp", def.ToUpperInvariant())) }
+            new UiNode?[] { Ui.Muted(ctx.T("guestguide.admin.languagesHelp", GuideLanguages.Name(def))) }
                 .Concat(site.Count < 2 ? new UiNode?[] { Ui.Empty(ctx.T("guestguide.admin.oneLanguageSite")) } : boxes)
                 .Append(site.Count < 2 ? null : Ui.FormActions(Ui.Submit(ctx.T("guestguide.admin.save"))))
                 .ToArray()) with { Action = Section + "/languages" };

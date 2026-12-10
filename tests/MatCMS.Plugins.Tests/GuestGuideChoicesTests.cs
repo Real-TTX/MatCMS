@@ -386,4 +386,28 @@ public class GuestGuideChoicesTests : IClassFixture<GuestGuideApp>
         Assert.Equal("travel", back["data"]!["steps"]![0]!["step"]!.GetValue<string>());
         Assert.True(back["data"]!["all"]!.GetValue<bool>());
     }
+
+    [Fact]
+    public async Task The_back_office_names_languages_instead_of_codes()
+    {
+        // our own table: the image runs with invariant globalization, where CultureInfo gives no names
+        Assert.Equal("Deutsch", GuideLanguages.Name("de", "de"));
+        Assert.Equal("German", GuideLanguages.Name("de", "en"));
+        Assert.Equal("Kroatisch", GuideLanguages.Name("hr", "de"));
+        Assert.Equal("Slovak", GuideLanguages.Name("sk", "en"));
+        Assert.Equal("Englisch", GuideLanguages.Name("en-GB", "de"));
+        Assert.Equal("XX", GuideLanguages.Name("xx", "de"));                                  // unknown: the code, in capitals
+        foreach (var l in new[] { "de", "en", "hr", "sk", "es", "it", "fr", "nl", "pl" })
+        {
+            Assert.NotEqual(l.ToUpperInvariant(), GuideLanguages.Name(l, "de"));
+            Assert.NotEqual(l.ToUpperInvariant(), GuideLanguages.Name(l, "en"));
+        }
+        // the page: the default language by name (the test admin reads English), tabs too
+        var unit = await NewUnitAsync("Sprachname");
+        var page = Decode(await _f.Admin.GetStringAsync("/admin/p/guestguide/translations"));
+        Assert.Contains("Texts in German", page);
+        var edit = Decode(await _f.Admin.GetStringAsync("/admin/p/guestguide/units/" + unit + "?lang=en"));
+        Assert.Contains("Translation into English", edit);
+        Assert.Contains(">English<", edit);
+    }
 }

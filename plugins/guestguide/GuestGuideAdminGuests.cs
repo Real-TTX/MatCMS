@@ -13,7 +13,7 @@ public static partial class GuideAdmin
     public static string GuestUrl(long id) => Section + "/guests/" + I(id);
 
     /// <summary>The back office's own language (dates of the guest list): the admin reads it in German or English.</summary>
-    private static string AdminLang => System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de" ? "de" : "en";
+    private static string AdminLang => GuideLanguages.AdminLang;
 
     public static async Task<PluginResult> GuestsAsync(IPluginContext ctx, CancellationToken ct)
     {
@@ -102,7 +102,7 @@ public static partial class GuideAdmin
             Ui.Input("arrival", ctx.T("guestguide.field.arrival"), V("arrival", guest is null ? "" : GuideGuests.DayText(guest.Arrival)), UiInputType.Date) with { Required = true },
             Ui.Input("departure", ctx.T("guestguide.field.departure"), V("departure", guest is null ? "" : GuideGuests.DayText(guest.Departure)), UiInputType.Date) with { Required = true },
             langs.Count > 1
-                ? (UiNode)(Ui.Select("locale", ctx.T("guestguide.field.guestLocale"), V("locale", guest?.Locale ?? def), langs.Select(l => Ui.Option(l, l.ToUpperInvariant())).ToArray())
+                ? (UiNode)(Ui.Select("locale", ctx.T("guestguide.field.guestLocale"), V("locale", guest?.Locale ?? def), langs.Select(l => Ui.Option(l, GuideLanguages.Name(l))).ToArray())
                     with { Help = ctx.T("guestguide.field.guestLocaleHelp") })
                 : Ui.Hidden("locale", def),
             Ui.FormActions(Ui.Submit(guest is null ? ctx.T("guestguide.admin.createGuest") : ctx.T("guestguide.admin.save"), name: "action", value: "save", icon: guest is null ? "ti-link" : null)));

@@ -62,7 +62,7 @@ public static partial class GuideAdmin
     private static UiNode? LanguageTabs(IPluginContext ctx, IReadOnlyList<string> langs, string baseUrl, string lang, string def)
     {
         if (langs.Count < 2) return null;
-        return Ui.Tabs(langs.Select(l => Ui.Tab(l.ToUpperInvariant() + (l == def ? " · " + ctx.T("guestguide.admin.defaultLang") : ""),
+        return Ui.Tabs(langs.Select(l => Ui.Tab(GuideLanguages.Name(l) + (l == def ? " · " + ctx.T("guestguide.admin.defaultLang") : ""),
             baseUrl + (l == def ? "" : "?lang=" + l), l == lang)).ToArray());
     }
 
@@ -240,7 +240,7 @@ public static partial class GuideAdmin
                 Ui.Columns(new UiNode?[]
                 {
                     LanguageTabs(ctx, langs, UnitUrl(unit.Id), lang, def),
-                    Ui.Alert(ctx.T("guestguide.admin.translateHelp", lang.ToUpperInvariant())),
+                    Ui.Alert(ctx.T("guestguide.admin.translateHelp", GuideLanguages.Name(lang))),
                     Ui.Card(ctx.T("guestguide.admin.cardGeneral"),
                         Ui.Input("name", ctx.T("guestguide.field.name"), T("name")) with { MaxLength = 120, Placeholder = unit.Name },
                         Ui.Input("summary", ctx.T("guestguide.field.summary"), T("summary")) with { MaxLength = 300, Placeholder = unit.Summary }),
@@ -408,7 +408,7 @@ public static partial class GuideAdmin
         var form = Ui.Form(
             Ui.Select("format", ctx.T("guestguide.admin.format"), GuidePrint.FormatCard,
                 Ui.Option(GuidePrint.FormatCard, ctx.T("guestguide.admin.cardA6")), Ui.Option(GuidePrint.FormatTent, ctx.T("guestguide.admin.cardTent"))),
-            langs.Count > 1 ? Ui.Select("lang", ctx.T("guestguide.admin.cardLang"), def, langs.Select(l => Ui.Option(l, l.ToUpperInvariant())).ToArray()) : Ui.Hidden("lang", def),
+            langs.Count > 1 ? Ui.Select("lang", ctx.T("guestguide.admin.cardLang"), def, langs.Select(l => Ui.Option(l, GuideLanguages.Name(l))).ToArray()) : Ui.Hidden("lang", def),
             Ui.Checkbox("en", ctx.T("guestguide.admin.cardEnglish"), false),
             Ui.FormActions(Ui.Submit(ctx.T("guestguide.admin.makePdf"), icon: "ti-file-type-pdf"))) with { Action = Section + "/print" };
         return PluginResult.Page(Ui.Columns(
@@ -619,7 +619,7 @@ public static partial class GuideAdmin
             alert, Ui.Hidden("lang", lang),
             Ui.Columns(new UiNode?[]
                 {
-                    Ui.Alert(ctx.T("guestguide.admin.translateHelp", lang.ToUpperInvariant())),
+                    Ui.Alert(ctx.T("guestguide.admin.translateHelp", GuideLanguages.Name(lang))),
                     Ui.Card(ctx.T("guestguide.admin.cardContent"),
                         Ui.Input("title", ctx.T("guestguide.field.title"), T("title")) with { MaxLength = 120, Placeholder = section.Title.Length > 0 ? section.Title : ctx.T("guestguide.admin.titleFollows") },
                         Ui.TextArea("intro", ctx.T("guestguide.field.intro"), T("intro"), 2) with { Placeholder = section.Intro },
@@ -704,7 +704,7 @@ public static partial class GuideAdmin
                 Ui.Columns(new UiNode?[]
                     {
                         LanguageTabs(ctx, langs, EntryUrl(entry.Id), lang, def),
-                        Ui.Alert(ctx.T("guestguide.admin.translateHelp", lang.ToUpperInvariant())),
+                        Ui.Alert(ctx.T("guestguide.admin.translateHelp", GuideLanguages.Name(lang))),
                         Ui.Card(ctx.T("guestguide.admin.cardEntry"),
                             Ui.Input("name", ctx.T("guestguide.kind." + kind + ".entryName"), T("name")) with { MaxLength = 160, Placeholder = entry.Name },
                             places ? Ui.Input("category", ctx.T("guestguide.field.category"), T("category")) with { Placeholder = entry.Category } : null,
@@ -803,7 +803,7 @@ public static partial class GuideAdmin
             var missing = others.Where(l => filled.Where(f => f.Value.Trim().Length > 0).Any(f => !texts.Has(kind, id, l, f.Key))).ToList();
             if (missing.Count == 0) return;
             rows.Add(Ui.RowFor(label, Ui.Link(label, url), Ui.Text(ctx.T("guestguide.admin.kind." + kind)) with { Inline = true },
-                Ui.Inline(missing.Select(l => (UiNode)Ui.Button(l.ToUpperInvariant(), url + "?lang=" + l, UiButtonKind.Ghost, "ti-language", small: true)).ToArray())));
+                Ui.Inline(missing.Select(l => (UiNode)Ui.Button(GuideLanguages.Name(l), url + "?lang=" + l, UiButtonKind.Ghost, "ti-language", small: true)).ToArray())));
         }
         foreach (var u in units)
             Check("unit", u.Id, u.Name, UnitUrl(u.Id), new Dictionary<string, string> { ["name"] = u.Name, ["summary"] = u.Summary, ["checkout_notes"] = u.CheckoutNotes, ["appliances"] = u.Appliances, ["access"] = u.Access, ["ob_travel"] = u.ObTravel, ["ob_checkin"] = u.ObCheckin, ["ob_keys"] = u.ObKeys });
@@ -816,7 +816,7 @@ public static partial class GuideAdmin
             });
         var table = Ui.Table(new[] { Ui.Column(ctx.T("guestguide.field.name")), Ui.Column(ctx.T("guestguide.field.kind")), Ui.Column(ctx.T("guestguide.admin.missingIn"), actions: true) },
             rows, searchPlaceholder: rows.Count > 10 ? ctx.T("guestguide.admin.search") : null, pageSize: 50, emptyText: ctx.T("guestguide.admin.allTranslated"));
-        return PluginResult.Page(Ui.Stack(Ui.PageHead(ctx.T("guestguide.admin.translationsHelp", def.ToUpperInvariant()), null), table), ctx.T("guestguide.admin.translations"));
+        return PluginResult.Page(Ui.Stack(Ui.PageHead(ctx.T("guestguide.admin.translationsHelp", GuideLanguages.Name(def)), null), table), ctx.T("guestguide.admin.translations"));
     }
 
     // ---- dashboard ------------------------------------------------------------------------------------------------------

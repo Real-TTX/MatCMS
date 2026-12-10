@@ -30,12 +30,34 @@ public static partial class GuideAdmin
         return (lang, def, lang == def);
     }
 
-    private static UiNode? LanguageTabs(IPluginContext ctx, IReadOnlyList<string> langs, string baseUrl, string lang, string def)
+    /// <summary>
+    /// The language tabs of an editor. A language with work left says how much (<paramref name="open"/>: the texts of the default language that have no
+    /// translation there yet — the translations page's rule), so the host sees where to go without opening every tab.
+    /// </summary>
+    private static UiNode? LanguageTabs(IPluginContext ctx, IReadOnlyList<string> langs, string baseUrl, string lang, string def, Func<string, int>? open = null)
     {
         if (langs.Count < 2) return null;
-        return Ui.Tabs(langs.Select(l => Ui.Tab(GuideLanguages.Name(l) + (l == def ? " · " + ctx.T("guestguide.admin.defaultLang") : ""),
-            baseUrl + (l == def ? "" : "?lang=" + l), l == lang)).ToArray());
+        return Ui.Tabs(langs.Select(l => Ui.Tab(TabLabel(ctx, l, def, open), baseUrl + (l == def ? "" : "?lang=" + l), l == lang)).ToArray());
     }
+
+    private static string TabLabel(IPluginContext ctx, string l, string def, Func<string, int>? open)
+    {
+        var name = GuideLanguages.Name(l);
+        if (l == def) return ctx.T("guestguide.sec.langDefault", name);
+        var n = open?.Invoke(l) ?? 0;
+        return n > 0 ? ctx.T("guestguide.sec.langOpen", name, I(n)) : name;
+    }
+
+    /// <summary>How many of the texts filled in the default language have no translation in <paramref name="lang"/> (as the translations page counts).</summary>
+    private static int Untranslated(GuideTexts texts, string kind, long id, string lang, IReadOnlyDictionary<string, string> filled) =>
+        filled.Count(f => f.Value.Trim().Length > 0 && !texts.Has(kind, id, lang, f.Key));
+
+    private static IReadOnlyDictionary<string, string> TextsOf(Section s) => new Dictionary<string, string> { ["title"] = s.Title, ["intro"] = s.Intro, ["body"] = s.Body };
+
+    private static IReadOnlyDictionary<string, string> TextsOf(Entry e) => new Dictionary<string, string>
+    {
+        ["name"] = e.Name, ["text"] = e.Text, ["category"] = e.Category, ["hours"] = e.Hours, ["distance"] = e.Distance, ["discount"] = e.Discount
+    };
 
     private static Dictionary<string, string> Posted(IPluginContext ctx, IEnumerable<string> names, params string[] checkboxes)
     {
@@ -54,19 +76,19 @@ public static partial class GuideAdmin
 
     /// <summary>
     /// "Gilt für": all units (stored as an empty list, as before) or only the ones ticked — an explicit choice instead of "no box ticked = all". Only
-    /// drawn when there is more than one unit.
+    /// drawn when there is more than one unit. The boxes show only while "only the ones chosen" is chosen; hidden, they post nothing, and "all" needs none.
     /// </summary>
-    private static UiNode[] UnitChoice(IPluginContext ctx, IReadOnlyList<Unit> units, IReadOnlyList<long> chosen, string help)
+    private static UiNode[] UnitChoice(IPluginContext ctx, IReadOnlyList<Unit> units, IReadOnlyList<long> chosen)
     {
         if (units.Count < 2) return Array.Empty<UiNode>();
         return new UiNode[]
         {
             Ui.Select("for", ctx.T("guestguide.admin.forUnits"), chosen.Count == 0 ? "all" : "some",
                 Ui.Option("all", ctx.T("guestguide.admin.forAll")), Ui.Option("some", ctx.T("guestguide.admin.forSome"))),
-            new UiCheckList("units", ctx.T("guestguide.admin.chosenUnits"))
+            GuideUi.When(new UiCheckList("units", ctx.T("guestguide.admin.chosenUnits"))
             {
-                Options = units.Select(u => Ui.Option(I(u.Id), u.Name)).ToList(), Checked = chosen.Select(I).ToList(), Help = help
-            }
+                Options = units.Select(u => Ui.Option(I(u.Id), u.Name)).ToList(), Checked = chosen.Select(I).ToList()
+            }, "for", "some")
         };
     }
 
@@ -85,5 +107,17 @@ public static partial class GuideAdmin
     private static IReadOnlyList<long> ShownUnits(IPluginContext ctx, IReadOnlyList<Unit> units, bool fromPost, IReadOnlyList<long> stored) =>
         fromPost ? (ctx.Request.F("for") == "some" ? Ticked(ctx, units).Select(u => u.Id).ToList() : Array.Empty<long>()) : stored;
 
-    private static UiNode FormatHelp(IPluginContext ctx) => Ui.Card(ctx.T("guestguide.admin.formatTitle"), Ui.Muted(ctx.T("guestguide.admin.formatHelp")));
+    /// <summary>The guide's little text format as a cheat sheet: what to type for a paragraph, a list, bold, a link, a call or an e-mail.</summary>
+    private static UiNode FormatHelp(IPluginContext ctx) => Ui.Card(ctx.T("guestguide.admin.formatTitle"), Ui.KeyValue(
+        (ctx.T("guestguide.fmt.paragraph"), ctx.T("guestguide.fmt.paragraphHow")),
+        (ctx.T("guestguide.fmt.list"), ctx.T("guestguide.fmt.listHow")),
+        (ctx.T("guestguide.fmt.bold"), ctx.T("guestguide.fmt.boldHow")),
+        (ctx.T("guestguide.fmt.link"), ctx.T("guestguide.fmt.linkHow")),
+        (ctx.T("guestguide.fmt.callMail"), ctx.T("guestguide.fmt.callMailHow"))));
+
+    /// <summary>A picture of the media library at a list's size (the stored small copy; the original on a host that has none).</summary>
+    private static string Thumb(IPluginContext ctx, string url)
+    {
+        try { return ctx.Site.ImageUrl(url, 320); } catch (Exception) { return url; }
+    }
 }

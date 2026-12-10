@@ -300,6 +300,28 @@ public static class GuideActions
         var j = i + by;
         if (i < 0 || j < 0 || j >= rows.Count) return;
         (rows[i], rows[j]) = (rows[j], rows[i]);
+        await RenumberAsync(table, rows, ct);
+    }
+
+    /// <summary>
+    /// Moves a row to the top of its siblings (<paramref name="afterId"/> 0) or right after the sibling <paramref name="afterId"/> — one save puts it anywhere,
+    /// where the arrows took a page load per place. A sibling that is not there (deleted meanwhile) leaves the order as it is.
+    /// </summary>
+    public static async Task MoveToAsync(IDataTable table, DataQuery siblings, long id, long afterId, CancellationToken ct)
+    {
+        var rows = (await table.QueryAsync(siblings, ct)).OrderBy(r => r.Int("sort")).ThenBy(r => r.Id).ToList();
+        var i = rows.FindIndex(r => r.Id == id);
+        if (i < 0 || afterId == id) return;
+        var row = rows[i];
+        rows.RemoveAt(i);
+        var at = afterId == 0 ? 0 : rows.FindIndex(r => r.Id == afterId) + 1;
+        if (at <= 0 && afterId != 0) return;
+        rows.Insert(at, row);
+        await RenumberAsync(table, rows, ct);
+    }
+
+    private static async Task RenumberAsync(IDataTable table, IReadOnlyList<DataRow> rows, CancellationToken ct)
+    {
         for (var k = 0; k < rows.Count; k++)
             if (rows[k].Int("sort") != (k + 1) * 10) await table.UpdateAsync(rows[k].Id, new Dictionary<string, object?> { ["sort"] = (long)((k + 1) * 10) }, ct);
     }

@@ -236,6 +236,39 @@
         renumber();
     });
 
+    // ---- Conditional fields (UiField.ShowWhen): a field shows only while another field of its form has one of the values. A hidden field is
+    // disabled too, so its value is not posted (the server keeps what it stored). Only fields THIS script disabled are enabled again. ----
+    function showWhenValue(form, name) {
+        var els = form ? form.elements[name] : null;
+        if (!els) return "";
+        var list = els.length !== undefined && !els.tagName ? Array.prototype.slice.call(els) : [els];
+        for (var i = 0; i < list.length; i++) {
+            var el = list[i];
+            if (el.disabled) continue;
+            if (el.type === "checkbox" || el.type === "radio") { if (el.checked) return el.value || "true"; continue; }
+            return el.value || "";
+        }
+        return "";
+    }
+    function showWhenApply() {
+        // in document order: a field that hides a controller of a later field is decided first
+        each("[data-ui-show-field]", function (wrap) {
+            var form = wrap.closest("form");
+            var values = (wrap.getAttribute("data-ui-show-values") || "").split("|");
+            var on = values.indexOf(showWhenValue(form, wrap.getAttribute("data-ui-show-field"))) >= 0;
+            wrap.style.display = on ? "" : "none";
+            Array.prototype.forEach.call(wrap.querySelectorAll("input,select,textarea,button"), function (el) {
+                if (!on && !el.disabled) { el.disabled = true; el.setAttribute("data-ui-show-off", ""); }
+                else if (on && el.hasAttribute("data-ui-show-off")) { el.disabled = false; el.removeAttribute("data-ui-show-off"); }
+            });
+        });
+    }
+    if (document.querySelector("[data-ui-show-field]")) {
+        document.addEventListener("change", showWhenApply);
+        document.addEventListener("input", showWhenApply);
+        showWhenApply();
+    }
+
     // ---- Lookup (MatUi's select from a source, drawn by UiRenderer): AutoSubmit sends the row's own form as soon as a choice is made ----
     document.addEventListener("change", function (e) {
         var t = e.target;

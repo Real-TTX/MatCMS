@@ -32,6 +32,22 @@ public class UiRendererTests
     }
 
     [Fact]
+    public void A_field_can_show_only_while_another_field_has_a_value()
+    {
+        var html = Admin(Ui.Form(
+            Ui.Select("mode", "Modus", "phone", Ui.Option("phone", "wie Telefon"), Ui.Option("own", "eigene")),
+            Ui.Input("number", "Nummer", "+385") with { ShowWhen = new UiShowWhen("mode", new[] { "own", "x\"<y" }) },
+            Ui.Checkbox("on", "An") with { ShowWhen = new UiShowWhen("mode", new[] { "own" }) }));
+        // the wrapper names the controlling field and the values (encoded); the field itself is rendered as always, so without the script it simply shows
+        Assert.Contains("<div class=\"field\" data-ui-show-field=\"mode\" data-ui-show-values=\"own|x&quot;&lt;y\">", html);
+        Assert.Contains("name=\"number\"", html);
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(html, "data-ui-show-field=").Count);
+        // a field without a condition is drawn exactly as before
+        Assert.Contains("<div class=\"field\"><label for=\"f-mode\">", html);
+        Assert.Contains("data-ui-show-field=\"mode\"", Public(Ui.Input("n", "N") with { ShowWhen = new UiShowWhen("mode", new[] { "own" }) }));
+    }
+
+    [Fact]
     public void A_sized_picture_is_a_square_even_where_the_page_says_img_height_auto()
     {
         // site.css has img { height: auto }, which beats the height ATTRIBUTE — only a style keeps the promised square

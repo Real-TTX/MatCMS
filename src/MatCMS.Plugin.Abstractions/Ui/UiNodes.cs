@@ -292,7 +292,19 @@ public abstract record UiField(string Name, string Label) : UiNode
     public bool Disabled { get; init; }
     /// <summary>An id for scripts and for the label; generated from the name when empty.</summary>
     public string? Id { get; init; }
+    /// <summary>
+    /// Shown only while another field of the same form has one of the given values (API 2.5) — "own number" only after "own" is chosen. A hidden
+    /// field is also DISABLED, so it posts nothing: the server keeps what it stored and must not read a missing value as "cleared". Without the
+    /// browser's script (or on an older host) every field shows, so the server must accept both.
+    /// </summary>
+    public UiShowWhen? ShowWhen { get; init; }
 }
+
+/// <summary>
+/// The condition of <see cref="UiField.ShowWhen"/>: the field named <paramref name="Field"/> (a select's value, a checkbox's "true" when ticked and "" when
+/// not, a text's value) has one of <paramref name="Values"/>. A controlling field that is itself hidden counts as "". A value may not contain "|".
+/// </summary>
+public sealed record UiShowWhen(string Field, IReadOnlyList<string> Values);
 
 /// <summary>A single-line input.</summary>
 /// <param name="Name">Field name.</param>

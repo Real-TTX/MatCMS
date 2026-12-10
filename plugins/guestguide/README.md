@@ -46,6 +46,24 @@ In der deutschen Oberfläche heißt es „Gästemappe“. Entwurf und Entscheidu
 - **Name des Gastgebers** im Abschnitt Hilfe & Notfall (`host_name`): Schnellleiste „Ihr Kontakt · Andrea“, Knöpfe „Andrea anrufen“, „Nachricht an Andrea“.
 - Der Karten-Link eines Ortes ohne eigenen Link sucht nach **Name + Adresse** (Google öffnet das Lokal selbst, mit Bewertungen).
 
+**Neu in 0.4 — persönliche Gästelinks mit Onboarding** (`docs/guestguide-plugin.md` §18)
+
+- **`/guide/g/{token}`** begrüßt den Gast („Willkommen, Anna!“) mit Unterkunft, Anreise–Abreise und Countdown und führt in Schritten durch die
+  Ankunft: Anreise (Text `ob_travel`, Adresse mit Route und die Punkte aus „Ankommen“ wie Parken, Check-in-Zeit), Ankunftszeit mitteilen (Formular, im Backoffice sichtbar),
+  Check-in (Text `ob_checkin`; bei Direktbuchungen der Online-Check-in des Buchungs-Plugins), Schlüsselübergabe (Ort/Zeit `ob_keys`, der Code aus
+  „Zugang“), Vor Ort (WLAN, Hausregeln, die ganze Mappe), Abreise (Check-out, Hinweise, Bewerten/Wieder buchen). Ein leerer Schritt erscheint nicht;
+  die drei neuen Texte je Unterkunft sind übersetzbar.
+- **Geheimes erst ab dem Vortag der Anreise bis zum Abreisetag** (WLAN-Passwort, Zugang); in diesem Fenster hinterlässt der Besuch ein Cookie, mit
+  dem auch die normalen Seiten der Unterkunft es zeigen.
+- **Token nur als Hash** (192 Bit, SHA-256); falsche Links zählen wie falsche Kartenschlüssel (10 je Adresse und Stunde).
+- **Backoffice → Gästelinks**: anlegen (Vorname, Unterkunft, Anreise/Abreise, Sprache) — der Link wird EINMAL gezeigt: kopieren, per WhatsApp
+  (`wa.me`-Text in der Sprache des Gastes), QR-Code; Liste mit Ankunftszeit, Sperren, Neu erzeugen (der alte gilt dann nicht mehr), Löschen.
+- **Direktbuchungen automatisch** (Buchungen 0.19): Gastseite „Gästemappe öffnen“ und Platzhalter `{{gaestemappe}}` in Check-in- und Zugangs-Mail über
+  das Ereignis `lodging.guide_link`; der Check-in-Schritt fragt `lodging.checkin`. Ohne Buchungs-Plugin läuft alles von Hand.
+- **Datenschutz**: gespeichert werden nur Vorname, Unterkunft, Daten, Sprache, Ankunftszeit; Einstellung `linkDays` (Standard 14): so viele Tage nach
+  der Abreise öffnet der Link nicht mehr, ein täglicher Job löscht ihn mit seinen Tokens. Kein Mitgliedskonto beteiligt.
+- Operationen `guest.list/read/create/update/revoke` (alle PersonalData; der Link nur in der Antwort von `guest.create`).
+
 **Operationen (KI/MCP)** (`GuestGuideOps.cs`, Aufruf als `guestguide.<name>`): `unit.list/read/create/update/delete/import`, `unit.secrets` und
 `unit.set_secrets` (PersonalData — WLAN-Passwort und Zugang gehen nie an das Modell des Assistenten), `section.list/read/create/update/move/delete`,
 `entry.list/read/create/update/delete`; intern `*.remove`, `*.restore`, `unit.restore_secrets`, `section.order`. Mit `locale` werden Texte als Übersetzung geschrieben.

@@ -14,7 +14,7 @@ public sealed class GuideStore
     /// <summary>The fields that have a translation, per kind of row. Everything else (addresses, phone numbers, links, Wi-Fi) is the same in every language.</summary>
     public static readonly IReadOnlyDictionary<string, string[]> Translatable = new Dictionary<string, string[]>
     {
-        ["unit"] = new[] { "name", "summary", "access", "checkout_notes", "appliances" },
+        ["unit"] = new[] { "name", "summary", "access", "checkout_notes", "appliances", "ob_travel", "ob_checkin", "ob_keys" },
         ["section"] = new[] { "title", "intro", "body" },
         ["entry"] = new[] { "name", "text", "category", "hours", "distance", "discount" }
     };
@@ -32,7 +32,7 @@ public sealed class GuideStore
         b.Table(TUnits, t => t.Text("slug", required: true, def: "").Text("name", required: true, def: "").Text("summary").Text("image")
             .Text("wifi_name").Text("wifi_pass").Text("access").Text("check_in").Text("check_out").Text("checkout_notes").Text("appliances")
             .Text("secret_mode").Text("qr_key").Bool("wifi_qr", def: "1").Text("source").Int("sort", def: "0").Bool("active", def: "1")
-            .UniqueIndex("slug"));
+            .Text("ob_travel").Text("ob_checkin").Text("ob_keys").UniqueIndex("slug"));
         b.Table(TSections, t => t.Text("kind", required: true, def: "text").Text("slug", required: true, def: "").Text("title").Text("intro").Text("body").Text("icon")
             .Json("data").Text("units").Int("sort", def: "0").Bool("active", def: "1").UniqueIndex("slug"));
         b.Table(TEntries, t => t.Int("section_id", required: true, def: "0").Text("name").Text("text").Text("category").Text("icon").Text("image")
@@ -46,7 +46,8 @@ public sealed class GuideStore
 
     public static Unit UnitOf(DataRow r) => new(r.Id, r.Text("slug"), r.Text("name"), r.Text("summary"), r.Text("image"), r.Text("wifi_name"), r.Text("wifi_pass"),
         r.Text("access"), r.Text("check_in"), r.Text("check_out"), r.Text("checkout_notes"), r.Text("appliances"), r.Text("secret_mode") == "open" ? "open" : "key",
-        r.Text("qr_key"), r.IsNull("wifi_qr") || r.Bool("wifi_qr"), r.Text("source"), r.Int("sort"), r.IsNull("active") || r.Bool("active"));
+        r.Text("qr_key"), r.IsNull("wifi_qr") || r.Bool("wifi_qr"), r.Text("source"), r.Int("sort"), r.IsNull("active") || r.Bool("active"),
+        r.Text("ob_travel"), r.Text("ob_checkin"), r.Text("ob_keys"));
 
     public static Section SectionOf(DataRow r) => new(r.Id, SectionKind.IsKnown(r.Text("kind")) ? r.Text("kind") : SectionKind.Text, r.Text("slug"), r.Text("title"),
         r.Text("intro"), r.Text("body"), r.Text("icon"), r.Json("data") as JsonObject ?? new JsonObject(), Ids(r.Text("units")), r.Int("sort"), r.IsNull("active") || r.Bool("active"));
@@ -135,7 +136,7 @@ public sealed class GuideStore
     // ---- slugs --------------------------------------------------------------------------------------------------------
 
     /// <summary>Unit addresses that are taken by the guide itself (<c>/guide/info/…</c>, the QR picture).</summary>
-    public static readonly string[] ReservedUnitSlugs = { "info", "qr", "assets", "print" };
+    public static readonly string[] ReservedUnitSlugs = { "info", "qr", "assets", "print", GuideGuests.Segment };
 
     /// <summary>A free slug for a unit or section: the wanted one, else with -2, -3 … (never one of the reserved).</summary>
     public async Task<string> FreeSlugAsync(IDataTable table, string wanted, long exceptId, bool unit, CancellationToken ct = default)
@@ -182,7 +183,8 @@ public sealed class GuideTexts
     {
         Name = Get("unit", u.Id, locale, "name", u.Name), Summary = Get("unit", u.Id, locale, "summary", u.Summary),
         Access = Get("unit", u.Id, locale, "access", u.Access), CheckoutNotes = Get("unit", u.Id, locale, "checkout_notes", u.CheckoutNotes),
-        Appliances = Get("unit", u.Id, locale, "appliances", u.Appliances)
+        Appliances = Get("unit", u.Id, locale, "appliances", u.Appliances), ObTravel = Get("unit", u.Id, locale, "ob_travel", u.ObTravel),
+        ObCheckin = Get("unit", u.Id, locale, "ob_checkin", u.ObCheckin), ObKeys = Get("unit", u.Id, locale, "ob_keys", u.ObKeys)
     };
 
     public Section For(Section s, string locale) => s with

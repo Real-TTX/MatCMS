@@ -17,7 +17,9 @@ public static class GuideActions
     {
         ["name"] = (K.Line, 120), ["slug"] = (K.Slug, 60), ["summary"] = (K.Line, 300), ["image"] = (K.Image, 500), ["wifi_name"] = (K.Line, 100),
         ["wifi_pass"] = (K.Line, 100), ["access"] = (K.Text, 2000), ["check_in"] = (K.Line, 40), ["check_out"] = (K.Line, 40),
-        ["checkout_notes"] = (K.Text, 3000), ["appliances"] = (K.Text, 6000), ["secret_mode"] = (K.Line, 10), ["wifi_qr"] = (K.Bool, 0), ["active"] = (K.Bool, 0)
+        ["checkout_notes"] = (K.Text, 3000), ["appliances"] = (K.Text, 6000), ["secret_mode"] = (K.Line, 10), ["wifi_qr"] = (K.Bool, 0), ["active"] = (K.Bool, 0),
+        // the onboarding of a personal link (§18): how to get here, what the check-in asks, where and when the keys are handed over — none of them secret
+        ["ob_travel"] = (K.Text, 3000), ["ob_checkin"] = (K.Text, 2000), ["ob_keys"] = (K.Text, 2000)
     };
 
     /// <summary>The unit's secrets: never in an answer or an undo of an operation that is not marked as personal data.</summary>

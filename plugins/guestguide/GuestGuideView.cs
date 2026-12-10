@@ -13,6 +13,11 @@ public sealed class GuideView
     public required IReadOnlyList<Section> Sections { get; init; }
     public required IReadOnlyList<Entry> Entries { get; init; }
     public required string Locale { get; init; }
+    /// <summary>
+    /// The guest of a personal link (its cookie) whose secret window is open today — from the day before arrival to the day of departure. Their unit's
+    /// Wi-Fi and way in show on every page of the guide then, as with the card's key.
+    /// </summary>
+    public GuestLink? Guest { get; init; }
 
     public static async Task<GuideView> LoadAsync(IPluginContext ctx, CancellationToken ct)
     {
@@ -25,8 +30,19 @@ public sealed class GuideView
             Locale = locale,
             Units = (await store.UnitsAsync(ct)).Where(u => u.Active).Select(u => texts.For(u, locale)).ToList(),
             Sections = (await store.SectionsAsync(ct)).Where(s => s.Active).Select(s => texts.For(s, locale)).ToList(),
-            Entries = (await store.AllEntriesAsync(ct)).Where(e => e.Active).Select(e => texts.For(e, locale)).ToList()
+            Entries = (await store.AllEntriesAsync(ct)).Where(e => e.Active).Select(e => texts.For(e, locale)).ToList(),
+            Guest = await GuestAsync(ctx, ct)
         };
+    }
+
+    private static async Task<GuestLink?> GuestAsync(IPluginContext ctx, CancellationToken ct)
+    {
+        var token = ctx.Request.Cookie(GuideGuests.Cookie);
+        if (!GuideGuests.LooksLikeToken(token) || GuideAccess.Blocked(ctx)) return null;
+        var g = await GuideGuests.FindAsync(ctx.Data, token, ct);
+        var today = GuideGuests.Today;
+        if (g is null || !GuideGuests.Valid(g, today, GuideGuests.Days(ctx)) || !GuideGuests.SecretsOpen(g, today)) return null;
+        return await GuideGuests.FollowStayAsync(ctx, g, ct) is { } current && GuideGuests.SecretsOpen(current, today) ? current : null;
     }
 
     public static string DefaultLocale(IPluginContext ctx)
@@ -76,7 +92,7 @@ public static class GuideAccess
     private static readonly ConcurrentDictionary<string, (int Count, DateTime Since)> Wrong = new();
     public const int MaxWrongPerHour = 10;
 
-    public static bool Unlocked(IPluginContext ctx, Unit u) => u.Open || !u.HasSecrets || ctx.User.IsAdmin || HasKey(ctx, u);
+    public static bool Unlocked(IPluginContext ctx, Unit u, GuestLink? guest = null) => u.Open || !u.HasSecrets || ctx.User.IsAdmin || HasKey(ctx, u) || guest?.UnitId == u.Id;
 
     /// <summary>The guest came with this unit's card (a cookie with the fingerprint of its CURRENT key).</summary>
     public static bool HasKey(IPluginContext ctx, Unit u) => u.QrKey.Length > 0 && SameText(ctx.Request.Cookie(CookieName(u)), Fingerprint(u.Id, u.QrKey));
@@ -89,22 +105,30 @@ public static class GuideAccess
     /// May this visitor open the unit's pages? Always with "all"; with "own" only with its card (or for a unit set to "everybody with the address", or for
     /// the admin). Not a secret like the Wi-Fi — the other apartments' pages are simply not the guest's business, and a guest finds their own at once.
     /// </summary>
-    public static bool MaySee(IPluginContext ctx, Unit u) => !OwnOnly(ctx) || u.Open || ctx.User.IsAdmin || HasKey(ctx, u);
+    public static bool MaySee(IPluginContext ctx, Unit u, GuestLink? guest = null) => !OwnOnly(ctx) || u.Open || ctx.User.IsAdmin || HasKey(ctx, u) || guest?.UnitId == u.Id;
 
     /// <summary>The answer to a request that carries <c>?k=</c>: always a redirect to the address without it; with the right key it sets the cookie.</summary>
     public static PluginResult Take(IPluginContext ctx, Unit u, string cleanPath)
     {
         var key = ctx.Request.Q("k").Trim();
-        var ip = ctx.Request.ClientIp;
-        var now = DateTime.UtcNow;
-        var blocked = Wrong.TryGetValue(ip, out var w) && w.Since > now.AddHours(-1) && w.Count >= MaxWrongPerHour;
+        var blocked = Blocked(ctx);
         var right = !blocked && u.QrKey.Length > 0 && key.Length > 0 && SameText(key, u.QrKey);
         var result = PluginResult.Redirect(cleanPath).WithHeader("Referrer-Policy", "no-referrer").WithHeader("Cache-Control", "no-store");
         if (right) return result.WithCookie(CookieName(u), Fingerprint(u.Id, u.QrKey), CookieAge);
-        if (!blocked && key.Length > 0)
-            Wrong.AddOrUpdate(ip, _ => (1, now), (_, old) => old.Since > now.AddHours(-1) ? (old.Count + 1, old.Since) : (1, now));
-        if (Wrong.Count > 10000) foreach (var k in Wrong.Where(x => x.Value.Since < now.AddHours(-1)).Select(x => x.Key).ToList()) Wrong.TryRemove(k, out _);
+        if (!blocked && key.Length > 0) CountWrong(ctx);
         return result;
+    }
+
+    /// <summary>This address tried too many wrong keys or links in the last hour: nothing it sends is accepted now, not even a right one.</summary>
+    public static bool Blocked(IPluginContext ctx) =>
+        Wrong.TryGetValue(ctx.Request.ClientIp, out var w) && w.Since > DateTime.UtcNow.AddHours(-1) && w.Count >= MaxWrongPerHour;
+
+    /// <summary>One more wrong card key or personal link from this address (both count together — guessing one or the other is the same game).</summary>
+    public static void CountWrong(IPluginContext ctx)
+    {
+        var now = DateTime.UtcNow;
+        Wrong.AddOrUpdate(ctx.Request.ClientIp, _ => (1, now), (_, old) => old.Since > now.AddHours(-1) ? (old.Count + 1, old.Since) : (1, now));
+        if (Wrong.Count > 10000) foreach (var k in Wrong.Where(x => x.Value.Since < now.AddHours(-1)).Select(x => x.Key).ToList()) Wrong.TryRemove(k, out _);
     }
 
     /// <summary>For tests: forget the wrong keys counted so far.</summary>

@@ -6,7 +6,7 @@ namespace MatCMS.Plugin.GuestGuide;
 /// too: a guest on <c>/hr/guide</c> reads the owner's Croatian texts and should not read "WLAN kopieren" next to them. A language without its own table
 /// falls back to the site's default, then English (the host's rule).
 /// </summary>
-public static class GuideStrings
+public static partial class GuideStrings
 {
     public static void Register(IPluginBuilder b)
     {
@@ -30,7 +30,11 @@ public static class GuideStrings
         return Lookup.TryGetValue(key, out var en) ? en.En : key;
     }
 
-    public static readonly (string Key, string De, string En)[] All =
+    /// <summary>Every row: the guide's own and the guest links' (<see cref="GuestRows"/>, <see cref="GuestPublicRows"/>). A property — the parts live in two files.</summary>
+    public static (string Key, string De, string En)[] All => _all ??= BaseRows.Concat(GuestRows).Concat(GuestPublicRows).ToArray();
+    private static (string Key, string De, string En)[]? _all;
+
+    private static readonly (string Key, string De, string En)[] BaseRows =
     [
         ("guestguide.nav", "Gästemappe", "Guest Guide"),
         ("guestguide.tile", "Unterkünfte in der Gästemappe", "Units in the guest guide"),
@@ -468,6 +472,9 @@ public static class GuideStrings
         }
     };
 
-    private static readonly Dictionary<string, Dictionary<string, string>> PublicTables = PublicTexts.ToDictionary(
-        kv => kv.Key, kv => PublicKeys.Select((k, i) => (k, i)).Where(x => x.i < kv.Value.Length).ToDictionary(x => x.k, x => kv.Value[x.i]));
+    private static Dictionary<string, Dictionary<string, string>>? _publicTables;
+    private static Dictionary<string, Dictionary<string, string>> PublicTables => _publicTables ??= PublicTexts.ToDictionary(
+        kv => kv.Key, kv => PublicKeys.Select((k, i) => (k, i)).Where(x => x.i < kv.Value.Length).Select(x => (Key: x.k, Value: kv.Value[x.i]))
+            .Concat(GuestPublic.TryGetValue(kv.Key, out var g) ? g.Select(p => (Key: p.Key, Value: p.Value)) : Enumerable.Empty<(string Key, string Value)>())
+            .ToDictionary(x => x.Key, x => x.Value));
 }

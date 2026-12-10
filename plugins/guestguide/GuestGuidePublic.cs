@@ -10,7 +10,7 @@ namespace MatCMS.Plugin.GuestGuide;
 /// Every link is local (<c>/guide/…</c> behind the language prefix) — on a domain of its own (<c>guide.villa.eu | /guide</c>) the host rewrites them.
 /// Never in a search engine: <c>noindex</c> as meta and header, no sitemap, no site search.
 /// </summary>
-public static class GuidePublic
+public static partial class GuidePublic
 {
     public const string Root = "/guide";
     public const string NoUnit = "info";
@@ -24,6 +24,9 @@ public static class GuidePublic
         b.Route(Root, HomeAsync, options);
         b.Route(Root + "/{unit}", UnitAsync, options);
         b.Route(Root + "/{unit}/{section}", SectionAsync, options);
+        // the personal links: two literal segments win over /{unit}/{section} ("g" is a reserved unit address); POST = the arrival time, behind antiforgery
+        b.Route(Root + "/" + GuideGuests.Segment + "/{token}", GuestAsync, new PublicRouteOptions { Methods = PluginMethod.Get | PluginMethod.Post, Antiforgery = true, PostsPerMinute = 10 });
+        b.Route(Root + "/" + GuideGuests.Segment + "/{token}/checkin", GuestCheckinAsync, options);
 
         b.TemplatePart(new TemplatePartSpec("home", "guestguide.part.home", HomePart)
         {
@@ -78,7 +81,7 @@ public static class GuidePublic
     {
         var view = await GuideView.LoadAsync(ctx, ct);
         // "only their own": the units this visitor may open — one (the card they scanned) is where /guide leads them
-        var mine = view.Units.Where(u => GuideAccess.MaySee(ctx, u)).ToList();
+        var mine = view.Units.Where(u => GuideAccess.MaySee(ctx, u, view.Guest)).ToList();
         if (GuideAccess.OwnOnly(ctx) && view.Units.Count > 1 && mine.Count == 1 && !ctx.User.IsAdmin) return PluginResult.Redirect(Url(ctx, mine[0].Slug));
         // "show all": the guest chose (or scanned) a unit before — /guide opens it again; "?choose=1" is the way back to the choice
         if (!GuideAccess.OwnOnly(ctx) && view.Units.Count > 1 && ctx.Request.Q("choose") != "1"
@@ -95,7 +98,7 @@ public static class GuidePublic
         var unit = view.Units.FirstOrDefault(u => u.Slug == slug);
         if (unit is null) return PluginResult.NotFound();
         if (ctx.Request.Query.ContainsKey("k")) return GuideAccess.Take(ctx, unit, Url(ctx, unit.Slug));
-        if (!GuideAccess.MaySee(ctx, unit)) return PluginResult.Redirect(Url(ctx));            // "only their own": the house page says to scan the card
+        if (!GuideAccess.MaySee(ctx, unit, view.Guest)) return PluginResult.Redirect(Url(ctx));            // "only their own": the house page says to scan the card
         var page = await DrawHomeAsync(ctx, view, unit, false, ct);
         // remembered (not a secret — the name of a unit), so the next /guide opens it at once
         return view.Units.Count > 1 ? page.WithCookie(LastCookie, unit.Slug, GuideAccess.CookieAge) : page;
@@ -107,12 +110,12 @@ public static class GuidePublic
         var slug = ctx.Request.R("unit");
         Unit? unit = null;
         if (slug != NoUnit && (unit = view.Units.FirstOrDefault(u => u.Slug == slug)) is null) return PluginResult.NotFound();
-        if (unit is not null && !GuideAccess.MaySee(ctx, unit)) return PluginResult.Redirect(Url(ctx));
-        if (unit is null && view.Units.Count == 1 && GuideAccess.MaySee(ctx, view.Units[0])) unit = view.Units[0];
+        if (unit is not null && !GuideAccess.MaySee(ctx, unit, view.Guest)) return PluginResult.Redirect(Url(ctx));
+        if (unit is null && view.Units.Count == 1 && GuideAccess.MaySee(ctx, view.Units[0], view.Guest)) unit = view.Units[0];
         var section = view.Sections.FirstOrDefault(s => s.Slug == ctx.Request.R("section"));
         if (section is null || !(unit is null ? section.Units.Count == 0 : section.AppliesTo(unit.Id)) || !view.HasContent(section, unit)) return PluginResult.NotFound();
 
-        var unlocked = unit is not null && GuideAccess.Unlocked(ctx, unit);
+        var unlocked = unit is not null && GuideAccess.Unlocked(ctx, unit, view.Guest);
         var back = unit is null || view.Units.Count == 1 ? Url(ctx) : Url(ctx, unit.Slug);
         var title = TitleOf(ctx, section);
         var content = SectionContent(ctx, view, section, unit, unlocked);
@@ -132,7 +135,7 @@ public static class GuidePublic
     {
         listed ??= view.Units;
         var single = view.Units.Count == 1;
-        var unlocked = unit is not null && GuideAccess.Unlocked(ctx, unit);
+        var unlocked = unit is not null && GuideAccess.Unlocked(ctx, unit, view.Guest);
         var sections = view.Visible(unit);
         string Link(Section s) => Url(ctx, unit is null ? NoUnit : unit.Slug, s.Slug);
 
@@ -375,7 +378,7 @@ public static class GuidePublic
 
     // ---- pieces -----------------------------------------------------------------------------------------------------
 
-    private static string WifiCard(IPluginContext ctx, Unit unit, bool unlocked, bool compact)
+    private static string WifiCard(IPluginContext ctx, Unit unit, bool unlocked, bool compact, string? locked = null)
     {
         var sb = new StringBuilder("<div class=\"gg-quick gg-wifi").Append(compact ? "" : " gg-card gg-wifi-big").Append("\"><i class=\"ti ti-wifi\" aria-hidden=\"true\"></i><div>");
         sb.Append("<small>").Append(H(ctx.T("guestguide.pub.wifi"))).Append("</small>");
@@ -385,7 +388,7 @@ public static class GuidePublic
             if (unlocked)
                 sb.Append("<span class=\"gg-pass\"><small>").Append(H(ctx.T("guestguide.pub.password"))).Append("</small><code>").Append(H(unit.WifiPass)).Append("</code></span>")
                   .Append(CopyButton(ctx, unit.WifiPass, ctx.T("guestguide.pub.copyPassword"), primary: true));
-            else sb.Append(Locked(ctx));
+            else sb.Append(locked ?? Locked(ctx));
         }
         else if (unit.WifiName.Length > 0) sb.Append("<span class=\"gg-pass\"><small>").Append(H(ctx.T("guestguide.pub.noPassword"))).Append("</small></span>");
         if (!compact && unlocked && unit.WifiName.Length > 0 && unit.WifiQr)
@@ -429,11 +432,11 @@ public static class GuidePublic
     /// The page inside the site's layout. The site's OWN language switch (the flag in the header) leads to the same guide page in the other language
     /// (<see cref="PluginResult.WithAlternates"/>) — a second switch of the guide's own sat beside it and was one too many.
     /// </summary>
-    private static PluginResult Page(IPluginContext ctx, string part, string title, string? unit, string? section)
+    private static PluginResult Page(IPluginContext ctx, string part, string title, string? unit, string? section, string referrer = "same-origin")
     {
-        var page = WithLanguages(ctx, PluginResult.Page("<style>" + Css + "</style>" + "<section class=\"gg-wrap" + (AsApp(ctx) ? " gg-app" : "") + "\">" + part + "</section><script>" + Script + "</script>", title, null, NoIndex), unit, section);
+        var page = WithLanguages(ctx, PluginResult.Page("<style>" + Css + GuestCss + "</style>" + "<section class=\"gg-wrap" + (AsApp(ctx) ? " gg-app" : "") + "\">" + part + "</section><script>" + Script + "</script>", title, null, NoIndex), unit, section);
         if (AsApp(ctx)) page = Bare(page);
-        return page.WithHeader("X-Robots-Tag", "noindex, nofollow").WithHeader("Cache-Control", "private, no-store").WithHeader("Referrer-Policy", "same-origin");
+        return page.WithHeader("X-Robots-Tag", "noindex, nofollow").WithHeader("Cache-Control", "private, no-store").WithHeader("Referrer-Policy", referrer);
     }
 
     /// <summary>The setting "Darstellung": <c>site</c> (default) inside the site's header and footer, <c>app</c> alone on the screen like an app.</summary>

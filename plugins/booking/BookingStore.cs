@@ -78,7 +78,7 @@ public sealed class BookingStore(IPluginData data)
         // the cleaning of a unit on a day: who does it, whether it is done — the list itself is derived from the bookings (BookingCleaning)
         b.Table(TTasks, t => t.Int("unit_id", required: true).Text("day", required: true).Text("assignee").Timestamp("done_at").Text("note").UniqueIndex("unit_id", "day"));
         // the guest's secret links, as hashes. Each mail may carry a fresh one (only a hash is kept, so an old one cannot be sent again); all stay valid
-        b.Table(TKeys, t => t.Int("booking_id", required: true).Text("hash", required: true).Timestamp("created").UniqueIndex("hash").Index("booking_id"));
+        b.Table(TKeys, t => t.Int("booking_id", required: true).Text("hash", required: true).Timestamp("created").Text("via").UniqueIndex("hash").Index("booking_id"));
         b.Table(TPayments, t => t.Int("booking_id", required: true).Int("amount", required: true).Text("day", required: true).Text("method").Text("note")
             .Timestamp("created").Index("booking_id"));
         b.Table(TSequences, t => t.Text("name", required: true).Int("value", def: "0").UniqueIndex("name"));

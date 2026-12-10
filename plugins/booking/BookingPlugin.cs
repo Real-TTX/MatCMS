@@ -101,6 +101,8 @@ public sealed class BookingPlugin : IPlugin
         });
         b.Route(PricePath, PriceAsync, new PublicRouteOptions { Methods = PluginMethod.Get });
         b.On(LodgingUnitsEvent, LodgingUnitsAsync);
+        b.On(BookingGuide.CheckinEvent, BookingGuide.CheckinEventAsync);
+        b.On(BookingGuide.StayEvent, BookingGuide.StayEventAsync);
 
         // the row the write lock of HoldAsync updates — a transaction that starts with a write queues behind another instead of being refused
         b.Lifecycle.OnLoad(async ctx =>

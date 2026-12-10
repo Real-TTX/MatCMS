@@ -23,7 +23,8 @@ public static class SectionKind
 
 /// <summary>An apartment, a villa, a room, a finca — what a QR card is printed for. The texts are in the site's default language; <see cref="GuideTexts"/> overlay them.</summary>
 public sealed record Unit(long Id, string Slug, string Name, string Summary, string Image, string WifiName, string WifiPass, string Access,
-    string CheckIn, string CheckOut, string CheckoutNotes, string Appliances, string SecretMode, string QrKey, bool WifiQr, string Source, long Sort, bool Active)
+    string CheckIn, string CheckOut, string CheckoutNotes, string Appliances, string SecretMode, string QrKey, bool WifiQr, string Source, long Sort, bool Active,
+    string ObTravel = "", string ObCheckin = "", string ObKeys = "")
 {
     /// <summary>The secret part is protected by the QR key (default) — the other way is "open": everybody with the address sees it.</summary>
     public bool Open => SecretMode == "open";

@@ -130,14 +130,20 @@ public static class BookingFlow
     public static async Task<bool> MailedKeyAsync(IPluginData data, long bookingId, string key, CancellationToken ct = default)
     {
         var first = (await data.Table(BookingStore.TKeys).QueryAsync(DataQuery.Everything.Eq("booking_id", bookingId).OrderBy("id").Page(0, 1), ct)).FirstOrDefault();
-        return first is not null && first.Text("hash") != Hash(key);
+        if (first is null || first.Text("hash") == Hash(key)) return false;
+        // a key the guest guide asked for (its check-in step) went to whoever holds the guide link — that may be shared with the travel party
+        return await data.Table(BookingStore.TKeys).FindAsync(DataQuery.Everything.Eq("hash", Hash(key)), ct) is not { } mine || mine.Text("via") != BookingGuide.Via;
     }
 
+    /// <summary>A key the guest guide asked for (its check-in step): it opens the check-in form only — never the booking's page, its PDF or another guide link.</summary>
+    public static async Task<bool> IsGuideKeyAsync(IPluginData data, string key, CancellationToken ct = default) =>
+        key.Length is >= 20 and <= 100 && await data.Table(BookingStore.TKeys).FindAsync(DataQuery.Everything.Eq("hash", Hash(key)), ct) is { } k && k.Text("via") == BookingGuide.Via;
+
     /// <summary>A fresh secret link for a booking (for the next mail). Earlier links keep working.</summary>
-    public static async Task<string> NewKeyAsync(IPluginData data, long bookingId, CancellationToken ct = default)
+    public static async Task<string> NewKeyAsync(IPluginData data, long bookingId, CancellationToken ct = default, string via = "")
     {
         var key = NewKey();
-        await data.Table(BookingStore.TKeys).InsertAsync(new Dictionary<string, object?> { ["booking_id"] = bookingId, ["hash"] = Hash(key), ["created"] = DateTime.UtcNow }, ct);
+        await data.Table(BookingStore.TKeys).InsertAsync(new Dictionary<string, object?> { ["booking_id"] = bookingId, ["hash"] = Hash(key), ["created"] = DateTime.UtcNow, ["via"] = via }, ct);
         return key;
     }
 

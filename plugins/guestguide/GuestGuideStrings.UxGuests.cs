@@ -21,6 +21,8 @@ public static partial class GuideStrings
         ("guestguide.admin.guestOpened", "Geöffnet", "Opened"),
         ("guestguide.admin.guestNotOpened", "Noch nicht geöffnet", "Not opened yet"),
         ("guestguide.admin.guestNotOpenedYet", "noch nicht", "not yet"),
+        ("guestguide.admin.guestOpenedUnknown", "Unbekannt (älterer Link)", "Unknown (older link)"),
+        ("guestguide.admin.guestOpenedByTime", "ja – Ankunftszeit mitgeteilt", "yes – arrival time told"),
         ("guestguide.admin.guestOpenedFirst", "Zuerst geöffnet", "First opened"),
         ("guestguide.admin.guestOpenedLast", "Zuletzt geöffnet", "Last opened"),
         ("guestguide.admin.guestArrivalAt", "Ankunft {0}", "Arrival {0}"),

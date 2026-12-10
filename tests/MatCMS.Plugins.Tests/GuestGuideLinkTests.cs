@@ -295,6 +295,10 @@ public class GuestGuideLinkTests : IClassFixture<GuestGuideApp>
         await guest.GetAsync("/buchung/gast/" + key + "/mappe");
         Assert.Equal(1, _f.Db(db => db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM p_guestguide_guests WHERE ref = {0}", "booking:" + bookingId).AsEnumerable().Single()));
         Assert.Equal("Familie Gost", _f.Db(db => db.Database.SqlQueryRaw<string>("SELECT first_name AS Value FROM p_guestguide_guests WHERE ref = {0}", "booking:" + bookingId).AsEnumerable().Single()));
+        // … and stays through every later ask too (the flag must survive the ask that kept the name)
+        await guest.GetAsync("/buchung/gast/" + key + "/mappe");
+        await guest.GetAsync("/buchung/gast/" + key + "/mappe");
+        Assert.Equal("Familie Gost", _f.Db(db => db.Database.SqlQueryRaw<string>("SELECT first_name AS Value FROM p_guestguide_guests WHERE ref = {0}", "booking:" + bookingId).AsEnumerable().Single()));
 
         // moved by the host: the link follows the stay's new dates
         _f.Db(db => db.Database.ExecuteSqlRaw("UPDATE p_booking_bookings SET arrival = {0}, departure = {1} WHERE id = {2}", Day(7), Day(12), bookingId));

@@ -40,6 +40,19 @@ public class GuestGuideUxUnitsTests : IClassFixture<GuestGuideApp>
     private string Key(long id) => _f.Db(db => db.Database.SqlQueryRaw<string>("SELECT qr_key AS Value FROM p_guestguide_units WHERE id = {0}", id).AsEnumerable().Single());
 
     [Fact]
+    public async Task Enter_in_the_unit_form_saves_and_never_locks_the_cards()
+    {
+        var id = await NewUnitAsync("Enter");
+        var html = await _f.Admin.GetStringAsync("/admin/p/guestguide/units/" + S(id));
+        // the browser presses the FIRST submit of the form when Enter is hit in a field: it must be "save", the card lock only asks in a dialog
+        var form = System.Text.RegularExpressions.Regex.Match(html, "<form[^>]*action=\"/admin/p/guestguide/units/" + S(id) + "\"[\\s\\S]*?</form>").Value;
+        var first = System.Text.RegularExpressions.Regex.Match(form, "<button[^>]*type=\"submit\"[^>]*>").Value;
+        Assert.Contains("value=\"save\"", first);
+        Assert.Contains("value=\"newKey\"", form);                                                    // still there, inside the dialog after "Save"
+        Assert.Contains("data-ui-opens=\"gg-lock\"", form);
+    }
+
+    [Fact]
     public async Task The_list_says_what_is_missing_and_whether_guests_see_the_unit()
     {
         var full = await NewUnitAsync("Komplett", new() { ["wifi_pass"] = "pw-1", ["access"] = "Box 1" });

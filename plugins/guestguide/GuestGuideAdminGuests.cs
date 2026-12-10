@@ -30,8 +30,21 @@ public static partial class GuideAdmin
         _ => links.OrderByDescending(g => g.Created ?? DateTime.MinValue).ThenByDescending(g => g.Id)
     };
 
+    /// <summary>Since when visits are stamped (<see cref="GuideGuests.OpenedSinceOption"/>, written by the first load of 0.6).</summary>
+    private static async Task<DateTime?> OpenedSinceAsync(IPluginContext ctx, CancellationToken ct) =>
+        DateTime.TryParse(await new GuideStore(ctx.Data).OptionAsync(GuideGuests.OpenedSinceOption, ct), System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.RoundtripKind, out var d) ? d.ToUniversalTime() : null;
+
+    private static UiBadge OpenedBadge(IPluginContext ctx, GuestLink g, DateTime? since) => GuideGuests.Opened(g, since) switch
+    {
+        true => Ui.Badge(ctx.T("guestguide.admin.guestOpened"), UiTone.Success),
+        null => Ui.Badge(ctx.T("guestguide.admin.guestOpenedUnknown")),
+        _ => Ui.Badge(ctx.T("guestguide.admin.guestNotOpened"))
+    };
+
     public static async Task<PluginResult> GuestsAsync(IPluginContext ctx, CancellationToken ct)
     {
+        var since = await OpenedSinceAsync(ctx, ct);
         var allUnits = await new GuideStore(ctx.Data).UnitsAsync(ct);
         var units = allUnits.ToDictionary(u => u.Id);
         var today = GuideGuests.Today;
@@ -50,7 +63,7 @@ public static partial class GuideAdmin
             g.FromBooking ? Ui.Stack(Ui.Link(g.Name, GuestUrl(g.Id)), Ui.Muted(ctx.T("guestguide.admin.guestFromBooking"))) : Ui.Link(g.Name, GuestUrl(g.Id)),
             Ui.Text(units.GetValueOrDefault(g.UnitId)?.Name ?? "—") with { Inline = true },
             Ui.Stack(Ui.Text(GuideGuests.Shown(g.Arrival, AdminLang) + " – " + GuideGuests.Shown(g.Departure, AdminLang)), GuestState(ctx, g, today, days)),
-            Ui.Stack(g.OpenedFirst is null ? Ui.Badge(ctx.T("guestguide.admin.guestNotOpened")) : Ui.Badge(ctx.T("guestguide.admin.guestOpened"), UiTone.Success),
+            Ui.Stack(OpenedBadge(ctx, g, since),
                 g.ArrivalTime.Length > 0 ? Ui.Muted(ctx.T("guestguide.admin.guestArrivalAt", g.ArrivalTime)) : null),
             new UiButton(ctx.T("guestguide.admin.edit")) { Href = GuestUrl(g.Id), Kind = UiButtonKind.Ghost, Icon = "ti-pencil", Small = true, IconOnly = true }));
 
@@ -235,7 +248,11 @@ public static partial class GuideAdmin
             (ctx.T("guestguide.admin.origin"), (guest.Created is { } c ? GuideGuests.ShownTime(c, AdminLang) + " · " : "") +
                 (guest.FromBooking ? ctx.T("guestguide.admin.guestFromBooking") : ctx.T("guestguide.admin.guestByHand")))
         };
-        if (guest.OpenedFirst is not { } first) facts.Add((ctx.T("guestguide.admin.guestOpened"), ctx.T("guestguide.admin.guestNotOpenedYet")));
+        if (guest.OpenedFirst is not { } first)
+            facts.Add((ctx.T("guestguide.admin.guestOpened"), GuideGuests.Opened(guest, await OpenedSinceAsync(ctx, ct)) switch
+            {
+                true => ctx.T("guestguide.admin.guestOpenedByTime"), null => ctx.T("guestguide.admin.guestOpenedUnknown"), _ => ctx.T("guestguide.admin.guestNotOpenedYet")
+            }));
         else
         {
             facts.Add((ctx.T("guestguide.admin.guestOpenedFirst"), GuideGuests.ShownTime(first, AdminLang)));

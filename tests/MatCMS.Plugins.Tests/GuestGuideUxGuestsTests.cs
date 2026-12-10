@@ -132,12 +132,27 @@ public class GuestGuideUxGuestsTests : IClassFixture<GuestGuideApp>
         Assert.Null(Opened(coming));
         Assert.Equal(HttpStatusCode.OK, (await _f.Admin.GetAsync("/guide/g/" + comingToken)).StatusCode);
         Assert.Null(Opened(coming));
-        Assert.Equal(HttpStatusCode.OK, (await _f.App.Browser().GetAsync("/guide/g/" + comingToken)).StatusCode);
+        // a link preview (WhatsApp fetches the page when the host sends it) and a fetch that is not a navigation are not the guest either
+        Assert.Equal(HttpStatusCode.OK, (await Get(comingToken, "WhatsApp/2.24.1 A", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Get(comingToken, Edge, "cors")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _f.App.Browser().GetAsync("/guide/g/" + comingToken)).StatusCode);   // no user agent at all
+        Assert.Null(Opened(coming));
+        Assert.Equal(HttpStatusCode.OK, (await Get(comingToken, Edge, "navigate")).StatusCode);
         Assert.NotNull(Opened(coming));
         var page = Decode(await _f.Admin.GetStringAsync("/admin/p/guestguide/guests/" + coming));
         Assert.Contains("First opened", page);
         Assert.Contains("Create and share a new link", page);
         Assert.Null(Opened(past));
+    }
+
+    private const string Edge = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Edg/131.0";
+
+    private Task<HttpResponseMessage> Get(string token, string ua, string? fetchMode)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Get, "/guide/g/" + token);
+        req.Headers.TryAddWithoutValidation("User-Agent", ua);
+        if (fetchMode is not null) req.Headers.TryAddWithoutValidation("Sec-Fetch-Mode", fetchMode);
+        return _f.App.Browser().SendAsync(req);
     }
 
     private DateTime? Opened(long id) =>

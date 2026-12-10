@@ -102,7 +102,7 @@ public static partial class GuideAdmin
     /// <summary>What a unit still lacks for its guests — the list's one sign that something is missing, so it stays on the phone.</summary>
     private static UiBadge SecretsState(IPluginContext ctx, Unit u)
     {
-        var noWifi = u.WifiName.Length == 0 || u.WifiPass.Length == 0;
+        var noWifi = u.WifiName.Trim().Length == 0;   // an open network has no password — the same rule as the overview and the Wi-Fi page
         var noAccess = u.Access.Length == 0;
         return (noWifi, noAccess) switch
         {
@@ -269,6 +269,8 @@ public static partial class GuideAdmin
                     Help = unit is null ? ctx.T("guestguide.unit.addressNewHelp", guestBase) : ctx.T("guestguide.unit.addressHelp", guestBase + "/" + unit.Slug)
                 })
         };
+        // the side's acting buttons ask in a dialog that sits in the form AFTER its "Save": the form's first submit — what Enter presses — stays "Save"
+        var dialogs = new List<UiNode?>();
         if (unit is null) side.Add(Ui.Card(ctx.T("guestguide.admin.qr"), Ui.Muted(ctx.T("guestguide.unit.qrAfterSave"))));
         else
         {
@@ -282,7 +284,10 @@ public static partial class GuideAdmin
                 // open to everybody, the key protects nothing now — but locking stays possible, for switching back to "key"
                 unit.Open ? Ui.Alert(ctx.T("guestguide.unit.openWarning"), UiTone.Warning) : null,
                 Ui.Muted(ctx.T("guestguide.unit.lockHelp")),
-                Ui.Submit(ctx.T("guestguide.admin.newKey"), UiButtonKind.Danger, "action", "newKey", ctx.T("guestguide.admin.newKeyConfirm", unit.Name), "ti-lock", small: true)));
+                // a button that OPENS the question: a submit here would come before "Save" in the form and Enter in any field would press it
+                Ui.Button(ctx.T("guestguide.admin.newKey"), "#", UiButtonKind.Danger, "ti-lock", small: true) with { Opens = "gg-lock" }));
+            dialogs.Add(Ui.Dialog("gg-lock", ctx.T("guestguide.admin.newKey"), Ui.Text(ctx.T("guestguide.admin.newKeyConfirm", unit.Name)),
+                Ui.Submit(ctx.T("guestguide.admin.newKey"), UiButtonKind.Danger, "action", "newKey", icon: "ti-lock")));
             if (unit.Source.Length > 0)
             {
                 var plugin = SourcePlugin(ctx, unit.Source);
@@ -290,7 +295,10 @@ public static partial class GuideAdmin
                 side.Add(Ui.Card(ctx.T("guestguide.unit.linked", plugin),
                     Ui.KeyValue((ctx.T("guestguide.unit.linkedThere"), there is null ? SourceKey(unit.Source) : OfferLabel(there))),
                     there is null ? Ui.Alert(ctx.T("guestguide.unit.linkedGone", plugin), UiTone.Warning) : Ui.Muted(ctx.T("guestguide.unit.syncHelp")),
-                    there is null ? null : Ui.Submit(ctx.T("guestguide.unit.syncNow"), UiButtonKind.Ghost, "action", "sync", icon: "ti-refresh", small: true)));
+                    there is null ? null : Ui.Button(ctx.T("guestguide.unit.syncNow"), "#", UiButtonKind.Ghost, "ti-refresh", small: true) with { Opens = "gg-sync-one" }));
+                if (there is not null)
+                    dialogs.Add(Ui.Dialog("gg-sync-one", ctx.T("guestguide.unit.syncNow"), Ui.Text(ctx.T("guestguide.unit.syncHelp")),
+                        Ui.Submit(ctx.T("guestguide.unit.syncNow"), UiButtonKind.Primary, "action", "sync", icon: "ti-refresh")));
             }
         }
         var form = Ui.Form(
@@ -298,7 +306,8 @@ public static partial class GuideAdmin
             Ui.Columns(main, side),
             Ui.FormActions(Ui.Submit(ctx.T("guestguide.admin.save"), name: "action", value: "save"),
                 Ui.Button(ctx.T("guestguide.admin.backToUnits"), Section + "/units", UiButtonKind.Ghost),
-                FormatButton(ctx)))
+                FormatButton(ctx)),
+            dialogs.Count > 0 ? Ui.Stack(dialogs.ToArray()) : null)
             with { Action = UnitUrl(unit?.Id ?? 0) };
         // deleting is away from "Save" and its own form: posts nothing typed, asks first
         var delete = unit is null ? null : Ui.Inline(Ui.Action(ctx.T("guestguide.unit.delete"), "delete", null, UiButtonKind.Danger,

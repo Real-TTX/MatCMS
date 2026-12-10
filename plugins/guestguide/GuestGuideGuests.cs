@@ -201,6 +201,37 @@ public static class GuideGuests
     /// A GUEST opened the link (never an admin's look, never the preview): the first time is kept, the last one at most once an hour — not a write on
     /// every view.
     /// </summary>
+    /// <summary>The option that records when 0.6 began stamping visits: a link made before it has no stamp although its guest may have opened it.</summary>
+    public const string OpenedSinceOption = "opened.since";
+
+    /// <summary>Whether the host can tell that the guest opened the link: yes (a stamp, or an arrival time the guest told), not yet, or unknown (made before stamping).</summary>
+    public static bool? Opened(GuestLink g, DateTime? since) =>
+        g.OpenedFirst is not null || g.ArrivalTime.Length > 0 ? true
+        : since is { } s && (g.Created is not { } c || DateTime.SpecifyKind(c, DateTimeKind.Utc) < s) ? null : false;
+
+    /// <summary>
+    /// A request a PERSON made in a browser — not a link preview (WhatsApp, Telegram, iMessage … fetch the page as soon as the link is pasted or sent, on
+    /// the host's device too) or a portal's link scanner. A browser that sends Sec-Fetch-* must say it navigates to a document; older ones send none, so
+    /// the user agent decides then.
+    /// </summary>
+    public static bool ByPerson(RequestData r)
+    {
+        var mode = r.Header("Sec-Fetch-Mode");
+        if (mode.Length > 0 && mode != "navigate") return false;
+        var dest = r.Header("Sec-Fetch-Dest");
+        if (dest.Length > 0 && dest != "document") return false;
+        var ua = r.Header("User-Agent");
+        if (ua.Length == 0) return false;
+        foreach (var bot in PreviewAgents) if (ua.Contains(bot, StringComparison.OrdinalIgnoreCase)) return false;
+        return true;
+    }
+
+    private static readonly string[] PreviewAgents =
+    {
+        "WhatsApp", "facebookexternalhit", "Facebot", "TelegramBot", "Slackbot", "Twitterbot", "LinkedInBot", "Discordbot", "SkypeUriPreview", "Applebot",
+        "Googlebot", "bingbot", "Viber", "Signal", "bot", "crawler", "spider", "preview", "curl", "wget", "python-requests", "HeadlessChrome"
+    };
+
     public static async Task MarkOpenedAsync(IPluginData data, GuestLink g, CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
@@ -350,8 +381,9 @@ public static class GuideGuests
         };
         // a name the HOST wrote stays: "Anna" made into "Familie Muster" must not be undone by the next mail — until then the booking's name comes through
         // (a typo corrected in the booking reaches the guide)
-        if (existing is { NameSet: true }) values.Remove("first_name");
-        var saved = await SaveAsync(ctx, existing?.Id ?? 0, values, ct, source, reference, B("checkin"), nameSet: false);
+        if (existing is { NameSet: true } || existing is not null && values["first_name"].Length == 0) values.Remove("first_name");
+        // the flag stays as it is when the host's name is kept (null + no name = untouched); a name from the booking is never the host's
+        var saved = await SaveAsync(ctx, existing?.Id ?? 0, values, ct, source, reference, B("checkin"), nameSet: existing is { NameSet: true } ? null : false);
         if (saved.Link is not { } g || !Valid(g, Today, Days(ctx))) return null;
         var token = await MintAsync(ctx.Data, g.Id, false, ct);
         return new JsonObject

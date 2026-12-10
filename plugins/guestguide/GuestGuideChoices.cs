@@ -168,6 +168,10 @@ public static class GuideChoices
     /// </summary>
     public static async Task<int> MigrateAsync(IPluginContext ctx, CancellationToken ct)
     {
+        // 0.6 stamps when a guest opens a link; a link made before that has no stamp, which must read "unknown", not "not opened"
+        var since = new GuideStore(ctx.Data);
+        if ((await since.OptionAsync(GuideGuests.OpenedSinceOption, ct)).Length == 0)
+            await since.SetOptionAsync(GuideGuests.OpenedSinceOption, DateTime.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture), ct);
         var store = new GuideStore(ctx.Data);
         var changed = 0;
         foreach (var r in await store.Units.QueryAsync(DataQuery.Everything, ct))

@@ -40,7 +40,7 @@ public static partial class GuidePublic
         }
 
         // the host's list shows whether the guest opened the link — a look of the host (signed in to the back office) is not the guest's
-        if (!ctx.User.IsAdmin) await GuideGuests.MarkOpenedAsync(ctx.Data, g, ct);
+        if (!ctx.User.IsAdmin && GuideGuests.ByPerson(ctx.Request)) await GuideGuests.MarkOpenedAsync(ctx.Data, g, ct);
         var open = GuideGuests.SecretsOpen(g, today);
         var page = await DrawGuestAsync(ctx, view, unit, g, today, self, GuideGuests.Segment + "/" + token, GuideAccess.Unlocked(ctx, unit, open ? g : null), null, ct);
         // in the window the whole guide knows the guest (Wi-Fi on the unit's page too) — up to the end of the day of departure, never longer
@@ -119,7 +119,7 @@ public static partial class GuidePublic
         // what THIS guest would see: the secrets only in the window (the admin's own right to see them does not count here)
         var unlocked = unit.Open || !unit.HasSecrets || GuideGuests.SecretsOpen(g, today);
         var self = GuideGuests.LocalPath(ctx, GuideGuests.PreviewToken, ctx.Locale) + query;
-        return (await DrawGuestAsync(ctx, view, unit, g, today, self, GuideGuests.Segment + "/" + GuideGuests.PreviewToken, unlocked, banner.ToString(), ct))
+        return (await DrawGuestAsync(ctx, view, unit, g, today, self, GuideGuests.Segment + "/" + GuideGuests.PreviewToken + query, unlocked, banner.ToString(), ct))
             .WithHeader("Cache-Control", "no-store");
     }
 

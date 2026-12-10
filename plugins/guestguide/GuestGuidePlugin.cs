@@ -18,7 +18,8 @@ public sealed class GuestGuidePlugin : IPlugin
         GuideStrings.Register(b);
         GuideStore.Declare(b.Data);
         GuideGuests.Declare(b.Data);
-        // the settings in three groups — the host draws them as a sub-menu of the settings page; the keys are the ones of before 0.5
+        // the settings in three groups — the host draws them as a sub-menu of the settings page, the section's menu links each; a group runs from the
+        // setting that names it to the next one that names another, so the ORDER below decides the groups. The keys are the ones of before 0.5.
         b.Settings.Add(new SettingSpec(GuidePublic.ChromeKey, "guestguide.set.chrome", SettingKind.Choice)
         {
             Group = GroupLook, Default = "site", Help = "guestguide.set.chromeHelp",
@@ -37,13 +38,14 @@ public sealed class GuestGuidePlugin : IPlugin
                 new FieldOption(GuideChoices.QuickHost, "guestguide.set.quickHost")
             }
         });
-        b.Settings.Add(new SettingSpec(GuideChoices.HouseCheckInKey, "guestguide.set.checkIn") { Group = GroupStay, Help = "guestguide.set.houseTimesHelp" });
-        b.Settings.Add(new SettingSpec(GuideChoices.HouseCheckOutKey, "guestguide.set.checkOut"));
+        // the map service is how routes are SHOWN to guests, so it belongs to the guest view (0.6; before it stood under the times by declaration order)
         b.Settings.Add(new SettingSpec(GuideChoices.MapProviderKey, "guestguide.set.mapProvider", SettingKind.Choice)
         {
             Default = "google", Help = "guestguide.set.mapProviderHelp",
             Options = new[] { new FieldOption("google", "Google Maps"), new FieldOption("apple", "Apple Maps"), new FieldOption("osm", "OpenStreetMap") }
         });
+        b.Settings.Add(new SettingSpec(GuideChoices.HouseCheckInKey, "guestguide.set.checkIn") { Group = GroupStay, Help = "guestguide.set.houseTimesHelp" });
+        b.Settings.Add(new SettingSpec(GuideChoices.HouseCheckOutKey, "guestguide.set.checkOut") { Help = "guestguide.set.checkOutHelp" });
         b.Settings.Add(new SettingSpec(GuidePrint.GuestUrlKey, "guestguide.set.guestUrl") { Group = GroupCards, Help = "guestguide.set.guestUrlHelp" });
         b.Settings.Add(new SettingSpec(GuidePrint.CardColorKey, "guestguide.set.cardColor", SettingKind.Color) { Default = "#0f766e", Help = "guestguide.set.cardColorHelp" });
         b.Settings.Add(new SettingSpec(GuideGuests.DaysKey, "guestguide.set.linkDays", SettingKind.Number) { Default = "14", Min = 1, Max = 365, Help = "guestguide.set.linkDaysHelp" });

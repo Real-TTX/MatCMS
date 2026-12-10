@@ -6,8 +6,8 @@ public static partial class GuideStrings
     public static readonly (string Key, string De, string En)[] GuestRows =
     [
         ("guestguide.set.linkDays", "Gästelinks gelten nach der Abreise noch (Tage)", "Guest links stay valid after departure (days)"),
-        ("guestguide.set.linkDaysHelp", "Danach öffnet ein persönlicher Gästelink nicht mehr und wird gelöscht (Vorname, Daten, Ankunftszeit). Standard 14 – genug für die Bewertung.",
-            "After that a personal guest link no longer opens and is deleted (first name, dates, arrival time). Default 14 – enough for a review."),
+        ("guestguide.set.linkDaysHelp", "Danach öffnet ein persönlicher Gästelink nicht mehr und wird gelöscht (Name, Daten, Ankunftszeit). Standard 14 – genug für die Bewertung.",
+            "After that a personal guest link no longer opens and is deleted (name, dates, arrival time). Default 14 – enough for a review."),
 
         ("guestguide.admin.onboarding", "Onboarding (persönliche Gästelinks)", "Onboarding (personal guest links)"),
         ("guestguide.admin.onboardingHelp", "Schritte des persönlichen Gästelinks. Den Code der Schlüsselbox nur unter „Zugang“ eintragen – er erscheint erst ab dem Tag vor der Anreise.", "Steps of the personal guest link. Put the key box code only under \"Access\" – it shows from the day before arrival."),

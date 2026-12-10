@@ -6,37 +6,36 @@ public static partial class GuideStrings
     private static readonly (string Key, string De, string En)[] ConfigRows =
     [
         // the section's menu
-        ("guestguide.nav.content", "Inhalt", "Content"),
+        ("guestguide.nav.content", "Inhalte", "Content"),
         ("guestguide.nav.guests", "Gäste", "Guests"),
-        ("guestguide.nav.onsite", "Vor Ort", "On site"),
         ("guestguide.nav.settings", "Einstellungen", "Settings"),
-        ("guestguide.admin.onboardingNav", "Ablauf Gästelink", "Guest link steps"),
+        ("guestguide.admin.onboardingNav", "Schritte im Gästelink", "Guest link steps"),
         ("guestguide.admin.languages", "Sprachen", "Languages"),
-        ("guestguide.admin.settingsNav", "Allgemein", "General"),
         ("guestguide.admin.chosenUnits", "Ausgewählte Unterkünfte", "Units chosen"),
         ("guestguide.admin.sourceBooking", "Buchungen", "Bookings"),
 
         // the settings' groups
-        ("guestguide.set.groupLook", "Allgemein", "General"),
-        ("guestguide.set.groupStay", "Aufenthalt", "Stay"),
+        ("guestguide.set.groupLook", "Ansicht für Gäste", "Guest view"),
+        ("guestguide.set.groupStay", "Check-in & Check-out", "Check-in & check-out"),
         ("guestguide.set.groupCards", "QR-Karten & Gästelinks", "QR cards & guest links"),
-        ("guestguide.set.quickbar", "Schnellleiste einer Unterkunft", "Quick bar of a unit"),
-        ("guestguide.set.quickbarHelp", "Was oben auf der Startseite einer Unterkunft steht. Ein Punkt erscheint nur, wenn er auch ausgefüllt ist.",
-            "What sits at the top of a unit's home page. A piece shows only when it is filled in, too."),
-        ("guestguide.set.quickWifi", "WLAN", "Wi-Fi"),
+        ("guestguide.set.quickbar", "Schnellzugriff oben auf der Seite einer Unterkunft", "Quick access at the top of a unit's page"),
+        ("guestguide.set.quickbarHelp", "Ein Punkt erscheint nur, wenn er ausgefüllt ist. Telefon und WhatsApp des Gastgebers stehen im Abschnitt „Hilfe & Notfall“.",
+            "A piece shows only when it is filled in. The host's phone and WhatsApp are in the \"Help & emergency\" section."),
+        ("guestguide.set.quickWifi", "WLAN-Passwort", "Wi-Fi password"),
         ("guestguide.set.quickTimes", "Check-in- und Check-out-Zeit", "Check-in and check-out time"),
-        ("guestguide.set.quickHost", "Gastgeber (Anrufen, WhatsApp) – aus dem ersten Abschnitt „Hilfe & Notfall“", "Host (call, WhatsApp) – from the first \"Help & emergency\" section"),
-        ("guestguide.set.checkIn", "Check-in ab (Zeit des Hauses)", "Check-in from (house time)"),
-        ("guestguide.set.checkOut", "Check-out bis (Zeit des Hauses)", "Check-out by (house time)"),
-        ("guestguide.set.houseTimesHelp", "Gelten für jede Unterkunft mit „Wie das Haus“. Leer = keine Zeit.", "Apply to every unit set to \"Times of the house\". Empty = no time."),
+        ("guestguide.set.quickHost", "Gastgeber anrufen / WhatsApp", "Call / WhatsApp the host"),
+        ("guestguide.set.checkIn", "Check-in ab", "Check-in from"),
+        ("guestguide.set.checkOut", "Check-out bis", "Check-out by"),
+        ("guestguide.set.houseTimesHelp", "Gilt für jede Unterkunft mit der Wahl „Zeiten für alle Unterkünfte“. Uhrzeit, z. B. 15:00 – leer = keine Zeit zeigen.",
+            "Applies to every unit set to \"Times for all units\". A time, e.g. 15:00 – empty = show no time."),
         ("guestguide.set.mapProvider", "Karten-Dienst für Routen aus der Adresse", "Map service for routes from the address"),
         ("guestguide.set.mapProviderHelp", "Öffnet die Route bei „Route aus der Adresse“. Ein eigener Link eines Ortes bleibt, wie er ist.",
             "Opens the route for \"Route from the address\". A place's own link stays as it is."),
 
         // choices
         ("guestguide.field.timesMode", "Check-in und Check-out", "Check-in and check-out"),
-        ("guestguide.field.timesModeHelp", "Die Zeiten des Hauses: Einstellungen → Allgemein → Aufenthalt.", "The house's times: Settings → General → Stay."),
-        ("guestguide.times.house", "Wie das Haus ({0})", "Times of the house ({0})"),
+        ("guestguide.field.timesModeHelp", "Die gemeinsamen Zeiten stehen unter Einstellungen → Check-in & Check-out.", "The shared times are under Settings → Check-in & check-out."),
+        ("guestguide.times.house", "Zeiten für alle Unterkünfte ({0})", "Times for all units ({0})"),
         ("guestguide.times.houseEmpty", "noch keine eingetragen", "none entered yet"),
         ("guestguide.times.own", "Eigene Zeiten", "Own times"),
         ("guestguide.times.none", "Keine Zeiten anzeigen", "Show no times"),
@@ -53,7 +52,7 @@ public static partial class GuideStrings
         ("guestguide.sos.none", "Nicht zeigen", "Don't show"),
         ("guestguide.field.emergencyHelp", "112 gilt in der ganzen EU. Nur bei „Zeigen“.", "112 works all over the EU. Only with \"Show\"."),
         ("guestguide.field.mapMode", "Route-Knopf", "Route button"),
-        ("guestguide.field.mapModeHelp", "Den Karten-Dienst wählen Sie unter Einstellungen → Allgemein → Aufenthalt.", "Choose the map service under Settings → General → Stay."),
+        ("guestguide.field.mapModeHelp", "Den Karten-Dienst wählen Sie unter Einstellungen → Ansicht für Gäste.", "Choose the map service under Settings → Guest view."),
         ("guestguide.map.address", "Route aus der Adresse ({0})", "Route from the address ({0})"),
         ("guestguide.map.own", "Eigener Link", "Own link"),
         ("guestguide.map.none", "Kein Route-Knopf", "No route button"),
@@ -116,8 +115,8 @@ public static partial class GuideStrings
 
         // languages page
         ("guestguide.admin.languagesCard", "Sprachen der Gästemappe", "Languages of the guide"),
-        ("guestguide.admin.languagesHelp", "{0} ist die Standardsprache und immer dabei. Eine abgewählte Sprache führt Gäste zur Standardsprache.", "{0} is the default language and always included. A language not chosen leads guests to the default language."),
-        ("guestguide.admin.languagesTranslations", "Was in den gewählten Sprachen fehlt, zeigen die Übersetzungen.", "The translations show what is missing in the languages chosen."),
+        ("guestguide.admin.languagesHelp", "Gäste lesen die Gästemappe in den angehakten Sprachen. {0} ist die Standardsprache und immer dabei; wer eine nicht angehakte Sprache wählt, sieht {0}.",
+            "Guests read the guide in the languages ticked. {0} is the default and always included; a guest choosing a language not ticked sees {0}."),
         ("guestguide.admin.oneLanguageSite", "Die Website hat nur eine Sprache.", "The site has one language.")
     ];
 }

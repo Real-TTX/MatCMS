@@ -137,7 +137,7 @@ public static partial class GuidePublic
             hero.Append(" style=\"background-image:url('").Append(H(CssUrl(ImageUrl(ctx, img, 1200)))).Append("')").Append(Focus(ctx, img) is { } f ? ";background-position:" + H(f) : "").Append('"');
         hero.Append("><div class=\"gg-hero-in\">");
         if (AsApp(ctx) && Logo(ctx) is { Length: > 0 } logo) hero.Append("<img class=\"gg-hero-logo\" src=\"").Append(H(logo)).Append("\" alt=\"").Append(H(ctx.Site.Name)).Append("\">");
-        hero.Append("<p class=\"gg-kicker\">").Append(H(unit.Name)).Append("</p><h1>").Append(H(ctx.T("guestguide.guest.hello", g.FirstName))).Append("</h1>")
+        hero.Append("<p class=\"gg-kicker\">").Append(H(unit.Name)).Append("</p><h1>").Append(H(ctx.T("guestguide.guest.hello", g.Name))).Append("</h1>")
             .Append("<p class=\"gg-lead\"><i class=\"ti ti-calendar\" aria-hidden=\"true\"></i> ").Append(H(GuideGuests.Shown(g.Arrival, ctx.Locale))).Append(" – ")
             .Append(H(GuideGuests.Shown(g.Departure, ctx.Locale))).Append("</p><p class=\"gg-countdown\">").Append(H(Countdown(ctx, g, today))).Append("</p></div></header>");
 

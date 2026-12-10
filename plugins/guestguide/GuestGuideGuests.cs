@@ -6,8 +6,8 @@ using static MatCMS.Plugin.GuestGuide.GuideText;
 
 namespace MatCMS.Plugin.GuestGuide;
 
-/// <summary>A guest's personal link (docs/guestguide-plugin.md §18): who (first name only), which unit, when, in which language — and the arrival time the guest told.</summary>
-public sealed record GuestLink(long Id, string FirstName, long UnitId, DateOnly Arrival, DateOnly Departure, string Locale, string ArrivalTime, string Source,
+/// <summary>A guest's personal link (docs/guestguide-plugin.md §18): who (the name the guest is greeted with — "Anna", "Familie Muster"; column <c>first_name</c>), which unit, when, in which language — and the arrival time the guest told.</summary>
+public sealed record GuestLink(long Id, string Name, long UnitId, DateOnly Arrival, DateOnly Departure, string Locale, string ArrivalTime, string Source,
     string Ref, bool Checkin, DateTime? Created, bool Revoked)
 {
     /// <summary>Came from another plugin (a direct booking), not typed in the back office.</summary>
@@ -96,7 +96,13 @@ public static class GuideGuests
     public static string? Time(string? text) =>
         TimeOnly.TryParseExact((text ?? "").Trim(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var t) ? t.ToString("HH:mm", CultureInfo.InvariantCulture) : null;
 
-    /// <summary>Only the first name is kept: the first word that is not a title ("Dr. Anna Muster" → "Anna"), at most 40 characters.</summary>
+    /// <summary>The longest name a link keeps ("Familie Muster-Schneiderhahn" fits; a whole address does not).</summary>
+    public const int NameMax = 60;
+
+    /// <summary>The name as the host typed it — "Anna", "Familie Muster", "Anna & Ben": one line, single spaces, at most <see cref="NameMax"/> characters.</summary>
+    public static string GuestName(string? name) => Line(string.Join(' ', Line(name, 4 * NameMax).Split(' ', StringSplitOptions.RemoveEmptyEntries)), NameMax);
+
+    /// <summary>A booking's guest name brings only its first name: the first word that is not a title ("Dr. Anna Muster" → "Anna"), at most 40 characters.</summary>
     public static string FirstName(string? name)
     {
         var words = Line(name, 80).Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -144,7 +150,7 @@ public static class GuideGuests
     public sealed record Saved(GuestLink? Link, string? Error);
 
     /// <summary>
-    /// Creates or changes a link from values by name (<c>first_name</c>, <c>unit_id</c>, <c>arrival</c>, <c>departure</c>, <c>locale</c>); only the named
+    /// Creates or changes a link from values by name (<c>first_name</c> = the guest's name as typed, <c>unit_id</c>, <c>arrival</c>, <c>departure</c>, <c>locale</c>); only the named
     /// fields change. The same checks for the back office, the operations and the booking plugin's event.
     /// </summary>
     public static async Task<Saved> SaveAsync(IPluginContext ctx, long id, IReadOnlyDictionary<string, string> values, CancellationToken ct, string source = "", string reference = "", bool? checkin = null)
@@ -154,7 +160,7 @@ public static class GuideGuests
         if (id > 0 && existing is null) return new Saved(null, ctx.T("guestguide.err.noGuest"));
         string V(string k, string current) => values.TryGetValue(k, out var v) ? v : current;
 
-        var name = FirstName(V("first_name", existing?.FirstName ?? ""));
+        var name = GuestName(V("first_name", existing?.Name ?? ""));
         if (name.Length == 0) return new Saved(null, ctx.T("guestguide.err.guestName"));
         var unitId = long.TryParse(V("unit_id", existing is null ? "0" : I(existing.UnitId)), NumberStyles.None, CultureInfo.InvariantCulture, out var u) ? u : 0;
         if (await new GuideStore(ctx.Data).UnitAsync(unitId, ct) is null) return new Saved(null, ctx.T("guestguide.err.guestUnit"));
@@ -244,7 +250,7 @@ public static class GuideGuests
 
     /// <summary>The text of the WhatsApp message, in the guest's language.</summary>
     public static string Message(GuestLink g, string unitName, string url) =>
-        string.Format(CultureInfo.InvariantCulture, GuideStrings.Text(g.Locale, "guestguide.guest.message"), g.FirstName, unitName, url);
+        string.Format(CultureInfo.InvariantCulture, GuideStrings.Text(g.Locale, "guestguide.guest.message"), g.Name, unitName, url);
 
     /// <summary>The "share on WhatsApp" address: no number, the guest picks the chat (the host has the guest's number in WhatsApp, not here).</summary>
     public static string WhatsappShare(string message) => "https://wa.me/?text=" + Uri.EscapeDataString(message);
@@ -272,9 +278,10 @@ public static class GuideGuests
         if (reference.Length < 3) return null;
         var values = new Dictionary<string, string>
         {
-            ["first_name"] = S("name", 120), ["unit_id"] = I(unit.Id), ["arrival"] = S("arrival", 10), ["departure"] = S("departure", 10), ["locale"] = S("locale", 10)
+            ["first_name"] = FirstName(S("name", 120)), ["unit_id"] = I(unit.Id), ["arrival"] = S("arrival", 10), ["departure"] = S("departure", 10), ["locale"] = S("locale", 10)
         };
-        if (existing is not null && FirstName(values["first_name"]).Length == 0) values.Remove("first_name");
+        // a link the booking made once keeps its name: the host may have changed "Anna" into "Familie Muster", and the next mail must not undo that
+        if (existing is not null) values.Remove("first_name");
         var saved = await SaveAsync(ctx, existing?.Id ?? 0, values, ct, source, reference, B("checkin"));
         if (saved.Link is not { } g || !Valid(g, Today, Days(ctx))) return null;
         var token = await MintAsync(ctx.Data, g.Id, false, ct);

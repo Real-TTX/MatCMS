@@ -5,7 +5,7 @@ namespace MatCMS.Plugin.GuestGuide;
 
 /// <summary>
 /// Admin → Gästemappe → Gästelinks (docs/guestguide-plugin.md §18): a personal link for a guest of a portal (Booking.com, Airbnb, Rentlio) or of a site
-/// without the booking plugin — first name, unit, dates, language. The link is shown ONCE, right after it was made (only its hash is stored): copy it,
+/// without the booking plugin — the name the guest is greeted with ("Anna", "Familie Muster"), unit, dates, language. The link is shown ONCE, right after it was made (only its hash is stored): copy it,
 /// send it on WhatsApp, show its QR code. Later only "new link" helps, which ends the old one. The list shows the arrival time a guest told.
 /// </summary>
 public static partial class GuideAdmin
@@ -21,8 +21,8 @@ public static partial class GuideAdmin
         var today = GuideGuests.Today;
         var days = GuideGuests.Days(ctx);
         var guests = (await GuideGuests.AllAsync(ctx.Data, ct)).OrderBy(g => g.Departure < today).ThenBy(g => g.Arrival).ToList();
-        var rows = guests.Select(g => Ui.RowFor(g.FirstName + " " + (units.GetValueOrDefault(g.UnitId)?.Name ?? ""),
-            Ui.Link(g.FirstName, GuestUrl(g.Id)),
+        var rows = guests.Select(g => Ui.RowFor(g.Name + " " + (units.GetValueOrDefault(g.UnitId)?.Name ?? ""),
+            Ui.Link(g.Name, GuestUrl(g.Id)),
             Ui.Text(units.GetValueOrDefault(g.UnitId)?.Name ?? "—") with { Inline = true },
             Ui.Text(GuideGuests.Shown(g.Arrival, AdminLang) + " – " + GuideGuests.Shown(g.Departure, AdminLang)) with { Inline = true },
             Ui.Text(g.ArrivalTime.Length > 0 ? g.ArrivalTime : "—") with { Inline = true },
@@ -31,7 +31,7 @@ public static partial class GuideAdmin
             Ui.Button(ctx.T("guestguide.admin.edit"), GuestUrl(g.Id), UiButtonKind.Ghost, "ti-pencil", small: true)));
         var table = Ui.Table(new[]
             {
-                Ui.Column(ctx.T("guestguide.field.firstName")), Ui.Column(ctx.T("guestguide.admin.unit")), Ui.Column(ctx.T("guestguide.admin.stayDates")),
+                Ui.Column(ctx.T("guestguide.field.guestName")), Ui.Column(ctx.T("guestguide.admin.unit")), Ui.Column(ctx.T("guestguide.admin.stayDates")),
                 Ui.Column(ctx.T("guestguide.admin.arrivalTime")), Ui.Column(ctx.T("guestguide.admin.origin")), Ui.Column(ctx.T("guestguide.admin.state")), Ui.Column("", actions: true)
             },
             rows, searchPlaceholder: guests.Count > 8 ? ctx.T("guestguide.admin.search") : null, pageSize: 50, emptyText: ctx.T("guestguide.admin.noGuests")) with
@@ -84,10 +84,10 @@ public static partial class GuideAdmin
                     // a direct booking would ask for its link again at the next mail: deleting is kept as a revocation, the daily job removes it at its end
                     await GuideGuests.SetRevokedAsync(ctx.Data, guest.Id, true, ct);
                     await ctx.Data.Table(GuideGuests.TKeys).DeleteWhereAsync(DataQuery.Everything.Eq("guest_id", guest.Id), ct);
-                    return PluginResult.Redirect(Section + "/guests", ctx.T("guestguide.admin.guestDeletedBooking", guest.FirstName));
+                    return PluginResult.Redirect(Section + "/guests", ctx.T("guestguide.admin.guestDeletedBooking", guest.Name));
                 case "delete" when guest is not null:
                     await GuideGuests.DeleteAsync(ctx.Data, guest.Id, ct);
-                    return PluginResult.Redirect(Section + "/guests", ctx.T("guestguide.admin.deleted", guest.FirstName));
+                    return PluginResult.Redirect(Section + "/guests", ctx.T("guestguide.admin.deleted", guest.Name));
             }
         }
 
@@ -97,7 +97,7 @@ public static partial class GuideAdmin
         var langs = await GuideChoices.LanguagesAsync(ctx, ct);
         var form = Ui.Form(
             error is null ? null : Ui.Alert(error, UiTone.Error),
-            Ui.Input("first_name", ctx.T("guestguide.field.firstName"), V("first_name", guest?.FirstName ?? "")) with { Required = true, MaxLength = 40, Help = ctx.T("guestguide.field.firstNameHelp") },
+            Ui.Input("first_name", ctx.T("guestguide.field.guestName"), V("first_name", guest?.Name ?? "")) with { Required = true, MaxLength = GuideGuests.NameMax, Help = ctx.T("guestguide.field.guestNameHelp") },
             Ui.Select("unit_id", ctx.T("guestguide.admin.unit"), V("unit_id", I(guest?.UnitId ?? units[0].Id)), units.Select(u => Ui.Option(I(u.Id), u.Name)).ToArray()),
             Ui.Input("arrival", ctx.T("guestguide.field.arrival"), V("arrival", guest is null ? "" : GuideGuests.DayText(guest.Arrival)), UiInputType.Date) with { Required = true },
             Ui.Input("departure", ctx.T("guestguide.field.departure"), V("departure", guest is null ? "" : GuideGuests.DayText(guest.Departure)), UiInputType.Date) with { Required = true },
@@ -124,9 +124,9 @@ public static partial class GuideAdmin
                 Ui.Form(Ui.FormActions(
                     Ui.Submit(ctx.T("guestguide.admin.guestRenew"), UiButtonKind.Primary, "action", "renew", guest.Revoked ? null : ctx.T("guestguide.admin.guestRenewConfirm"), "ti-refresh"),
                     guest.Revoked ? null : Ui.Submit(ctx.T("guestguide.admin.guestRevoke"), UiButtonKind.Ghost, "action", "revoke", ctx.T("guestguide.admin.guestRevokeConfirm"), "ti-link-off"),
-                    Ui.Submit(ctx.T("guestguide.admin.delete"), UiButtonKind.Danger, "action", "delete", ctx.T("guestguide.admin.guestDeleteConfirm", guest.FirstName), "ti-trash"))))
+                    Ui.Submit(ctx.T("guestguide.admin.delete"), UiButtonKind.Danger, "action", "delete", ctx.T("guestguide.admin.guestDeleteConfirm", guest.Name), "ti-trash"))))
         };
-        return PluginResult.Page(Ui.Columns(new UiNode?[] { Ui.Card(form) }, side), guest.FirstName);
+        return PluginResult.Page(Ui.Columns(new UiNode?[] { Ui.Card(form) }, side), guest.Name);
     }
 
     /// <summary>
@@ -144,7 +144,7 @@ public static partial class GuideAdmin
         return PluginResult.Page(Ui.Columns(
             new UiNode?[]
             {
-                Ui.Alert(created ? ctx.T("guestguide.admin.guestCreated", g.FirstName) : ctx.T("guestguide.admin.guestRenewed", g.FirstName), UiTone.Success),
+                Ui.Alert(created ? ctx.T("guestguide.admin.guestCreated", g.Name) : ctx.T("guestguide.admin.guestRenewed", g.Name), UiTone.Success),
                 Ui.Card(ctx.T("guestguide.admin.guestLink"),
                     Ui.Input("link", ctx.T("guestguide.admin.guestLinkField"), url),
                     Ui.Muted(ctx.T("guestguide.admin.guestShownOnce")),
@@ -158,6 +158,6 @@ public static partial class GuideAdmin
             {
                 // the token is shown on this one answer only, so its QR code is drawn into it (an address of its own would carry the token)
                 Ui.Card(ctx.T("guestguide.admin.qr"), Ui.Html(QrCode.Encode(url).ToSvg()), Ui.Muted(ctx.T("guestguide.admin.guestQrHelp")))
-            }), g.FirstName).WithHeader("Cache-Control", "no-store").WithHeader("Referrer-Policy", "no-referrer");
+            }), g.Name).WithHeader("Cache-Control", "no-store").WithHeader("Referrer-Policy", "no-referrer");
     }
 }

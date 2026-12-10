@@ -31,7 +31,8 @@ public static partial class GuideStrings
     }
 
     /// <summary>Every row: the guide's own and the guest links' (<see cref="GuestRows"/>, <see cref="GuestPublicRows"/>). A property — the parts live in two files.</summary>
-    public static (string Key, string De, string En)[] All => _all ??= BaseRows.Concat(GuestRows).Concat(GuestPublicRows).Concat(ConfigRows).ToArray();
+    public static (string Key, string De, string En)[] All => _all ??= BaseRows.Concat(GuestRows).Concat(GuestPublicRows).Concat(ConfigRows)
+        .Concat(UxGuestsRows).Concat(UxUnitsRows).Concat(UxSectionsRows).Concat(UxSettingsRows).ToArray();
     private static (string Key, string De, string En)[]? _all;
 
     private static readonly (string Key, string De, string En)[] BaseRows =

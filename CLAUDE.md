@@ -475,6 +475,10 @@ members (`AddAdminMenu`, `AddBlock`, …) stay for the plugins already written a
   "None" is the `Placeholder` (a field that is not required can be cleared); `AutoSubmit` saves a row's own form at once (ui-fields.js) — no OK button. The first
   version (CMS 1.13.368) had its own drop-down and sent `skip`; the Verein plugin reads both. A native plugin that uses it builds the field in a `NoInlining`
   helper and catches `TypeLoadException`, falling back to a select, so it still loads on an older host.
+  A field that only matters for one choice (an own number only with "own number") carries `UiField.ShowWhen` (API 2.5): the renderer marks its wrapper
+  `data-ui-show-field/-values`, ui-fields.js hides it AND disables it while the other field of the same form has none of the values — so a hidden field
+  posts NOTHING and the server keeps what it stored (never read a missing key as "cleared"); without the script every field shows, so the server accepts
+  both. A native plugin sets it in a `NoInlining` helper catching `MissingMethodException`/`TypeLoadException` (the Gästemappe's `GuideUi.When`).
   On a phone a list row is a compact card (label column 30 %, tighter lines, figures three in a row); a column with `UiColumn.Phone = false` stays off it, and a
   button with an icon AND words (UiRenderer puts the words in `.btn-label`, the core's list rows too — the pencil of "Bearbeiten") shows the icon alone in a list row
   there, the words staying its tooltip and accessible name. A native plugin sets `Phone` in a `NoInlining` helper that catches `MissingMethodException`.

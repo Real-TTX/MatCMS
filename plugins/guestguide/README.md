@@ -46,6 +46,12 @@ In der deutschen Oberfläche heißt es „Gästemappe“. Entwurf und Entscheidu
 - **Name des Gastgebers** im Abschnitt Hilfe & Notfall (`host_name`): Schnellleiste „Ihr Kontakt · Andrea“, Knöpfe „Andrea anrufen“, „Nachricht an Andrea“.
 - Der Karten-Link eines Ortes ohne eigenen Link sucht nach **Name + Adresse** (Google öffnet das Lokal selbst, mit Bewertungen).
 
+**Neu in 0.6 — Backoffice rund gemacht** (`docs/guestguide-plugin.md` §20)
+
+- Gästelinks mit „Name“ statt „Vorname“ („Familie Schmoldt“), Reitern nach Status, „geöffnet“, Kopieren-Knöpfen, Vorschau „So sieht es der Gast“.
+- Felder erscheinen nur, wenn ihre Wahl sie braucht (Toolkit `ShowWhen`, MatCMS mit API 2.5; ältere zeigen alle Felder).
+- Neue Übersicht als Startseite, Menü nach Aufgaben, Listen zeigen, was fehlt; Übersetzen Text für Text mit Original daneben (optional KI-Vorschläge).
+
 **Neu in 0.5 — alles ausdrücklich einstellbar** (`docs/guestguide-plugin.md` §19)
 
 - Keine stille Annahme mehr: WhatsApp des Gastgebers (gleiche Nummer wie Telefon · eigene · keins), Notruf-Knopf (zeigen + Nummer · nicht zeigen),
@@ -65,11 +71,11 @@ In der deutschen Oberfläche heißt es „Gästemappe“. Entwurf und Entscheidu
 - **Geheimes erst ab dem Vortag der Anreise bis zum Abreisetag** (WLAN-Passwort, Zugang); in diesem Fenster hinterlässt der Besuch ein Cookie, mit
   dem auch die normalen Seiten der Unterkunft es zeigen.
 - **Token nur als Hash** (192 Bit, SHA-256); falsche Links zählen wie falsche Kartenschlüssel (10 je Adresse und Stunde).
-- **Backoffice → Gästelinks**: anlegen (Vorname, Unterkunft, Anreise/Abreise, Sprache) — der Link wird EINMAL gezeigt: kopieren, per WhatsApp
+- **Backoffice → Gästelinks**: anlegen (Name wie „Anna“ oder „Familie Schmoldt“, Unterkunft, Anreise/Abreise, Sprache) — der Link wird EINMAL gezeigt: kopieren, per WhatsApp
   (`wa.me`-Text in der Sprache des Gastes), QR-Code; Liste mit Ankunftszeit, Sperren, Neu erzeugen (der alte gilt dann nicht mehr), Löschen.
 - **Direktbuchungen automatisch** (Buchungen 0.19): Gastseite „Gästemappe öffnen“ und Platzhalter `{{gaestemappe}}` in Check-in- und Zugangs-Mail über
   das Ereignis `lodging.guide_link`; der Check-in-Schritt fragt `lodging.checkin`. Ohne Buchungs-Plugin läuft alles von Hand.
-- **Datenschutz**: gespeichert werden nur Vorname, Unterkunft, Daten, Sprache, Ankunftszeit; Einstellung `linkDays` (Standard 14): so viele Tage nach
+- **Datenschutz**: gespeichert werden nur Name, Unterkunft, Daten, Sprache, Ankunftszeit, wann der Link geöffnet wurde; Einstellung `linkDays` (Standard 14): so viele Tage nach
   der Abreise öffnet der Link nicht mehr, ein täglicher Job löscht ihn mit seinen Tokens. Kein Mitgliedskonto beteiligt.
 - Operationen `guest.list/read/create/update/revoke` (alle PersonalData; der Link nur in der Antwort von `guest.create`).
 

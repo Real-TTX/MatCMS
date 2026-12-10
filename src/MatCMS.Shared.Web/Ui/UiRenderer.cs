@@ -333,7 +333,11 @@ public static class UiRenderer
 
         private void FieldOpen(UiField f, bool labelFor = true)
         {
-            _sb.Append(Admin ? "<div class=\"field\">" : "<div class=\"form-field\">");
+            _sb.Append(Admin ? "<div class=\"field\"" : "<div class=\"form-field\"");
+            // shown only while another field has one of the values: ui-fields.js hides AND disables it (a hidden value must not be posted)
+            if (f.ShowWhen is { Field.Length: > 0 } when)
+                _sb.Append(" data-ui-show-field=\"").Append(E(when.Field)).Append("\" data-ui-show-values=\"").Append(E(string.Join("|", when.Values ?? Array.Empty<string>()))).Append('"');
+            _sb.Append('>');
             if (f is UiCheckbox || string.IsNullOrEmpty(f.Label)) return;   // a field with no label (a table of rows inside a card that has its title) has nothing to say above itself
             _sb.Append("<label");
             if (labelFor) _sb.Append(" for=\"").Append(E(FieldId(f))).Append('"');

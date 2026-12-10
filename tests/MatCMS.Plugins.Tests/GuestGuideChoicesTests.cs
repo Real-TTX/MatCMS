@@ -404,8 +404,8 @@ public class GuestGuideChoicesTests : IClassFixture<GuestGuideApp>
         }
         // the page: the default language by name (the test admin reads English), tabs too
         var unit = await NewUnitAsync("Sprachname");
-        var page = Decode(await _f.Admin.GetStringAsync("/admin/p/guestguide/translations"));
-        Assert.Contains("Texts in German", page);
+        var page = Decode(await _f.Admin.GetStringAsync("/admin/p/guestguide/translations/unit/" + unit + "?lang=en"));
+        Assert.Contains("German → English", page);
         var edit = Decode(await _f.Admin.GetStringAsync("/admin/p/guestguide/units/" + unit + "?lang=en"));
         Assert.Contains("Translation into English", edit);
         Assert.Contains(">English<", edit);

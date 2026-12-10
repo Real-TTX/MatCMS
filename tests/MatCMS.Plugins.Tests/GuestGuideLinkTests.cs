@@ -70,6 +70,8 @@ public class GuestGuideLinkTests : IClassFixture<GuestGuideApp>
         Assert.Null(GuideGuests.Time("16:30<script>"));
         Assert.Equal("Anna", GuideGuests.FirstName("  Anna Maria Muster "));
         Assert.Equal("Anna", GuideGuests.FirstName("Dr. Anna Muster"));
+        Assert.Equal("Familie Muster", GuideGuests.GuestName("  Familie \n Muster "));
+        Assert.Equal(GuideGuests.NameMax, GuideGuests.GuestName(new string('x', 200)).Length);
         // a row near the end of the calendar (a typo, a restore) never throws — the deletion job must keep running
         var far = g with { Arrival = DateOnly.MaxValue.AddDays(-2), Departure = DateOnly.MaxValue };
         Assert.True(GuideGuests.Valid(far, new DateOnly(2027, 7, 1), 14));
@@ -88,12 +90,13 @@ public class GuestGuideLinkTests : IClassFixture<GuestGuideApp>
     {
         var unit = await UnitAsync("Ruza", "Sun2027!", "Box 4711");
         await _f.OpAsync("entry.create", new JsonObject { ["section"] = "arrival", ["name"] = "Parken", ["text"] = "Parkplatz der Ruza im Hof.", ["units"] = new JsonArray(unit) });
-        var (id, token, admin) = await LinkAsync(unit, "Anna Muster", 10, 7);
-        Assert.Contains("wa.me/?text=", admin);                                                       // WhatsApp with the message
+        var (id, token, admin) = await LinkAsync(unit, "  Familie   Muster ", 10, 7);
+        Assert.Contains("wa.me/?text=", admin);
+        Assert.Contains("Hallo Familie Muster,", Decode(admin));                                  // the WhatsApp message greets the same way                                                       // WhatsApp with the message
         Assert.Contains("<svg", admin);                                                               // the QR code
         // the database holds the hash, never the token
         Assert.Equal(0, _f.Db(db => db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM p_guestguide_guest_keys WHERE hash = {0}", token).AsEnumerable().Single()));
-        Assert.Equal("Anna", _f.Db(db => db.Database.SqlQueryRaw<string>("SELECT first_name AS Value FROM p_guestguide_guests WHERE id = {0}", id).AsEnumerable().Single()));
+        Assert.Equal("Familie Muster", _f.Db(db => db.Database.SqlQueryRaw<string>("SELECT first_name AS Value FROM p_guestguide_guests WHERE id = {0}", id).AsEnumerable().Single()));   // the name as typed, one line
         // later the link is not shown again
         Assert.DoesNotContain(token, await _f.Admin.GetStringAsync("/admin/p/guestguide/guests/" + id));
         Assert.DoesNotContain(token, await _f.Admin.GetStringAsync("/admin/p/guestguide/guests"));
@@ -104,7 +107,7 @@ public class GuestGuideLinkTests : IClassFixture<GuestGuideApp>
         Assert.Equal("no-referrer", res.Headers.GetValues("Referrer-Policy").Single());
         Assert.Contains("noindex", res.Headers.GetValues("X-Robots-Tag").Single());
         var page = Decode(await res.Content.ReadAsStringAsync());
-        Assert.Contains("Willkommen, Anna!", page);
+        Assert.Contains("Willkommen, Familie Muster!", page);
         Assert.Contains("Noch 10 Tage bis zur Anreise", page);
         Assert.Contains("Parken hinter dem Haus.", page);                                              // step 1
         Assert.Contains("Parkplatz der Ruza im Hof.", page);                                           // … with the points of "Ankommen"
@@ -115,7 +118,7 @@ public class GuestGuideLinkTests : IClassFixture<GuestGuideApp>
         Assert.Contains("Steht hier ab dem " + GuideGuests.Shown(GuideGuests.Today.AddDays(9), "de"), page);
         Assert.False(res.Headers.TryGetValues("Set-Cookie", out var c) && c.Any(x => x.StartsWith("guestguide.guest=")));   // no cookie outside the window
         // English through the language prefix, the same token
-        Assert.Contains("Welcome, Anna!", Decode(await guest.GetStringAsync("/en/guide/g/" + token)));
+        Assert.Contains("Welcome, Familie Muster!", Decode(await guest.GetStringAsync("/en/guide/g/" + token)));
     }
 
     [Fact]
@@ -205,7 +208,7 @@ public class GuestGuideLinkTests : IClassFixture<GuestGuideApp>
     {
         var unit = await UnitAsync("Kala", "", "");
         var slug = _f.Db(db => db.Database.SqlQueryRaw<string>("SELECT slug AS Value FROM p_guestguide_units WHERE id = {0}", unit).AsEnumerable().Single());
-        var created = await _f.OpAsync("guest.create", new JsonObject { ["first_name"] = "Eva", ["unit"] = slug, ["arrival"] = Day(4), ["departure"] = Day(9), ["locale"] = "en" });
+        var created = await _f.OpAsync("guest.create", new JsonObject { ["name"] = "Familie Eva Muster", ["unit"] = slug, ["arrival"] = Day(4), ["departure"] = Day(9), ["locale"] = "en" });
         Assert.Equal("applied", created["status"]!.GetValue<string>());
         var url = created["data"]!["url"]!.GetValue<string>();
         Assert.Contains("/en/guide/g/", url);
@@ -213,6 +216,10 @@ public class GuestGuideLinkTests : IClassFixture<GuestGuideApp>
         var read = await _f.OpAsync("guest.read", new JsonObject { ["id"] = id });
         Assert.Null(read["data"]!["url"]);                                                             // never readable again
         Assert.Equal("coming", read["data"]!["state"]!.GetValue<string>());
+        Assert.Equal("Familie Eva Muster", read["data"]!["name"]!.GetValue<string>());
+        Assert.Equal("Familie Eva Muster", read["data"]!["first_name"]!.GetValue<string>());   // the shipped field stays
+        await _f.OpAsync("guest.update", new JsonObject { ["id"] = id, ["first_name"] = "Eva" });                       // the shipped argument still works
+        Assert.Equal("Eva", (await _f.OpAsync("guest.read", new JsonObject { ["id"] = id }))["data"]!["name"]!.GetValue<string>());
 
         var revoke = await _f.OpAsync("guest.revoke", new JsonObject { ["id"] = id });
         Assert.Equal("revoked", (await _f.OpAsync("guest.read", new JsonObject { ["id"] = id }))["data"]!["state"]!.GetValue<string>());
@@ -282,9 +289,16 @@ public class GuestGuideLinkTests : IClassFixture<GuestGuideApp>
         Assert.Equal(1, _f.Db(db => db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM p_booking_keys WHERE booking_id = {0} AND via = 'guide'", bookingId).AsEnumerable().Single()));
         Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync(checkinPath)).StatusCode);
 
-        // a second ask for the same stay keeps ONE link row (a fresh token, same guest)
+        // the host renames the link in the back office ("Familie Gost"); a second ask for the same stay keeps ONE row (a fresh token, same guest) AND the host's name
+        var linkId = _f.Db(db => db.Database.SqlQueryRaw<long>("SELECT id AS Value FROM p_guestguide_guests WHERE ref = {0}", "booking:" + bookingId).AsEnumerable().Single());
+        await _f.PostAsync("/admin/p/guestguide/guests/" + linkId, new Dictionary<string, string> { ["action"] = "save", ["first_name"] = "Familie Gost", ["locale"] = "de" });
         await guest.GetAsync("/buchung/gast/" + key + "/mappe");
         Assert.Equal(1, _f.Db(db => db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM p_guestguide_guests WHERE ref = {0}", "booking:" + bookingId).AsEnumerable().Single()));
+        Assert.Equal("Familie Gost", _f.Db(db => db.Database.SqlQueryRaw<string>("SELECT first_name AS Value FROM p_guestguide_guests WHERE ref = {0}", "booking:" + bookingId).AsEnumerable().Single()));
+        // … and stays through every later ask too (the flag must survive the ask that kept the name)
+        await guest.GetAsync("/buchung/gast/" + key + "/mappe");
+        await guest.GetAsync("/buchung/gast/" + key + "/mappe");
+        Assert.Equal("Familie Gost", _f.Db(db => db.Database.SqlQueryRaw<string>("SELECT first_name AS Value FROM p_guestguide_guests WHERE ref = {0}", "booking:" + bookingId).AsEnumerable().Single()));
 
         // moved by the host: the link follows the stay's new dates
         _f.Db(db => db.Database.ExecuteSqlRaw("UPDATE p_booking_bookings SET arrival = {0}, departure = {1} WHERE id = {2}", Day(7), Day(12), bookingId));

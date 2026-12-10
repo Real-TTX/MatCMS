@@ -333,4 +333,57 @@ public class GuestGuideChoicesTests : IClassFixture<GuestGuideApp>
         Assert.Equal(HttpStatusCode.Redirect, res.StatusCode);
         Assert.Empty((await _f.OpAsync("section.read", new JsonObject { ["id"] = id }))["data"]!["units"]!.AsArray());
     }
+
+    [Fact]
+    public async Task A_value_sent_without_its_choice_is_refused_instead_of_kept_where_nobody_sees_it()
+    {
+        var unit = await NewUnitAsync("Ohne Wahl");
+        await _f.OpAsync("unit.update", new JsonObject { ["id"] = unit, ["times_mode"] = "house" });
+        Assert.NotEqual("applied", (await _f.OpAsync("unit.update", new JsonObject { ["id"] = unit, ["check_in"] = "17:00" }))["status"]!.GetValue<string>());
+        Assert.Equal("applied", (await _f.OpAsync("unit.update", new JsonObject { ["id"] = unit, ["check_in"] = "17:00", ["times_mode"] = "own" }))["status"]!.GetValue<string>());
+        // a save that does not touch the times never fails on them (the Wi-Fi page, a translation)
+        _f.Db(db => db.Database.ExecuteSqlRaw("UPDATE p_guestguide_units SET check_in = '', check_out = '' WHERE id = {0}", unit));
+        var wifi = await _f.PostAsync("/admin/p/guestguide/access", new Dictionary<string, string> { ["action"] = "save", ["id"] = unit.ToString(CultureInfo.InvariantCulture), ["wifi_name"] = "Neu", ["wifi_pass"] = "", ["access"] = "" });
+        Assert.DoesNotContain("error", wifi.Headers.Location?.ToString() ?? "");
+        Assert.Equal("Neu", (await _f.OpAsync("unit.read", new JsonObject { ["id"] = unit }))["data"]!["wifi_name"]!.GetValue<string>());
+
+        var help = await SectionIdAsync("help");
+        await _f.OpAsync("section.update", new JsonObject { ["id"] = help, ["host_phone"] = "+385 99 441 3180", ["host_whatsapp_mode"] = "phone", ["emergency_mode"] = "on", ["emergency"] = "112" });
+        Assert.NotEqual("applied", (await _f.OpAsync("section.update", new JsonObject { ["id"] = help, ["host_whatsapp"] = "+49 170 1234567" }))["status"]!.GetValue<string>());
+        // a number WhatsApp cannot open (no country code) is refused, "no WhatsApp" with it is fine
+        Assert.NotEqual("applied", (await _f.OpAsync("section.update", new JsonObject { ["id"] = help, ["host_phone"] = "099 441 3180" }))["status"]!.GetValue<string>());
+        Assert.Equal("applied", (await _f.OpAsync("section.update", new JsonObject { ["id"] = help, ["host_phone"] = "099 441 3180", ["host_whatsapp_mode"] = "none" }))["status"]!.GetValue<string>());
+        // a title alone never fails on the choices
+        Assert.Equal("applied", (await _f.OpAsync("section.update", new JsonObject { ["id"] = help, ["title"] = "Hilfe" }))["status"]!.GetValue<string>());
+        await _f.OpAsync("section.update", new JsonObject { ["id"] = help, ["host_phone"] = "+385 99 441 3180", ["host_whatsapp_mode"] = "phone", ["title"] = "" });
+
+        // units named by something that is no unit here would have meant "all" — refused
+        var trips = await SectionIdAsync("trips");
+        Assert.NotEqual("applied", (await _f.OpAsync("section.update", new JsonObject { ["id"] = trips, ["units"] = new JsonArray("lavanda") }))["status"]!.GetValue<string>());
+        Assert.NotEqual("applied", (await _f.OpAsync("section.update", new JsonObject { ["id"] = trips, ["units"] = new JsonArray(999999) }))["status"]!.GetValue<string>());
+        // a review button without its link
+        Assert.NotEqual("applied", (await _f.OpAsync("entry.create", new JsonObject { ["section"] = "goodbye", ["name"] = "Google" }))["status"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task The_options_have_operations_with_an_undo()
+    {
+        await _f.InstallAsync();
+        var read = await _f.OpAsync("options.read", new JsonObject());
+        Assert.Equal(6, read["data"]!["steps"]!.AsArray().Count);
+        var set = await _f.OpAsync("options.update", new JsonObject
+        {
+            ["steps"] = new JsonArray(new JsonObject { ["step"] = "keys", ["on"] = true }, new JsonObject { ["step"] = "travel", ["on"] = false }), ["languages"] = new JsonArray("de")
+        });
+        Assert.Equal("applied", set["status"]!.GetValue<string>());
+        var now = await _f.OpAsync("options.read", new JsonObject());
+        Assert.Equal("keys", now["data"]!["steps"]![0]!["step"]!.GetValue<string>());
+        Assert.False(now["data"]!["steps"]!.AsArray().Single(s => s!["step"]!.GetValue<string>() == "travel")!["on"]!.GetValue<bool>());
+        Assert.Single(now["data"]!["languages"]!.AsArray());
+        Assert.NotEqual("applied", (await _f.OpAsync("options.update", new JsonObject { ["steps"] = new JsonArray(new JsonObject { ["step"] = "dance" }) }))["status"]!.GetValue<string>());
+        await _f.UndoAsync(set);
+        var back = await _f.OpAsync("options.read", new JsonObject());
+        Assert.Equal("travel", back["data"]!["steps"]![0]!["step"]!.GetValue<string>());
+        Assert.True(back["data"]!["all"]!.GetValue<bool>());
+    }
 }

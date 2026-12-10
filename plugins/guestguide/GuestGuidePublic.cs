@@ -79,7 +79,8 @@ public static partial class GuidePublic
 
     /// <summary>A language the guide is not offered in (Gästemappe → Sprachen): the same page in the site's default language.</summary>
     private static PluginResult? LanguageGate(IPluginContext ctx, GuideView view, string? unit, string? section) =>
-        view.Languages.Contains(ctx.Locale) ? null : PluginResult.Redirect(Url(ctx, unit, section, GuideView.DefaultLocale(ctx)));
+        view.Languages.Contains(ctx.Locale) ? null : PluginResult.Redirect(Url(ctx, unit, section, GuideView.DefaultLocale(ctx))
+            + (ctx.Request.Q("choose") == "1" ? "?choose=1" : ""));
 
     private static async Task<PluginResult> HomeAsync(IPluginContext ctx, CancellationToken ct)
     {
@@ -338,7 +339,7 @@ public static partial class GuidePublic
             if (e.Name.Length > 0) sb.Append("<h2>").Append(H(e.Name)).Append("</h2>");
             if (e.Text.Length > 0) sb.Append("<div class=\"gg-text\">").Append(Render(e.Text)).Append("</div>");
             if (GuideChoices.Route(ctx, e, byName: false) is { Length: > 0 } map)
-                sb.Append("<span class=\"gg-btns\">").Append(Button(map, "ti-route", e.Address.Length > 0 ? e.Address : "Maps", true)).Append("</span>");
+                sb.Append("<span class=\"gg-btns\">").Append(Button(map, "ti-route", e.Address.Length > 0 ? e.Address : ctx.T("guestguide.pub.route"), true)).Append("</span>");
             sb.Append("</div></div>");
         }
         return sb.ToString();

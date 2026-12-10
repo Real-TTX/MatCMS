@@ -24,6 +24,7 @@ public static partial class GuideAdmin
             .Page("units", null, UnitsAsync)
             .Page("units/{id}", null, UnitAsync)
             .Page("units/{id}/card", null, CardAsync)
+            .Page("units/{id}/qr", null, QrAsync)
             .Page("access", null, AccessAsync)
             .Page("guests", null, GuestsAsync)
             .Page("guests/{id}", null, GuestAsync)
@@ -34,7 +35,7 @@ public static partial class GuideAdmin
             .Page("translations", null, TranslationsAsync)
             .Page("languages", null, LanguagesAsync)
             .Page("print", null, PrintAsync)
-            .Link("guestguide.admin.units", "units", "ti-home", "guestguide.nav.content", false, "units/{id}")
+            .Link("guestguide.admin.units", "units", "ti-home", "guestguide.nav.content", false, "units/{id}", "units/{id}/card")
             .Link("guestguide.admin.sections", "sections", "ti-layout-grid", null, false, "sections/{id}", "entries/{id}")
             .Link("guestguide.admin.translations", "translations", "ti-language")
             .Link("guestguide.admin.guests", "guests", "ti-users", "guestguide.nav.guests", false, "guests/{id}")
@@ -87,25 +88,31 @@ public static partial class GuideAdmin
     private static UiNode[] UnitChoice(IPluginContext ctx, IReadOnlyList<Unit> units, IReadOnlyList<long> chosen, string help)
     {
         if (units.Count < 2) return Array.Empty<UiNode>();
-        var nodes = new List<UiNode>
+        return new UiNode[]
         {
             Ui.Select("for", ctx.T("guestguide.admin.forUnits"), chosen.Count == 0 ? "all" : "some",
-                Ui.Option("all", ctx.T("guestguide.admin.forAll")), Ui.Option("some", ctx.T("guestguide.admin.forSome"))) with { Help = help }
+                Ui.Option("all", ctx.T("guestguide.admin.forAll")), Ui.Option("some", ctx.T("guestguide.admin.forSome"))),
+            new UiCheckList("units", ctx.T("guestguide.admin.chosenUnits"))
+            {
+                Options = units.Select(u => Ui.Option(I(u.Id), u.Name)).ToList(), Checked = chosen.Select(I).ToList(), Help = help
+            }
         };
-        nodes.AddRange(units.Select(u => (UiNode)Ui.Checkbox("unit_" + I(u.Id), u.Name, chosen.Contains(u.Id))));
-        return nodes.ToArray();
     }
+
+    /// <summary>The units ticked in the check list (it posts <c>units~{position}</c>, by the order the list was drawn in).</summary>
+    private static IEnumerable<Unit> Ticked(IPluginContext ctx, IReadOnlyList<Unit> units) =>
+        units.Where((u, i) => On(ctx.Request.F("units~" + I(i))));
 
     /// <summary>The posted choice as the stored list ("" = all); null when "only these" was chosen without ticking one.</summary>
     private static string? PostedUnits(IPluginContext ctx, IReadOnlyList<Unit> units)
     {
         if (units.Count < 2 || ctx.Request.F("for") != "some") return "";
-        var ids = GuideStore.IdList(units.Where(u => On(ctx.Request.F("unit_" + I(u.Id)))).Select(u => u.Id));
+        var ids = GuideStore.IdList(Ticked(ctx, units).Select(u => u.Id));
         return ids.Length == 0 ? null : ids;
     }
 
     private static IReadOnlyList<long> ShownUnits(IPluginContext ctx, IReadOnlyList<Unit> units, bool fromPost, IReadOnlyList<long> stored) =>
-        fromPost ? (ctx.Request.F("for") == "some" ? units.Where(u => On(ctx.Request.F("unit_" + I(u.Id)))).Select(u => u.Id).ToList() : Array.Empty<long>()) : stored;
+        fromPost ? (ctx.Request.F("for") == "some" ? Ticked(ctx, units).Select(u => u.Id).ToList() : Array.Empty<long>()) : stored;
 
     private static UiNode FormatHelp(IPluginContext ctx) => Ui.Card(ctx.T("guestguide.admin.formatTitle"), Ui.Muted(ctx.T("guestguide.admin.formatHelp")));
 
@@ -135,7 +142,7 @@ public static partial class GuideAdmin
 
         var units = await store.UnitsAsync(ct);
         var rows = units.Select((u, i) => Ui.RowFor(u.Name + " " + u.Slug,
-            Ui.Html($"<a href=\"{UnitUrl(u.Id)}\"><strong>{H(u.Name)}</strong></a>" + (u.Summary.Length > 0 ? $"<div class=\"muted\">{H(u.Summary)}</div>" : "")),
+            Ui.Stack(Ui.Link(u.Name, UnitUrl(u.Id)), u.Summary.Length > 0 ? Ui.Muted(u.Summary) : null),
             Ui.Text("/guide/" + u.Slug) with { Inline = true, Mono = true },
             Ui.Text(TimesLabel(ctx, u)) with { Inline = true },
             Ui.Text(u.WifiName.Length > 0 ? u.WifiName : "—") with { Inline = true },
@@ -233,6 +240,7 @@ public static partial class GuideAdmin
                 Ui.Columns(new UiNode?[]
                 {
                     LanguageTabs(ctx, langs, UnitUrl(unit.Id), lang, def),
+                    Ui.Alert(ctx.T("guestguide.admin.translateHelp", lang.ToUpperInvariant())),
                     Ui.Card(ctx.T("guestguide.admin.cardGeneral"),
                         Ui.Input("name", ctx.T("guestguide.field.name"), T("name")) with { MaxLength = 120, Placeholder = unit.Name },
                         Ui.Input("summary", ctx.T("guestguide.field.summary"), T("summary")) with { MaxLength = 300, Placeholder = unit.Summary }),
@@ -245,7 +253,7 @@ public static partial class GuideAdmin
                         Ui.TextArea("ob_travel", ctx.T("guestguide.field.obTravel"), T("ob_travel"), 3) with { Placeholder = unit.ObTravel },
                         Ui.TextArea("ob_checkin", ctx.T("guestguide.field.obCheckin"), T("ob_checkin"), 2) with { Placeholder = unit.ObCheckin },
                         Ui.TextArea("ob_keys", ctx.T("guestguide.field.obKeys"), T("ob_keys"), 2) with { Placeholder = unit.ObKeys })
-                }, new UiNode?[] { Ui.Card(ctx.T("guestguide.admin.translation"), Ui.Muted(ctx.T("guestguide.admin.translateHelp", lang.ToUpperInvariant()))), FormatHelp(ctx) }),
+                }, new UiNode?[] { FormatHelp(ctx) }),
                 Ui.FormActions(Ui.Submit(ctx.T("guestguide.admin.save"), name: "action", value: "save"),
                     Ui.Button(ctx.T("guestguide.admin.backToUnits"), Section + "/units", UiButtonKind.Ghost)));
             return PluginResult.Page(translated, unit.Name);
@@ -260,7 +268,9 @@ public static partial class GuideAdmin
             Ui.Card(ctx.T("guestguide.admin.cardGeneral"),
                 Ui.Input("name", ctx.T("guestguide.field.name"), V("name", unit?.Name ?? "")) with { Required = true, MaxLength = 120, Placeholder = ctx.T("guestguide.field.namePlaceholder") },
                 Ui.Input("summary", ctx.T("guestguide.field.summary"), V("summary", unit?.Summary ?? "")) with { MaxLength = 300, Help = ctx.T("guestguide.field.summaryHelp") },
-                Ui.Image("image", ctx.T("guestguide.field.image"), V("image", unit?.Image ?? ""))),
+                Ui.Image("image", ctx.T("guestguide.field.image"), V("image", unit?.Image ?? "")),
+                Ui.Input("slug", ctx.T("guestguide.field.slug"), V("slug", unit?.Slug ?? "")) with { MaxLength = 60, Help = ctx.T("guestguide.field.slugHelp") },
+                Ui.Checkbox("active", ctx.T("guestguide.field.active"), B("active", unit?.Active ?? true))),
             Ui.Card(ctx.T("guestguide.admin.stay"),
                 Ui.Select("times_mode", ctx.T("guestguide.field.timesMode"), V("times_mode", unit is null ? GuideChoices.TimesHouse : GuideChoices.TimesMode(unit)),
                     Ui.Option(GuideChoices.TimesHouse, ctx.T("guestguide.times.house", houseTimes)), Ui.Option(GuideChoices.TimesOwn, ctx.T("guestguide.times.own")),
@@ -282,35 +292,49 @@ public static partial class GuideAdmin
                 Ui.TextArea("ob_checkin", ctx.T("guestguide.field.obCheckin"), V("ob_checkin", unit?.ObCheckin ?? ""), 2) with { Help = ctx.T("guestguide.field.obCheckinHelp") },
                 Ui.TextArea("ob_keys", ctx.T("guestguide.field.obKeys"), V("ob_keys", unit?.ObKeys ?? ""), 2) with { Help = ctx.T("guestguide.field.obKeysHelp") })
         };
-        var side = new List<UiNode?>
-        {
-            Ui.Card(ctx.T("guestguide.admin.cardShown"),
-                Ui.Checkbox("active", ctx.T("guestguide.field.active"), B("active", unit?.Active ?? true)),
-                Ui.Input("slug", ctx.T("guestguide.field.slug"), V("slug", unit?.Slug ?? "")) with { MaxLength = 60, Help = ctx.T("guestguide.field.slugHelp") },
-                unit is null ? null : Ui.Button(ctx.T("guestguide.admin.view"), GuidePublic.Url(ctx, unit.Slug, null, def) + "?k=" + Uri.EscapeDataString(unit.QrKey), UiButtonKind.Ghost, "ti-external-link", small: true) with { NewTab = true })
-        };
+        // the side is OUTSIDE the form: "new QR key" is an action of its own and must not post (and lose) what is typed on the left
+        var side = new List<UiNode?>();
         if (unit is not null)
         {
             var cardUrl = GuidePrint.CardUrl(ctx, unit, def);
             side.Add(Ui.Card(ctx.T("guestguide.admin.qr"),
-                Ui.Html("<div style=\"max-width:200px;margin:0 auto\">" + QrCode.Encode(cardUrl).ToSvg() + "</div>"),
+                Ui.Img(UnitUrl(unit.Id) + "/qr", ctx.T("guestguide.admin.qr"), 200),
                 Ui.KeyValue((ctx.T("guestguide.admin.qrLink"), cardUrl)),
                 Ui.Muted(ctx.T("guestguide.admin.qrHelp")),
                 Ui.Inline(
-                    Ui.Button(ctx.T("guestguide.admin.cardA6"), UnitUrl(unit.Id) + "/card", UiButtonKind.Ghost, "ti-file-type-pdf", small: true) with { NewTab = true },
-                    Ui.Button(ctx.T("guestguide.admin.cardTent"), UnitUrl(unit.Id) + "/card?format=tent", UiButtonKind.Ghost, "ti-file-type-pdf", small: true) with { NewTab = true }),
-                Ui.Submit(ctx.T("guestguide.admin.newKey"), UiButtonKind.Ghost, "action", "newKey", ctx.T("guestguide.admin.newKeyConfirm"), "ti-refresh")));
-            if (unit.Source.Length > 0) side.Add(Ui.Card(ctx.T("guestguide.admin.source"), Ui.Muted(ctx.T("guestguide.admin.fromSource", unit.Source))));
+                    Ui.Button(ctx.T("guestguide.admin.cardA6"), UnitUrl(unit.Id) + "/card", UiButtonKind.Primary, "ti-file-type-pdf", small: true) with { NewTab = true },
+                    Ui.Button(ctx.T("guestguide.admin.cardTent"), UnitUrl(unit.Id) + "/card?format=tent", UiButtonKind.Ghost, "ti-file-type-pdf", small: true) with { NewTab = true },
+                    Ui.Button(ctx.T("guestguide.admin.view"), GuidePublic.Url(ctx, unit.Slug, null, def) + "?k=" + Uri.EscapeDataString(unit.QrKey), UiButtonKind.Ghost, "ti-external-link", small: true) with { NewTab = true }),
+                Ui.Action(ctx.T("guestguide.admin.newKey"), "newKey", null, UiButtonKind.Ghost, ctx.T("guestguide.admin.newKeyConfirm"), "ti-refresh") with { WithLabel = true }));
+            if (unit.Source.Length > 0) side.Add(Ui.Card(ctx.T("guestguide.admin.source"), Ui.Muted(ctx.T("guestguide.admin.fromSource", SourceName(ctx, unit.Source)))));
         }
         side.Add(FormatHelp(ctx));
         var form = Ui.Form(
-            alert, Ui.Hidden("lang", lang),
-            Ui.Columns(new UiNode?[] { unit is null ? null : LanguageTabs(ctx, langs, UnitUrl(unit.Id), lang, def) }.Concat(main), side),
+            new UiNode?[] { alert, Ui.Hidden("lang", lang) }.Concat(main).Append(
             Ui.FormActions(Ui.Submit(ctx.T("guestguide.admin.save"), name: "action", value: "save"),
                 Ui.Button(ctx.T("guestguide.admin.backToUnits"), Section + "/units", UiButtonKind.Ghost),
-                unit is null ? null : Ui.Submit(ctx.T("guestguide.admin.delete"), UiButtonKind.Danger, "action", "delete", ctx.T("guestguide.admin.deleteUnitConfirm", unit.Name), "ti-trash")))
+                unit is null ? null : Ui.Submit(ctx.T("guestguide.admin.delete"), UiButtonKind.Danger, "action", "delete", ctx.T("guestguide.admin.deleteUnitConfirm", unit.Name), "ti-trash"))).ToArray())
             with { Action = UnitUrl(unit?.Id ?? 0) };
-        return PluginResult.Page(form, unit?.Name ?? ctx.T("guestguide.admin.newUnit"));
+        return PluginResult.Page(Ui.Columns(new UiNode?[] { unit is null ? null : LanguageTabs(ctx, langs, UnitUrl(unit.Id), lang, def), form }, side),
+            unit?.Name ?? ctx.T("guestguide.admin.newUnit"));
+    }
+
+    /// <summary>"booking:nada" → "Buchungen · nada": the other plugin by its name, the unit by its key there.</summary>
+    private static string SourceName(IPluginContext ctx, string source)
+    {
+        var i = source.IndexOf(':');
+        var plugin = i > 0 ? source[..i] : source;
+        var name = plugin == "booking" ? ctx.T("guestguide.admin.sourceBooking") : plugin;
+        return i > 0 ? name + " · " + source[(i + 1)..] : name;
+    }
+
+    /// <summary>The QR code of a unit's card as a picture (the card's link with its key — back office only).</summary>
+    public static async Task<PluginResult> QrAsync(IPluginContext ctx, CancellationToken ct)
+    {
+        var unit = await new GuideStore(ctx.Data).UnitAsync(Id(ctx), ct);
+        if (unit is null) return PluginResult.NotFound();
+        var svg = QrCode.Encode(GuidePrint.CardUrl(ctx, unit, GuideView.DefaultLocale(ctx))).ToSvg();
+        return PluginResult.File(System.Text.Encoding.UTF8.GetBytes(svg), "image/svg+xml").WithHeader("Cache-Control", "no-store");
     }
 
     /// <summary>The PDF of one unit's card (<c>?format=tent</c> the tent card, <c>?lang=</c> its language, <c>?en=1</c> with English underneath).</summary>
@@ -422,7 +446,7 @@ public static partial class GuideAdmin
         var units = await store.UnitsAsync(ct);
         var entries = await store.AllEntriesAsync(ct);
         var rows = sections.Select((s, i) => Ui.RowFor(GuidePublic.TitleOf(ctx, s) + " " + s.Kind,
-            Ui.Html($"<a href=\"{SectionUrl(s.Id)}\"><i class=\"ti {H(s.ShownIcon)}\" aria-hidden=\"true\"></i> <strong>{H(GuidePublic.TitleOf(ctx, s))}</strong></a>"),
+            Ui.Link(GuidePublic.TitleOf(ctx, s), SectionUrl(s.Id)),
             Ui.Text(ctx.T("guestguide.kind." + s.Kind + ".name")) with { Inline = true },
             Ui.Text(s.Units.Count == 0 ? ctx.T("guestguide.admin.allUnits") : string.Join(", ", units.Where(u => s.Units.Contains(u.Id)).Select(u => u.Name))) with { Inline = true },
             SectionKind.HasEntries(s.Kind) ? I(entries.Count(e => e.SectionId == s.Id)) : "—",
@@ -437,15 +461,15 @@ public static partial class GuideAdmin
                 Ui.Column(ctx.T("guestguide.field.title")), Ui.Column(ctx.T("guestguide.field.kind")), Ui.Column(ctx.T("guestguide.admin.forUnits")),
                 Ui.Column(ctx.T("guestguide.admin.entries"), right: true), Ui.Column(ctx.T("guestguide.admin.state")), Ui.Column("", actions: true)
             },
-            rows, emptyText: ctx.T("guestguide.admin.noSections"));
+            rows, emptyText: ctx.T("guestguide.admin.noSections")) with
+        {
+            Below = new UiNode[] { Ui.Button(ctx.T("guestguide.admin.newSection"), "#", icon: "ti-plus") with { Opens = "gg-new-section" } }
+        };
         var add = Ui.Form(
             Ui.Select("kind", ctx.T("guestguide.field.kind"), SectionKind.Places, SectionKind.All.Select(k => Ui.Option(k, ctx.T("guestguide.kind." + k + ".name"))).ToArray())
                 with { Help = ctx.T("guestguide.admin.kindsHelp") },
             Ui.FormActions(Ui.Submit(ctx.T("guestguide.admin.newSection"), icon: "ti-plus"))) with { Action = SectionUrl(0) };
-        return PluginResult.Page(Ui.Stack(
-            Ui.PageHead(null, null, Ui.Button(ctx.T("guestguide.admin.open"), GuidePublic.Root, UiButtonKind.Ghost, "ti-external-link") with { NewTab = true }),
-            table,
-            Ui.Card(ctx.T("guestguide.admin.newSection"), add)), ctx.T("guestguide.admin.sections"));
+        return PluginResult.Page(Ui.Stack(table, Ui.Dialog("gg-new-section", ctx.T("guestguide.admin.newSection"), add)), ctx.T("guestguide.admin.sections"));
     }
 
     public static async Task<PluginResult> SectionAsync(IPluginContext ctx, CancellationToken ct)
@@ -505,7 +529,7 @@ public static partial class GuideAdmin
             var entries = await store.EntriesAsync(section.Id, ct);
             var texts = isDefault ? GuideTexts.None : await store.TextsAsync(lang, ct);
             var rows = entries.Select((e, i) => Ui.RowFor(e.Name + " " + e.Category,
-                Ui.Html($"<a href=\"{EntryUrl(e.Id)}{(isDefault ? "" : "?lang=" + lang)}\">" + (e.Icon.Length > 0 ? $"<i class=\"ti {H(e.Icon)}\" aria-hidden=\"true\"></i> " : "") + $"<strong>{H(e.Name)}</strong></a>"),
+                Ui.Link(e.Name, EntryUrl(e.Id) + (isDefault ? "" : "?lang=" + lang)),
                 !isDefault && !texts.Has("entry", e.Id, lang, "name") ? Ui.Badge(ctx.T("guestguide.admin.untranslated"), UiTone.Warning) : Ui.Text(e.Category) with { Inline = true },
                 e.Active ? Ui.Badge(ctx.T("guestguide.admin.on"), UiTone.Success) : Ui.Badge(ctx.T("guestguide.admin.off")),
                 Ui.Inline(
@@ -572,17 +596,20 @@ public static partial class GuideAdmin
                     Ui.Checkbox("active", ctx.T("guestguide.field.activeSection"), posted ? On(req.F("active")) : section?.Active ?? true),
                     Ui.Select("icon", ctx.T("guestguide.field.icon"), V("icon", section?.Icon ?? ""), IconOptions(ctx, GuideIcons.Section, ctx.T("guestguide.admin.iconDefault"))),
                     section is null ? null : Ui.Input("slug", ctx.T("guestguide.field.slug"), V("slug", section.Slug)) with { MaxLength = 60, Help = ctx.T("guestguide.field.slugHelp") }
-                }.Concat(UnitChoice(ctx, units, ShownUnits(ctx, units, posted, section?.Units ?? Array.Empty<long>()), ctx.T("guestguide.admin.forUnitsHelp"))).ToArray()));
-            if (section is not null)
-                side.Add(Ui.Card(Ui.Button(ctx.T("guestguide.admin.viewSection"),
+                }.Concat(UnitChoice(ctx, units, ShownUnits(ctx, units, posted, section?.Units ?? Array.Empty<long>()), ctx.T("guestguide.admin.forUnitsHelp")))
+                .Append(section is null ? null : Ui.Button(ctx.T("guestguide.admin.viewSection"),
                     GuidePublic.Url(ctx, section.Units.Count == 0 ? GuidePublic.NoUnit : units.FirstOrDefault(u => section.Units.Contains(u.Id))?.Slug ?? GuidePublic.NoUnit, section.Slug, def),
-                    UiButtonKind.Ghost, "ti-external-link") with { NewTab = true }));
+                    UiButtonKind.Ghost, "ti-external-link", small: true) with { NewTab = true }).ToArray()));
             side.Add(FormatHelp(ctx));
-            cards.Add(Ui.FormActions(Ui.Submit(ctx.T("guestguide.admin.save"), name: "action", value: "save"),
-                Ui.Button(ctx.T("guestguide.admin.backToSections"), Section + "/sections", UiButtonKind.Ghost),
-                section is null ? null : Ui.Submit(ctx.T("guestguide.admin.delete"), UiButtonKind.Danger, "action", "delete", ctx.T("guestguide.admin.deleteSectionConfirm", title), "ti-trash")));
-            // the side's fields (status, icon, units) belong to the same form: the form spans both columns, the entries' list (forms of its own) stays above it
-            main.Add(Ui.Form(new UiNode?[] { alert, Ui.Hidden("lang", lang), Ui.Hidden("kind", kind), Ui.Columns(cards, side) }) with { Action = SectionUrl(section?.Id ?? 0) });
+            // the side's fields (status, icon, units) belong to the same form: the form spans both columns, the entries' list (forms of its own) stays above
+            // it, and the buttons come after BOTH columns (on a phone the side's fields stand under the left column)
+            main.Add(Ui.Form(new UiNode?[]
+            {
+                alert, Ui.Hidden("lang", lang), Ui.Hidden("kind", kind), Ui.Columns(cards, side),
+                Ui.FormActions(Ui.Submit(ctx.T("guestguide.admin.save"), name: "action", value: "save"),
+                    Ui.Button(ctx.T("guestguide.admin.backToSections"), Section + "/sections", UiButtonKind.Ghost),
+                    section is null ? null : Ui.Submit(ctx.T("guestguide.admin.delete"), UiButtonKind.Danger, "action", "delete", ctx.T("guestguide.admin.deleteSectionConfirm", title), "ti-trash"))
+            }) with { Action = SectionUrl(section?.Id ?? 0) });
             return PluginResult.Page(Ui.Stack(main.ToArray()), title);
         }
 
@@ -592,13 +619,14 @@ public static partial class GuideAdmin
             alert, Ui.Hidden("lang", lang),
             Ui.Columns(new UiNode?[]
                 {
+                    Ui.Alert(ctx.T("guestguide.admin.translateHelp", lang.ToUpperInvariant())),
                     Ui.Card(ctx.T("guestguide.admin.cardContent"),
                         Ui.Input("title", ctx.T("guestguide.field.title"), T("title")) with { MaxLength = 120, Placeholder = section.Title.Length > 0 ? section.Title : ctx.T("guestguide.admin.titleFollows") },
                         Ui.TextArea("intro", ctx.T("guestguide.field.intro"), T("intro"), 2) with { Placeholder = section.Intro },
                         Ui.TextArea("body", ctx.T("guestguide.field.body"), T("body"), 6) with { Placeholder = section.Body }),
-                    Ui.FormActions(Ui.Submit(ctx.T("guestguide.admin.save"), name: "action", value: "save"))
                 },
-                new UiNode?[] { Ui.Card(ctx.T("guestguide.admin.translation"), Ui.Muted(ctx.T("guestguide.admin.translateHelp", lang.ToUpperInvariant()))), FormatHelp(ctx) })) with { Action = SectionUrl(section.Id) });
+                new UiNode?[] { FormatHelp(ctx) }),
+            Ui.FormActions(Ui.Submit(ctx.T("guestguide.admin.save"), name: "action", value: "save"))) with { Action = SectionUrl(section.Id) });
         return PluginResult.Page(Ui.Stack(main.ToArray()), title);
     }
 
@@ -676,6 +704,7 @@ public static partial class GuideAdmin
                 Ui.Columns(new UiNode?[]
                     {
                         LanguageTabs(ctx, langs, EntryUrl(entry.Id), lang, def),
+                        Ui.Alert(ctx.T("guestguide.admin.translateHelp", lang.ToUpperInvariant())),
                         Ui.Card(ctx.T("guestguide.admin.cardEntry"),
                             Ui.Input("name", ctx.T("guestguide.kind." + kind + ".entryName"), T("name")) with { MaxLength = 160, Placeholder = entry.Name },
                             places ? Ui.Input("category", ctx.T("guestguide.field.category"), T("category")) with { Placeholder = entry.Category } : null,
@@ -687,7 +716,7 @@ public static partial class GuideAdmin
                                 kind == SectionKind.Places ? Ui.Input("discount", ctx.T("guestguide.field.discount"), T("discount")) with { Placeholder = entry.Discount } : null)
                             : null
                     },
-                    new UiNode?[] { Ui.Card(ctx.T("guestguide.admin.translation"), Ui.Muted(ctx.T("guestguide.admin.translateHelp", lang.ToUpperInvariant()))), FormatHelp(ctx) }),
+                    new UiNode?[] { FormatHelp(ctx) }),
                 Ui.FormActions(Ui.Submit(ctx.T("guestguide.admin.save"), name: "action", value: "save"), back)) with { Action = EntryUrl(entry.Id) }), entry.Name);
         }
 

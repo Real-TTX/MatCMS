@@ -10,7 +10,7 @@ namespace MatCMS.Plugin.GuestGuide;
 public sealed class GuestGuidePlugin : IPlugin
 {
     /// <summary>The settings' groups: each is a page of its own (<c>_settings?group=…</c>) in the section's menu.</summary>
-    public const string GroupLook = "guestguide.set.groupLook", GroupStay = "guestguide.set.groupStay", GroupCards = "guestguide.set.groupCards", GroupLinks = "guestguide.set.groupLinks";
+    public const string GroupLook = "guestguide.set.groupLook", GroupStay = "guestguide.set.groupStay", GroupCards = "guestguide.set.groupCards";
 
     /// <inheritdoc />
     public void Configure(IPluginBuilder b)
@@ -18,7 +18,7 @@ public sealed class GuestGuidePlugin : IPlugin
         GuideStrings.Register(b);
         GuideStore.Declare(b.Data);
         GuideGuests.Declare(b.Data);
-        // the settings in four groups, each a link of its own in the section's menu (GuideAdmin.Register); the keys are the ones of before 0.5
+        // the settings in three groups — the host draws them as a sub-menu of the settings page; the keys are the ones of before 0.5
         b.Settings.Add(new SettingSpec(GuidePublic.ChromeKey, "guestguide.set.chrome", SettingKind.Choice)
         {
             Group = GroupLook, Default = "site", Help = "guestguide.set.chromeHelp",
@@ -46,7 +46,7 @@ public sealed class GuestGuidePlugin : IPlugin
         });
         b.Settings.Add(new SettingSpec(GuidePrint.GuestUrlKey, "guestguide.set.guestUrl") { Group = GroupCards, Help = "guestguide.set.guestUrlHelp" });
         b.Settings.Add(new SettingSpec(GuidePrint.CardColorKey, "guestguide.set.cardColor", SettingKind.Color) { Default = "#0f766e", Help = "guestguide.set.cardColorHelp" });
-        b.Settings.Add(new SettingSpec(GuideGuests.DaysKey, "guestguide.set.linkDays", SettingKind.Number) { Group = GroupLinks, Default = "14", Min = 1, Max = 365, Help = "guestguide.set.linkDaysHelp" });
+        b.Settings.Add(new SettingSpec(GuideGuests.DaysKey, "guestguide.set.linkDays", SettingKind.Number) { Default = "14", Min = 1, Max = 365, Help = "guestguide.set.linkDaysHelp" });
         GuidePublic.Register(b);
         GuideAdmin.Register(b);
         GuideOps.Register(b);

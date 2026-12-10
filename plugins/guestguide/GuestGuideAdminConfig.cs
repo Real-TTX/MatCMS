@@ -34,7 +34,7 @@ public static partial class GuideAdmin
 
         var rows = steps.Select((s, i) => Ui.Row(
             Ui.Text(I(i + 1)) with { Inline = true, Muted = true },
-            Ui.Html("<strong>" + H(ctx.T("guestguide.guest.step." + StepKey(s.Step))) + "</strong><div class=\"muted\">" + H(ctx.T("guestguide.steps." + s.Step + ".from")) + "</div>"),
+            Ui.Stack(Ui.Text(ctx.T("guestguide.guest.step." + StepKey(s.Step))) with { Strong = true }, Ui.Muted(ctx.T("guestguide.steps." + s.Step + ".from"))),
             s.On ? Ui.Badge(ctx.T("guestguide.admin.on"), UiTone.Success) : Ui.Badge(ctx.T("guestguide.admin.off")),
             Ui.Inline(
                 i > 0 ? Ui.Action(ctx.T("guestguide.admin.up"), "up", s.Step, icon: "ti-arrow-up") : null,

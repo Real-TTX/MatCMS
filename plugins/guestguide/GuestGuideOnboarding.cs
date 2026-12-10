@@ -73,7 +73,7 @@ public static partial class GuidePublic
             if (today <= g.Arrival)
                 sb.Append("<form method=\"post\" class=\"gg-form\">").Append(ctx.Antiforgery).Append("<input type=\"hidden\" name=\"action\" value=\"arrival\">")
                   .Append("<label for=\"gg-time\">").Append(H(ctx.T("guestguide.guest.time"))).Append("</label>")
-                  .Append("<input id=\"gg-time\" type=\"time\" name=\"time\" required step=\"900\" value=\"").Append(H(g.ArrivalTime.Length > 0 ? g.ArrivalTime : GuideGuests.Time(unit.CheckIn) ?? "")).Append("\">")
+                  .Append("<input id=\"gg-time\" type=\"time\" name=\"time\" required step=\"900\" value=\"").Append(H(g.ArrivalTime)).Append("\">")
                   .Append("<button type=\"submit\" class=\"gg-btn gg-btn-primary\"><i class=\"ti ti-send\" aria-hidden=\"true\"></i> ")
                   .Append(H(g.ArrivalTime.Length > 0 ? ctx.T("guestguide.guest.change") : ctx.T("guestguide.guest.tell"))).Append("</button></form>");
             built[GuideChoices.StepTime] = ("ti-clock-hour-4", ctx.T("guestguide.guest.step.arrivalTime"), sb.ToString(), g.ArrivalTime.Length > 0);

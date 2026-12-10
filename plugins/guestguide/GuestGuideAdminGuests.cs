@@ -12,6 +12,9 @@ public static partial class GuideAdmin
 {
     public static string GuestUrl(long id) => Section + "/guests/" + I(id);
 
+    /// <summary>The back office's own language (dates of the guest list): the admin reads it in German or English.</summary>
+    private static string AdminLang => System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de" ? "de" : "en";
+
     public static async Task<PluginResult> GuestsAsync(IPluginContext ctx, CancellationToken ct)
     {
         var units = (await new GuideStore(ctx.Data).UnitsAsync(ct)).ToDictionary(u => u.Id);
@@ -19,9 +22,9 @@ public static partial class GuideAdmin
         var days = GuideGuests.Days(ctx);
         var guests = (await GuideGuests.AllAsync(ctx.Data, ct)).OrderBy(g => g.Departure < today).ThenBy(g => g.Arrival).ToList();
         var rows = guests.Select(g => Ui.RowFor(g.FirstName + " " + (units.GetValueOrDefault(g.UnitId)?.Name ?? ""),
-            Ui.Html($"<a href=\"{GuestUrl(g.Id)}\"><strong>{H(g.FirstName)}</strong></a>"),
+            Ui.Link(g.FirstName, GuestUrl(g.Id)),
             Ui.Text(units.GetValueOrDefault(g.UnitId)?.Name ?? "—") with { Inline = true },
-            Ui.Text(GuideGuests.Shown(g.Arrival, "de") + " – " + GuideGuests.Shown(g.Departure, "de")) with { Inline = true },
+            Ui.Text(GuideGuests.Shown(g.Arrival, AdminLang) + " – " + GuideGuests.Shown(g.Departure, AdminLang)) with { Inline = true },
             Ui.Text(g.ArrivalTime.Length > 0 ? g.ArrivalTime : "—") with { Inline = true },
             Ui.Text(g.FromBooking ? ctx.T("guestguide.admin.guestFromBooking") : ctx.T("guestguide.admin.guestByHand")) with { Inline = true },
             State(ctx, g, today, days),
@@ -36,7 +39,7 @@ public static partial class GuideAdmin
             Below = units.Count == 0 ? Array.Empty<UiNode>() : new UiNode[] { Ui.Button(ctx.T("guestguide.admin.newGuest"), GuestUrl(0), icon: "ti-plus") }
         };
         return PluginResult.Page(Ui.Stack(Ui.PageHead(ctx.T("guestguide.admin.guestsHelp", days), null,
-            Ui.Button(ctx.T("guestguide.set.groupLinks"), Section + "/" + SettingsUrl(GuestGuidePlugin.GroupLinks), UiButtonKind.Ghost, "ti-settings")), table), ctx.T("guestguide.admin.guests"));
+            Ui.Button(ctx.T("guestguide.nav.settings"), Section + "/" + SettingsUrl(GuestGuidePlugin.GroupCards), UiButtonKind.Ghost, "ti-settings")), table), ctx.T("guestguide.admin.guests"));
     }
 
     private static UiNode State(IPluginContext ctx, GuestLink g, DateOnly today, int days)
@@ -116,7 +119,7 @@ public static partial class GuideAdmin
                 Ui.KeyValue(
                     (ctx.T("guestguide.admin.arrivalTime"), guest.ArrivalTime.Length > 0 ? guest.ArrivalTime : ctx.T("guestguide.admin.notTold")),
                     (ctx.T("guestguide.admin.origin"), guest.FromBooking ? ctx.T("guestguide.admin.guestFromBooking") : ctx.T("guestguide.admin.guestByHand")),
-                    (ctx.T("guestguide.admin.guestValid"), GuideGuests.Shown(GuideGuests.Plus(guest.Departure, days), "de"))),
+                    (ctx.T("guestguide.admin.guestValid"), GuideGuests.Shown(GuideGuests.Plus(guest.Departure, days), AdminLang))),
                 Ui.Muted(ctx.T("guestguide.admin.guestOnce")),
                 Ui.Form(Ui.FormActions(
                     Ui.Submit(ctx.T("guestguide.admin.guestRenew"), UiButtonKind.Primary, "action", "renew", guest.Revoked ? null : ctx.T("guestguide.admin.guestRenewConfirm"), "ti-refresh"),
@@ -153,7 +156,8 @@ public static partial class GuideAdmin
             },
             new UiNode?[]
             {
-                Ui.Card(ctx.T("guestguide.admin.qr"), Ui.Html("<div style=\"max-width:240px;margin:0 auto\">" + QrCode.Encode(url).ToSvg() + "</div>"), Ui.Muted(ctx.T("guestguide.admin.guestQrHelp")))
+                // the token is shown on this one answer only, so its QR code is drawn into it (an address of its own would carry the token)
+                Ui.Card(ctx.T("guestguide.admin.qr"), Ui.Html(QrCode.Encode(url).ToSvg()), Ui.Muted(ctx.T("guestguide.admin.guestQrHelp")))
             }), g.FirstName).WithHeader("Cache-Control", "no-store").WithHeader("Referrer-Policy", "no-referrer");
     }
 }

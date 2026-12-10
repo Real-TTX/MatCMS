@@ -406,7 +406,15 @@ hat? … Und mach das Admin-UI ordentlich!“
 | Ankunftszeit-Formular | vorbelegt mit der Check-in-Zeit der Unterkunft (sonst leer) | 16:00 |
 
 Gäste sehen nur, was eingeschaltet UND gefüllt ist. Eine Wahl, die einen Wert braucht, wird ohne ihn abgelehnt (eigene WhatsApp-Nummer, Notruf ohne
-Nummer, eigener Link ohne https-Link, eigene Zeiten ohne Zeit, „Nur für ausgewählte“ ohne Haken) — im Backoffice wie über die Operationen.
+Nummer, eigener Link ohne https-Link, eigene Zeiten ohne Zeit, „Nur für ausgewählte“ ohne Haken) — im Backoffice wie über die Operationen. Ebenso
+abgelehnt: ein WERT ohne seine Wahl, wenn die gespeicherte Wahl ihn nicht zeigt (`check_in` bei „wie das Haus“, `host_whatsapp` bei „gleiche Nummer“,
+`map_url` bei „aus der Adresse“ — sonst stünde er gespeichert, aber kein Gast sähe ihn), eine WhatsApp-Nummer ohne Ländervorwahl, `units`, die keine
+Unterkunft hier nennen (wären „alle“ gewesen), ein Bewertungs-Knopf ohne Link. Geprüft wird nur, was eine Speicherung schreibt: WLAN-Seite und
+Übersetzungen scheitern nie an den Zeiten oder am Notruf. Neue Operationen `options.read/update` (Schritte, Sprachen; mit Rückgängig); `section.read`
+nennt die geltenden Wahlen unter `choices`. Ein Gästelink bekommt nur eine angebotene Sprache.
+
+Bewusst so: Eine Unterkunft ohne Zeiten wird bei der Migration „wie das Haus“ — die Zeiten des Hauses sind anfangs leer, es ändert sich also nichts;
+trägt der Betreiber sie ein, gelten sie für genau diese Unterkünfte (das ist der Sinn der Einstellung).
 
 **Nichts ändert still seine Bedeutung.** `GuideChoices.MigrateAsync` läuft bei jedem Laden und schreibt für jede Zeile OHNE Wahl die, die ihr altes
 Verhalten bedeutete (leeres WhatsApp → phone, leerer Notruf → on + 112, ein https-Link → own, sonst address, Zeiten vorhanden → own, sonst house).
@@ -414,8 +422,7 @@ Die Leser leiten bis dahin dasselbe ab, so zeigt auch ein später eingespieltes 
 bleibt „aus der Adresse“. Das erneute Übernehmen aus Buchungen schreibt die Zeiten nur noch bei „Eigene Zeiten“.
 
 **Backoffice.** Menü in vier Gruppen: Inhalt (Unterkünfte, Abschnitte, Übersetzungen) · Gäste (Gästelinks, Onboarding) · Vor Ort (WLAN & Zugang,
-QR-Karten) · Einstellungen (Allgemein = die Einstellungsgruppen Darstellung, Aufenthalt & Karten-Dienst, QR-Karten, Gästelinks als Untermenü des
-Hosts; Sprachen). Jeder Editor ist EIN Formular in `Ui.Columns`: links Karten nach Inhalt (Allgemein, Aufenthalt, WLAN und Zugang, Onboarding;
+QR-Karten) · Einstellungen (Allgemein = die Einstellungsgruppen Allgemein, Aufenthalt, QR-Karten & Gästelinks als Untermenü des Hosts; Sprachen). Jeder Editor ist EIN Formular in `Ui.Columns`: links Karten nach Inhalt (Allgemein, Aufenthalt, WLAN und Zugang, Onboarding;
 Inhalt, Adresse & Route, Gastgeber, Notruf, Wieder buchen; Eintrag, Lage & Öffnungszeiten, Kontakt), rechts „Anzeige“ (sichtbar, Symbol, Adresse,
 Gilt für) und die QR-Karte. Lose Erklärsätze unter Listen sind weg (Hilfe steht am Feld). Der Teilen-Dialog eines Gästelinks nutzt `Ui.Input`/`Ui.TextArea`
 statt eigener Felder. Vorher/Nachher-Bilder: `matcms-websites/matcms-site/build/store-release-2026-12-10-gg05/vergleich`.

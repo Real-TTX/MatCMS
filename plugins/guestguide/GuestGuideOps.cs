@@ -40,8 +40,8 @@ public static partial class GuideOps
         "Setzt WLAN-Passwort (wifi_pass), WLAN-Name (wifi_name) und/oder den Zugang (access) einer Unterkunft (id); mit locale den Zugangstext in dieser Sprache. " +
         "new_key: true erzeugt einen neuen QR-Schlüssel (alte Karten gelten dann nicht mehr).", """{"id":2,"wifi_pass":"Sommer2026"}""", PersonalData: true);
     public static readonly PluginOperationSpec UnitImport = new("unit.import",
-        "Übernimmt Unterkünfte aus einem anderen Plugin, das sie führt (z. B. dem Buchungs-Plugin), als Kopie: neue werden angelegt, schon übernommene bekommen Name und Zeiten " +
-        "neu. Ohne Argument alle; mit only eine Liste der Herkunft (\"booking:lavanda\").", "{}");
+        "Übernimmt Unterkünfte aus einem anderen Plugin, das sie führt (z. B. dem Buchungs-Plugin), als Kopie: neue werden angelegt, schon übernommene bekommen den Namen " +
+        "neu, die Zeiten nur bei times_mode own. Ohne Argument alle; mit only eine Liste der Herkunft (\"booking:lavanda\").", "{}");
 
     public static readonly PluginOperationSpec SectionList = new("section.list",
         "Alle Abschnitte (Kacheln der Startseite) in ihrer Reihenfolge: id, kind (arrival = Ankommen, apartment = Dein Apartment, rules = Hausregeln, help = Hilfe & Notfall, " +
@@ -120,6 +120,72 @@ public static partial class GuideOps
         b.Operation(EntryRemove, H((c, a, t) => RemoveAsync(c, "entry", a, t)));
         b.Operation(EntryRestore, H(RestoreAsync));
         RegisterGuests(b);
+        b.Operation(OptionsRead, H(OptionsReadAsync));
+        b.Operation(OptionsUpdate, H(OptionsUpdateAsync));
+        b.Operation(OptionsRestore, H(OptionsRestoreAsync));
+    }
+
+    // ---- the guide's own options (0.5): onboarding steps and languages -------------------------------------------------
+
+    public static readonly PluginOperationSpec OptionsRead = new("options.read",
+        "Die Einstellungen der Gästemappe, die keine Website-Einstellungen sind: steps (die Schritte eines persönlichen Gästelinks in ihrer Reihenfolge, je " +
+        "{step, on}; step ist travel = Anreise, time = Ankunftszeit, checkin = Check-in, keys = Schlüsselübergabe, stay = Vor Ort, departure = Abreise) und " +
+        "languages (die Sprachen der Website, in denen die Mappe angeboten wird; all = true, solange alle).", "{}", Writes: false);
+    public static readonly PluginOperationSpec OptionsUpdate = new("options.update",
+        "Setzt steps (Liste in der gewünschten Reihenfolge, je {step, on}; fehlende Schritte kommen eingeschaltet an ihren Platz) und/oder languages (Liste von " +
+        "Sprachkürzeln der Website; die Standardsprache ist immer dabei; leere Liste oder alle = alle Sprachen).",
+        """{"steps":[{"step":"keys","on":true},{"step":"travel","on":false}],"languages":["de","en"]}""");
+    public static readonly PluginOperationSpec OptionsRestore = new("options.restore", "Setzt die Optionen zurück (Rückgängig).", Internal: true);
+
+    private static async Task<JsonObject> OptionsStateAsync(IPluginContext ctx, CancellationToken ct)
+    {
+        var store = new GuideStore(ctx.Data);
+        return new JsonObject { ["steps"] = await store.OptionAsync(GuideChoices.StepsOption, ct), ["languages"] = await store.OptionAsync(GuideChoices.LanguagesOption, ct) };
+    }
+
+    private static async Task<JsonObject> OptionsReadAsync(IPluginContext ctx, JsonObject a, CancellationToken ct)
+    {
+        var steps = new JsonArray((await GuideChoices.StepsAsync(ctx, ct)).Select(s => (JsonNode)new JsonObject { ["step"] = s.Step, ["on"] = s.On }).ToArray());
+        var langs = await GuideChoices.LanguagesAsync(ctx, ct);
+        return Answer("applied", "Optionen der Gästemappe.", new JsonObject
+        {
+            ["steps"] = steps, ["languages"] = new JsonArray(langs.Select(l => (JsonNode)l).ToArray()), ["all"] = langs.Count == ctx.Site.Locales.Count,
+            ["site_languages"] = new JsonArray(ctx.Site.Locales.Select(l => (JsonNode)l).ToArray())
+        });
+    }
+
+    private static async Task<JsonObject> OptionsUpdateAsync(IPluginContext ctx, JsonObject a, CancellationToken ct)
+    {
+        var store = new GuideStore(ctx.Data);
+        var before = await OptionsStateAsync(ctx, ct);
+        if (a["steps"] is JsonArray steps)
+        {
+            var list = new List<(string, bool)>();
+            foreach (var s in steps.OfType<JsonObject>())
+            {
+                var name = Str(s, "step");
+                if (!GuideChoices.Steps.Contains(name)) return Failed($"Den Schritt „{name}“ gibt es nicht (travel, time, checkin, keys, stay, departure).");
+                list.Add((name, s["on"] is not JsonValue v || !v.TryGetValue<bool>(out var on) || on));
+            }
+            await store.SetOptionAsync(GuideChoices.StepsOption, GuideChoices.WriteSteps(GuideChoices.ReadSteps(GuideChoices.WriteSteps(list))), ct);
+        }
+        if (a["languages"] is JsonArray languages)
+        {
+            var wanted = languages.Select(x => x?.ToString() ?? "").Where(x => x.Length > 0).ToList();
+            if (wanted.FirstOrDefault(l => !ctx.Site.Locales.Contains(l)) is { } bad) return Failed($"Die Website hat die Sprache „{bad}“ nicht (vorhanden: {string.Join(", ", ctx.Site.Locales)}).");
+            var def = GuideView.DefaultLocale(ctx);
+            var chosen = ctx.Site.Locales.Where(l => l == def || wanted.Contains(l)).ToList();
+            await store.SetOptionAsync(GuideChoices.LanguagesOption, wanted.Count == 0 || chosen.Count == ctx.Site.Locales.Count ? "" : string.Join(",", chosen), ct);
+        }
+        return Answer("applied", "Optionen gespeichert.", (await OptionsReadAsync(ctx, a, ct))["data"]?.DeepClone(), OptionsRestore.Name, before);
+    }
+
+    private static async Task<JsonObject> OptionsRestoreAsync(IPluginContext ctx, JsonObject a, CancellationToken ct)
+    {
+        var store = new GuideStore(ctx.Data);
+        await store.SetOptionAsync(GuideChoices.StepsOption, Str(a, "steps"), ct);
+        await store.SetOptionAsync(GuideChoices.LanguagesOption, Str(a, "languages"), ct);
+        return Answer("applied", "Optionen zurückgesetzt.");
     }
 
     // ---- answers ----------------------------------------------------------------------------------------------------
@@ -291,7 +357,14 @@ public static partial class GuideOps
     {
         ["id"] = s.Id, ["kind"] = s.Kind, ["slug"] = s.Slug, ["title"] = s.Title, ["shown_title"] = GuidePublic.TitleOf(ctx, s), ["intro"] = s.Intro, ["body"] = s.Body,
         ["icon"] = s.ShownIcon, ["units"] = new JsonArray(s.Units.Select(x => (JsonNode)x).ToArray()), ["entries"] = entries, ["active"] = s.Active,
-        ["data"] = s.Data.DeepClone()
+        ["data"] = s.Data.DeepClone(),
+        // the choices as they apply (also for a row the migration has not reached yet)
+        ["choices"] = s.Kind switch
+        {
+            SectionKind.Help => new JsonObject { ["host_whatsapp_mode"] = GuideChoices.WhatsappMode(s), ["emergency_mode"] = GuideChoices.EmergencyMode(s) },
+            SectionKind.Arrival => new JsonObject { ["map_mode"] = GuideChoices.MapMode(s) },
+            _ => new JsonObject()
+        }
     };
 
     private static async Task<Section?> FindSectionAsync(GuideStore store, JsonObject a, string key, CancellationToken ct)

@@ -2,7 +2,7 @@
 
 Stand: 09.12.2026 — **Phase 1 gebaut** (`plugins/guestguide` 0.1, Buchungen 0.18 mit `lodging.units`); Entwurf am 09.12. von Matthias abgenommen („Ja, Vorschläge so“).
 Was beim Bau anders wurde als im Entwurf, steht in §15; 0.2/0.3 in §16/§17. **Phase 2 (persönliche Gästelinks mit Onboarding) gebaut in 0.4** (§18,
-freigegeben „Ja, so bauen“); Wetter steht noch aus.
+freigegeben „Ja, so bauen“); **0.5: jede stille Annahme eine ausdrückliche Wahl, Backoffice neu geordnet** (§19); Wetter steht noch aus.
 
 Auslöser (Matthias, 09.12.2026): Ein Gäste-Guide für Ferienhäuser, Villen und Ferienwohnungen, den Gäste per QR-Code im Apartment öffnen,
 allgemein und öffentlich im MatCMS Store. Erste Nutzer: Villa Nika (villa-nika.eu, de/en/hr/sk), Villa Šogi (villa-sogi.com, de/en/hr/sk),
@@ -383,3 +383,39 @@ Einwilligung) sehen ihn; die Gäste-Adresse ohne Token wäre nicht mehr teilbar.
 kein Export-/Löschweg über `host.member.*` nötig. Einstellung `linkDays` (Standard 14): danach öffnet der Link nicht mehr, der tägliche Job
 `guest-links` löscht ihn samt Tokens (auch verwaiste Tokens). Die Tabellen reisen wie alle Plugin-Tabellen im Backup. Operationen `guest.*` sind alle
 `PersonalData` (der Assistent schickt sie nie an ein Modell, ein MCP-Schlüssel braucht `guestguide:personal`).
+
+## 19. 0.5 — alles ausdrücklich einstellbar, Backoffice neu geordnet (10.12.2026)
+
+Auslöser (Matthias): „Das ist noch nicht gut konfigurierbar … WhatsApp ist aktuell ‚leer gleich wie Telefon‘ – aber was ist, wenn man kein WhatsApp
+hat? … Und mach das Admin-UI ordentlich!“
+
+**Regel: keine stille Annahme mehr.** Jede Stelle, an der die Mappe aus einem leeren Feld etwas ableitete, ist eine Wahl mit eigenem Feld
+(`GuestGuideChoices.cs`, die eine Stelle für alle):
+
+| Wo | Wahl | früher still |
+| --- | --- | --- |
+| Hilfe & Notfall | `host_whatsapp_mode`: phone (gleiche Nummer wie Telefon) · own (eigene Nummer `host_whatsapp`) · none (kein WhatsApp) | leer = Telefon |
+| Hilfe & Notfall | `emergency_mode`: on · none; Nummer `emergency` | leer = 112, Knopf immer da |
+| Ankommen + jeder Eintrag | `map_mode`: address (Route aus der Adresse) · own (eigener https-Link `map_url`) · none | leer = Google-Suche |
+| Einstellung `mapProvider` | google · apple · osm — der Dienst für „Route aus der Adresse“ | immer Google |
+| Unterkunft | `times_mode`: house (Einstellungen `checkIn`/`checkOut` des Hauses) · own · none | nur Zeiten je Unterkunft |
+| Einstellung `quickbar` | WLAN · Zeiten · Gastgeber (Mehrfachwahl) | immer alles |
+| Abschnitt/Eintrag „Gilt für“ | Für alle Unterkünfte · Nur für ausgewählte (+ Haken; ohne Haken abgelehnt) | kein Haken = alle |
+| Onboarding | Reihenfolge + an/aus je Schritt (Seite „Onboarding“, Tabelle `options`, Schlüssel `onboarding.steps`) | feste Reihenfolge |
+| Sprachen | welche Sprachen der Website die Mappe anbietet (Seite „Sprachen“, `options.languages`; leer = alle); eine andere führt zur Standardsprache | alle Sprachen |
+| Ankunftszeit-Formular | vorbelegt mit der Check-in-Zeit der Unterkunft (sonst leer) | 16:00 |
+
+Gäste sehen nur, was eingeschaltet UND gefüllt ist. Eine Wahl, die einen Wert braucht, wird ohne ihn abgelehnt (eigene WhatsApp-Nummer, Notruf ohne
+Nummer, eigener Link ohne https-Link, eigene Zeiten ohne Zeit, „Nur für ausgewählte“ ohne Haken) — im Backoffice wie über die Operationen.
+
+**Nichts ändert still seine Bedeutung.** `GuideChoices.MigrateAsync` läuft bei jedem Laden und schreibt für jede Zeile OHNE Wahl die, die ihr altes
+Verhalten bedeutete (leeres WhatsApp → phone, leerer Notruf → on + 112, ein https-Link → own, sonst address, Zeiten vorhanden → own, sonst house).
+Die Leser leiten bis dahin dasselbe ab, so zeigt auch ein später eingespieltes altes Backup genau, was es zeigte. Ein http-Link (wurde nie benutzt)
+bleibt „aus der Adresse“. Das erneute Übernehmen aus Buchungen schreibt die Zeiten nur noch bei „Eigene Zeiten“.
+
+**Backoffice.** Menü in vier Gruppen: Inhalt (Unterkünfte, Abschnitte, Übersetzungen) · Gäste (Gästelinks, Onboarding) · Vor Ort (WLAN & Zugang,
+QR-Karten) · Einstellungen (Allgemein = die Einstellungsgruppen Darstellung, Aufenthalt & Karten-Dienst, QR-Karten, Gästelinks als Untermenü des
+Hosts; Sprachen). Jeder Editor ist EIN Formular in `Ui.Columns`: links Karten nach Inhalt (Allgemein, Aufenthalt, WLAN und Zugang, Onboarding;
+Inhalt, Adresse & Route, Gastgeber, Notruf, Wieder buchen; Eintrag, Lage & Öffnungszeiten, Kontakt), rechts „Anzeige“ (sichtbar, Symbol, Adresse,
+Gilt für) und die QR-Karte. Lose Erklärsätze unter Listen sind weg (Hilfe steht am Feld). Der Teilen-Dialog eines Gästelinks nutzt `Ui.Input`/`Ui.TextArea`
+statt eigener Felder. Vorher/Nachher-Bilder: `matcms-websites/matcms-site/build/store-release-2026-12-10-gg05/vergleich`.

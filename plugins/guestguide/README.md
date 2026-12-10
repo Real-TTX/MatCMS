@@ -46,6 +46,15 @@ In der deutschen Oberfläche heißt es „Gästemappe“. Entwurf und Entscheidu
 - **Name des Gastgebers** im Abschnitt Hilfe & Notfall (`host_name`): Schnellleiste „Ihr Kontakt · Andrea“, Knöpfe „Andrea anrufen“, „Nachricht an Andrea“.
 - Der Karten-Link eines Ortes ohne eigenen Link sucht nach **Name + Adresse** (Google öffnet das Lokal selbst, mit Bewertungen).
 
+**Neu in 0.5 — alles ausdrücklich einstellbar** (`docs/guestguide-plugin.md` §19)
+
+- Keine stille Annahme mehr: WhatsApp des Gastgebers (gleiche Nummer wie Telefon · eigene · keins), Notruf-Knopf (zeigen + Nummer · nicht zeigen),
+  Route-Knopf je Ort und für die Adresse des Hauses (aus der Adresse · eigener Link · keiner) und der Karten-Dienst (Google Maps, Apple Maps,
+  OpenStreetMap), Check-in/-out des Hauses oder je Unterkunft (wie das Haus · eigene · keine), die Schnellleiste (WLAN, Zeiten, Gastgeber),
+  „Gilt für“ (alle · nur ausgewählte), Reihenfolge und An/Aus der Onboarding-Schritte, die Sprachen der Mappe.
+- Gespeicherte Werte behalten ihre Bedeutung: eine Migration beim Laden schreibt die alte Bedeutung als Wahl (leeres WhatsApp = gleiche Nummer wie Telefon, 112 …).
+- Backoffice neu geordnet: Menü Inhalt / Gäste / Vor Ort / Einstellungen, Editoren als Karten in zwei Spalten, Einstellungen in Gruppen.
+
 **Neu in 0.4 — persönliche Gästelinks mit Onboarding** (`docs/guestguide-plugin.md` §18)
 
 - **`/guide/g/{token}`** begrüßt den Gast („Willkommen, Anna!“) mit Unterkunft, Anreise–Abreise und Countdown und führt in Schritten durch die

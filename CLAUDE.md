@@ -354,6 +354,10 @@ members (`AddAdminMenu`, `AddBlock`, …) stay for the plugins already written a
   booking 0.19: guest page button `/buchung/gast/{key}/mappe`, mail placeholder `{{gaestemappe}}`) and `lodging.checkin` (answered by booking; its
   key is `keys.via = guide`: it opens ONLY the check-in form to fill in — `IsGuideKeyAsync` refuses it on the guest page, PDF and `/mappe`, nothing entered or
   remembered is shown, one per booking) and `lodging.stay` (answered by booking, asked on every use: a cancelled stay's link does not open, moved dates follow).
+  0.5 (`GuideChoices`, docs §19): NO silent default any more — WhatsApp (`host_whatsapp_mode` phone|own|none), emergency button (`emergency_mode`), route
+  (`map_mode` address|own|none + setting `mapProvider`), times (`times_mode` house|own|none + settings `checkIn`/`checkOut`), quick bar, "Gilt für" (all |
+  chosen), onboarding steps (order/on-off) and the guide's languages (table `options`). Rows of before get their old meaning written by `MigrateAsync`
+  on every load AND the readers infer the same for an unmigrated row — keep both when adding a choice; a choice that needs a value refuses to save without it.
 - **The media library for plugins** (API 2.3, `IPluginSite.ReadMediaAsync/FindMediaAsync/AddMediaAsync`, implemented in `PluginSiteFacade`): read a stored
   `/uploads/{name}` file, find a byte-identical one, add one. ONE set of upload rules (`Services/MediaUpload.cs`: types, sizes, SafeSvg, random name, row,
   warmed thumbs) for the admin's `/admin/api/upload` and plugins — a plugin can never bring what an upload could not. `AddMediaAsync` reuses an identical

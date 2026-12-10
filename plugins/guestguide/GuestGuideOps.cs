@@ -14,7 +14,8 @@ public static partial class GuideOps
     private const string LocaleArg = "locale (optional: Sprache der Texte, z. B. \"en\"; ohne = Standardsprache der Website; Adressen, Telefonnummern und Links gelten für alle Sprachen)";
 
     public static readonly PluginOperationSpec UnitList = new("unit.list",
-        "Alle Unterkünfte (Units) der Gästemappe: id, slug (Adresse /guide/{slug}), name, summary, check_in, check_out, wifi_name, ob ein WLAN-Passwort und ein Zugang " +
+        "Alle Unterkünfte (Units) der Gästemappe: id, slug (Adresse /guide/{slug}), name, summary, times_mode (house = Zeiten des Hauses aus den Einstellungen, own = eigene " +
+        "check_in/check_out, none = keine Zeiten zeigen), check_in, check_out, wifi_name, ob ein WLAN-Passwort und ein Zugang " +
         "gesetzt sind (wifi_pass_set, access_set), secret_mode (key = Geheimes nur über den QR-Link, open = für alle), active, source (übernommen aus einem anderen Plugin). " + LocaleArg + ".",
         "{}", Writes: false);
     public static readonly PluginOperationSpec UnitRead = new("unit.read",
@@ -22,8 +23,8 @@ public static partial class GuideOps
         "persönlichen Gästelinks: Anfahrt, Check-in, Schlüsselübergabe), ohne WLAN-Passwort und Zugangscode " +
         "(nur ob gesetzt). Dazu translations: welche Sprachen welche Felder übersetzt haben. " + LocaleArg + ".", """{"slug":"lavanda"}""", Writes: false);
     public static readonly PluginOperationSpec UnitCreate = new("unit.create",
-        "Legt eine Unterkunft an: name (Pflicht), slug (optional, sonst aus dem Namen), summary, image (Bild aus der Mediathek /uploads/… oder https), check_in, check_out " +
-        "(Uhrzeit als Text, z. B. \"15:00\"), wifi_name, checkout_notes, appliances (Text: Absätze, Listen mit \"- \", **fett**, [Link](https://…)), secret_mode (key|open), active; " +
+        "Legt eine Unterkunft an: name (Pflicht), slug (optional, sonst aus dem Namen), summary, image (Bild aus der Mediathek /uploads/… oder https), times_mode " +
+        "(house|own|none; ohne Angabe own, wenn Zeiten genannt sind, sonst house), check_in, check_out (Uhrzeit als Text, z. B. \"15:00\"; gelten bei times_mode own), wifi_name, checkout_notes, appliances (Text: Absätze, Listen mit \"- \", **fett**, [Link](https://…)), secret_mode (key|open), active; " +
         "für die persönlichen Gästelinks: ob_travel (Anfahrt und Parken), ob_checkin (was zum Check-in mitzubringen ist), ob_keys (wo und wann die Schlüssel übergeben werden – " +
         "OHNE Code; der Code gehört in access). " +
         "WLAN-Passwort und Zugang setzt unit.set_secrets. Eine neue Unterkunft bekommt ihren QR-Schlüssel selbst.",
@@ -47,7 +48,9 @@ public static partial class GuideOps
         "places = Orte/Tipps wie Strände, Essen, Einkaufen, Ausflüge, closing = Abschluss mit Bewerten/Wieder buchen, text = freier Text), slug, title (leer = Standardtitel der " +
         "Art in der Sprache des Gastes), icon, units (leer = für alle Unterkünfte), entries (Zahl), active. " + LocaleArg + ".", "{}", Writes: false);
     public static readonly PluginOperationSpec SectionRead = new("section.read",
-        "Ein Abschnitt (id oder slug) mit seinen Feldern und allen Einträgen. Feste Felder je Art: arrival address, map_url; help host_name (Name des Gastgebers, z. B. „Andrea“), host_phone, host_whatsapp, emergency (Standard 112); " +
+        "Ein Abschnitt (id oder slug) mit seinen Feldern und allen Einträgen. Feste Felder je Art: arrival address, map_mode (address = Route aus der Adresse, own = eigener " +
+        "Link map_url, none = kein Route-Knopf), map_url; help host_name (Name des Gastgebers, z. B. „Andrea“), host_phone, host_whatsapp_mode (phone = gleiche Nummer wie " +
+        "host_phone, own = eigene Nummer host_whatsapp, none = kein WhatsApp), host_whatsapp, emergency_mode (on|none), emergency (die Nummer, z. B. 112); " +
         "closing book_url, code (Stammgast-Code). " + LocaleArg + ".", """{"slug":"food"}""", Writes: false);
     public static readonly PluginOperationSpec SectionCreate = new("section.create",
         "Legt einen Abschnitt an: kind (Pflicht, siehe section.list), title, intro (kurzer Text oben), body (Text unten), icon (Tabler-Name, z. B. ti-beach), units (Liste von " +
@@ -62,12 +65,12 @@ public static partial class GuideOps
         "Schaltet einen Abschnitt (id) ab (Gäste sehen ihn nicht mehr; Rückgängig schaltet ihn wieder an).", """{"id":5}""");
 
     public static readonly PluginOperationSpec EntryList = new("entry.list",
-        "Die Einträge eines Abschnitts (section: id oder slug): id, name, category, text, address, map_url, phone, whatsapp, web_url, hours, distance, discount, icon, image, units, active. " + LocaleArg + ".",
+        "Die Einträge eines Abschnitts (section: id oder slug): id, name, category, text, address, map_mode (address|own|none), map_url, phone, whatsapp, web_url, hours, distance, discount, icon, image, units, active. " + LocaleArg + ".",
         """{"section":"food"}""", Writes: false);
     public static readonly PluginOperationSpec EntryRead = new("entry.read", "Ein Eintrag (id) mit allen Feldern und seinen Übersetzungen. " + LocaleArg + ".", """{"id":17}""", Writes: false);
     public static readonly PluginOperationSpec EntryCreate = new("entry.create",
         "Legt einen Eintrag in einem Abschnitt an (section: id oder slug; nicht in apartment/text). name (Pflicht). Je nach Art: places/help: category (z. B. Restaurant, Bar, " +
-        "Sandstrand, Apotheke), text, address, map_url (leer = Google-Maps-Suche nach der Adresse), phone, whatsapp, web_url, hours (Öffnungszeiten als Text), distance " +
+        "Sandstrand, Apotheke), text, address, map_mode (address = Route aus der Adresse, own = eigener Link map_url, none = kein Route-Knopf), map_url, phone, whatsapp (leer = kein WhatsApp), web_url, hours (Öffnungszeiten als Text), distance " +
         "(\"350 m · 5 min zu Fuß\"), discount (Rabatt-Hinweis, nur places), image; rules: icon (ti-smoking-no, ti-paw-off, ti-volume-off, ti-confetti-off, ti-swimming, ti-recycle, …) " +
         "und text; arrival: icon, text (Parken, Schlüssel, Anreise …), address; closing: name + web_url = ein Bewertungs-Knopf. units: Liste von Unterkunfts-ids (leer = alle).",
         """{"section":"food","name":"Konoba Marina","category":"Restaurant","address":"Obala kralja Petra Krešimira IV 12, Biograd","hours":"täglich 12–23 Uhr","phone":"+385 23 383 123","discount":"10 % mit dieser Gästemappe"}""");
@@ -180,7 +183,7 @@ public static partial class GuideOps
 
     private static JsonObject UnitJson(Unit u) => new()
     {
-        ["id"] = u.Id, ["slug"] = u.Slug, ["name"] = u.Name, ["summary"] = u.Summary, ["image"] = u.Image, ["check_in"] = u.CheckIn, ["check_out"] = u.CheckOut,
+        ["id"] = u.Id, ["slug"] = u.Slug, ["name"] = u.Name, ["summary"] = u.Summary, ["image"] = u.Image, ["times_mode"] = GuideChoices.TimesMode(u), ["check_in"] = u.CheckIn, ["check_out"] = u.CheckOut,
         ["wifi_name"] = u.WifiName, ["wifi_pass_set"] = u.WifiPass.Length > 0, ["access_set"] = u.Access.Length > 0, ["secret_mode"] = u.SecretMode,
         ["wifi_qr"] = u.WifiQr, ["active"] = u.Active, ["source"] = u.Source, ["url"] = GuidePublic.Root + "/" + u.Slug
     };
@@ -371,7 +374,7 @@ public static partial class GuideOps
     private static JsonObject EntryJson(Entry e) => new()
     {
         ["id"] = e.Id, ["section"] = e.SectionId, ["name"] = e.Name, ["category"] = e.Category, ["text"] = e.Text, ["icon"] = e.Icon, ["image"] = e.Image, ["address"] = e.Address,
-        ["map_url"] = e.MapUrl, ["phone"] = e.Phone, ["whatsapp"] = e.Whatsapp, ["web_url"] = e.WebUrl, ["hours"] = e.Hours, ["distance"] = e.Distance, ["discount"] = e.Discount,
+        ["map_mode"] = GuideChoices.MapMode(e), ["map_url"] = e.MapUrl, ["phone"] = e.Phone, ["whatsapp"] = e.Whatsapp, ["web_url"] = e.WebUrl, ["hours"] = e.Hours, ["distance"] = e.Distance, ["discount"] = e.Discount,
         ["units"] = new JsonArray(e.Units.Select(x => (JsonNode)x).ToArray()), ["active"] = e.Active
     };
 

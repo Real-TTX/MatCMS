@@ -77,9 +77,14 @@ public static partial class GuidePublic
 
     // ---- routes -------------------------------------------------------------------------------------------------------
 
+    /// <summary>A language the guide is not offered in (Gästemappe → Sprachen): the same page in the site's default language.</summary>
+    private static PluginResult? LanguageGate(IPluginContext ctx, GuideView view, string? unit, string? section) =>
+        view.Languages.Contains(ctx.Locale) ? null : PluginResult.Redirect(Url(ctx, unit, section, GuideView.DefaultLocale(ctx)));
+
     private static async Task<PluginResult> HomeAsync(IPluginContext ctx, CancellationToken ct)
     {
         var view = await GuideView.LoadAsync(ctx, ct);
+        if (LanguageGate(ctx, view, null, null) is { } other) return other;
         // "only their own": the units this visitor may open — one (the card they scanned) is where /guide leads them
         var mine = view.Units.Where(u => GuideAccess.MaySee(ctx, u, view.Guest)).ToList();
         if (GuideAccess.OwnOnly(ctx) && view.Units.Count > 1 && mine.Count == 1 && !ctx.User.IsAdmin) return PluginResult.Redirect(Url(ctx, mine[0].Slug));
@@ -98,6 +103,7 @@ public static partial class GuidePublic
         var unit = view.Units.FirstOrDefault(u => u.Slug == slug);
         if (unit is null) return PluginResult.NotFound();
         if (ctx.Request.Query.ContainsKey("k")) return GuideAccess.Take(ctx, unit, Url(ctx, unit.Slug));
+        if (LanguageGate(ctx, view, unit.Slug, null) is { } other) return other;
         if (!GuideAccess.MaySee(ctx, unit, view.Guest)) return PluginResult.Redirect(Url(ctx));            // "only their own": the house page says to scan the card
         var page = await DrawHomeAsync(ctx, view, unit, false, ct);
         // remembered (not a secret — the name of a unit), so the next /guide opens it at once
@@ -108,6 +114,7 @@ public static partial class GuidePublic
     {
         var view = await GuideView.LoadAsync(ctx, ct);
         var slug = ctx.Request.R("unit");
+        if (LanguageGate(ctx, view, slug, ctx.Request.R("section")) is { } other) return other;
         Unit? unit = null;
         if (slug != NoUnit && (unit = view.Units.FirstOrDefault(u => u.Slug == slug)) is null) return PluginResult.NotFound();
         if (unit is not null && !GuideAccess.MaySee(ctx, unit, view.Guest)) return PluginResult.Redirect(Url(ctx));
@@ -121,12 +128,12 @@ public static partial class GuidePublic
         var content = SectionContent(ctx, view, section, unit, unlocked);
         var part = ctx.RenderPart("section", new Dictionary<string, string>
         {
-            ["lang_html"] = Languages(ctx, unit?.Slug ?? NoUnit, section.Slug), ["back_url"] = back,
+            ["lang_html"] = Languages(ctx, view.Languages, unit?.Slug ?? NoUnit, section.Slug), ["back_url"] = back,
             ["back_label"] = ctx.T("guestguide.pub.back"), ["icon"] = section.ShownIcon, ["title"] = title,
             ["intro_html"] = Render(section.Intro), ["content_html"] = content + (section.Body.Trim().Length > 0 ? "<div class=\"gg-text gg-body\">" + Render(section.Body) + "</div>" : ""),
             ["unit_name"] = unit?.Name ?? ""
         });
-        return Page(ctx, part, title + (unit is null ? "" : " · " + unit.Name), unit?.Slug ?? NoUnit, section.Slug);
+        return Page(ctx, view.Languages, part, title + (unit is null ? "" : " · " + unit.Name), unit?.Slug ?? NoUnit, section.Slug);
     }
 
     // ---- the home page ------------------------------------------------------------------------------------------------
@@ -159,8 +166,8 @@ public static partial class GuidePublic
         var quick = new StringBuilder();
         if (unit is not null)
         {
-            if (unit.WifiName.Length > 0 || unit.WifiPass.Length > 0) quick.Append(WifiCard(ctx, unit, unlocked, compact: true));
-            if (unit.CheckOut.Length > 0 || unit.CheckIn.Length > 0)
+            if (GuideChoices.Quick(ctx, GuideChoices.QuickWifi) && (unit.WifiName.Length > 0 || unit.WifiPass.Length > 0)) quick.Append(WifiCard(ctx, unit, unlocked, compact: true));
+            if (GuideChoices.Quick(ctx, GuideChoices.QuickTimes) && (unit.CheckOut.Length > 0 || unit.CheckIn.Length > 0))
             {
                 quick.Append("<div class=\"gg-quick gg-times\"><i class=\"ti ti-clock\" aria-hidden=\"true\"></i><div>");
                 if (unit.CheckIn.Length > 0) quick.Append("<span><small>").Append(H(ctx.T("guestguide.pub.checkIn"))).Append("</small><b>").Append(H(unit.CheckIn)).Append("</b></span>");
@@ -169,12 +176,12 @@ public static partial class GuidePublic
             }
         }
         var (phone, whatsapp, hostName) = view.Host(unit);
-        if (TelUrl(phone).Length > 0 || WhatsappUrl(whatsapp.Length > 0 ? whatsapp : phone).Length > 0)
+        if (GuideChoices.Quick(ctx, GuideChoices.QuickHost) && (TelUrl(phone).Length > 0 || WhatsappUrl(whatsapp).Length > 0))
         {
             quick.Append("<div class=\"gg-quick gg-host\"><i class=\"ti ti-user-heart\" aria-hidden=\"true\"></i><div><small>").Append(H(ctx.T("guestguide.pub.yourHost"))).Append("</small>")
                  .Append(hostName.Length > 0 ? "<b class=\"gg-host-name\">" + H(hostName) + "</b>" : "").Append("<span class=\"gg-btns\">");
             if (TelUrl(phone) is { Length: > 0 } t) quick.Append(Button(t, "ti-phone", ctx.T("guestguide.pub.call"), false));
-            if (WhatsappUrl(whatsapp.Length > 0 ? whatsapp : phone) is { Length: > 0 } wa) quick.Append(Button(wa, "ti-brand-whatsapp", "WhatsApp", true));
+            if (WhatsappUrl(whatsapp) is { Length: > 0 } wa) quick.Append(Button(wa, "ti-brand-whatsapp", "WhatsApp", true));
             quick.Append("</span></div></div>");
         }
 
@@ -216,11 +223,11 @@ public static partial class GuidePublic
                 unit is not null && !atRoot && view.Units.Count > 1 && !GuideAccess.OwnOnly(ctx)
                     ? "<a class=\"gg-back\" href=\"" + H(Url(ctx) + "?choose=1") + "\"><i class=\"ti ti-arrows-exchange\" aria-hidden=\"true\"></i> " + H(ctx.T("guestguide.pub.switchUnit")) + "</a>"
                     : "",
-                Languages(ctx, unit is null || (single && atRoot) ? null : unit.Slug, null)),
+                Languages(ctx, view.Languages, unit is null || (single && atRoot) ? null : unit.Slug, null)),
             ["hero_html"] = hero.ToString(), ["quickbar_html"] = quick.Length > 0 ? "<div class=\"gg-quickbar\">" + quick + "</div>" : "",
             ["units_html"] = units.ToString(), ["tiles_html"] = tiles.ToString(), ["unit_name"] = unit?.Name ?? "", ["site_name"] = ctx.Site.Name
         });
-        return Task.FromResult(Page(ctx, part, unit is null ? ctx.T("guestguide.pub.title") : unit.Name + " · " + ctx.T("guestguide.pub.title"), unit is null || (single && atRoot) ? null : unit.Slug, null));
+        return Task.FromResult(Page(ctx, view.Languages, part, unit is null ? ctx.T("guestguide.pub.title") : unit.Name + " · " + ctx.T("guestguide.pub.title"), unit is null || (single && atRoot) ? null : unit.Slug, null));
     }
 
     // ---- one section ------------------------------------------------------------------------------------------------
@@ -237,13 +244,13 @@ public static partial class GuidePublic
                 {
                     sb.Append("<div class=\"gg-card gg-address\"><i class=\"ti ti-map-pin\" aria-hidden=\"true\"></i><div><small>").Append(H(ctx.T("guestguide.pub.address"))).Append("</small><p>")
                       .Append(H(address).Replace("\n", "<br>")).Append("</p><span class=\"gg-btns\">")
-                      .Append(Button(MapUrl(s.Get("map_url"), address), "ti-route", ctx.T("guestguide.pub.route"), true, primary: true))
+                      .Append(GuideChoices.Route(ctx, s) is { Length: > 0 } route ? Button(route, "ti-route", ctx.T("guestguide.pub.route"), true, primary: true) : "")
                       .Append(CopyButton(ctx, address.Replace('\n', ' '), ctx.T("guestguide.pub.copyAddress"))).Append("</span></div></div>");
                 }
                 if (unit is { Access.Length: > 0 })
                     sb.Append("<div class=\"gg-card gg-secret\"><i class=\"ti ti-key\" aria-hidden=\"true\"></i><div><small>").Append(H(ctx.T("guestguide.pub.access"))).Append("</small>")
                       .Append(unlocked ? "<div class=\"gg-text\">" + Render(unit.Access) + "</div>" : Locked(ctx)).Append("</div></div>");
-                sb.Append(InfoBlocks(entries));
+                sb.Append(InfoBlocks(ctx, entries));
                 break;
             }
             case SectionKind.Apartment when unit is not null:
@@ -278,8 +285,8 @@ public static partial class GuidePublic
             {
                 var phone = s.Get("host_phone");
                 var name = s.Get("host_name");
-                var wa = WhatsappUrl(s.Get("host_whatsapp").Length > 0 ? s.Get("host_whatsapp") : phone);
-                var emergency = s.Get("emergency").Length > 0 ? s.Get("emergency") : "112";
+                var wa = WhatsappUrl(GuideChoices.HostWhatsapp(s));
+                var emergency = GuideChoices.Emergency(s);
                 sb.Append("<div class=\"gg-help\">");
                 if (TelUrl(phone) is { Length: > 0 } tel)
                     sb.Append("<a class=\"gg-big\" href=\"").Append(H(tel)).Append("\"><i class=\"ti ti-phone\" aria-hidden=\"true\"></i><span><b>").Append(H(name.Length > 0 ? ctx.T("guestguide.pub.callName", name) : ctx.T("guestguide.pub.callHost"))).Append("</b><small>").Append(H(phone)).Append("</small></span></a>");
@@ -322,7 +329,7 @@ public static partial class GuidePublic
     }
 
     /// <summary>The arrival's texts (parking, keys, the way here): an icon, a name and the text each.</summary>
-    private static string InfoBlocks(IReadOnlyList<Entry> entries)
+    private static string InfoBlocks(IPluginContext ctx, IReadOnlyList<Entry> entries)
     {
         var sb = new StringBuilder();
         foreach (var e in entries)
@@ -330,7 +337,7 @@ public static partial class GuidePublic
             sb.Append("<div class=\"gg-card gg-info\"><i class=\"ti ").Append(H(e.Icon.Length > 0 ? e.Icon : "ti-info-circle")).Append("\" aria-hidden=\"true\"></i><div>");
             if (e.Name.Length > 0) sb.Append("<h2>").Append(H(e.Name)).Append("</h2>");
             if (e.Text.Length > 0) sb.Append("<div class=\"gg-text\">").Append(Render(e.Text)).Append("</div>");
-            if (MapUrl(e.MapUrl, e.Address) is { Length: > 0 } map)
+            if (GuideChoices.Route(ctx, e, byName: false) is { Length: > 0 } map)
                 sb.Append("<span class=\"gg-btns\">").Append(Button(map, "ti-route", e.Address.Length > 0 ? e.Address : "Maps", true)).Append("</span>");
             sb.Append("</div></div>");
         }
@@ -365,8 +372,7 @@ public static partial class GuidePublic
             if (e.Hours.Length > 0) sb.Append("<p class=\"gg-hours\"><i class=\"ti ti-clock\" aria-hidden=\"true\"></i> ").Append(H(e.Hours).Replace("\n", "<br>")).Append("</p>");
             if (e.Address.Length > 0) sb.Append("<p class=\"gg-addr\"><i class=\"ti ti-map-pin\" aria-hidden=\"true\"></i> ").Append(H(e.Address).Replace("\n", ", ")).Append("</p>");
             var buttons = new StringBuilder();
-            // a place is found by its NAME and address: Google then opens the place itself (reviews, hours), not only a pin on the street
-            if (MapUrl(e.MapUrl, e.Address.Length > 0 && e.Name.Length > 0 ? e.Name + ", " + e.Address : e.Address) is { Length: > 0 } map) buttons.Append(Button(map, "ti-route", ctx.T("guestguide.pub.route"), true));
+            if (GuideChoices.Route(ctx, e, byName: true) is { Length: > 0 } map) buttons.Append(Button(map, "ti-route", ctx.T("guestguide.pub.route"), true));
             if (TelUrl(e.Phone) is { Length: > 0 } tel) buttons.Append(Button(tel, "ti-phone", ctx.T("guestguide.pub.call"), false));
             if (WhatsappUrl(e.Whatsapp) is { Length: > 0 } wa) buttons.Append(Button(wa, "ti-brand-whatsapp", "WhatsApp", true));
             if (SafeUrl(e.WebUrl) is { Length: > 0 } web) buttons.Append(Button(web, "ti-world", ctx.T("guestguide.pub.website"), web.StartsWith("https://", StringComparison.Ordinal)));
@@ -432,9 +438,9 @@ public static partial class GuidePublic
     /// The page inside the site's layout. The site's OWN language switch (the flag in the header) leads to the same guide page in the other language
     /// (<see cref="PluginResult.WithAlternates"/>) — a second switch of the guide's own sat beside it and was one too many.
     /// </summary>
-    private static PluginResult Page(IPluginContext ctx, string part, string title, string? unit, string? section, string referrer = "same-origin")
+    private static PluginResult Page(IPluginContext ctx, IReadOnlyList<string> langs, string part, string title, string? unit, string? section, string referrer = "same-origin")
     {
-        var page = WithLanguages(ctx, PluginResult.Page("<style>" + Css + GuestCss + "</style>" + "<section class=\"gg-wrap" + (AsApp(ctx) ? " gg-app" : "") + "\">" + part + "</section><script>" + Script + "</script>", title, null, NoIndex), unit, section);
+        var page = WithLanguages(ctx, langs, PluginResult.Page("<style>" + Css + GuestCss + "</style>" + "<section class=\"gg-wrap" + (AsApp(ctx) ? " gg-app" : "") + "\">" + part + "</section><script>" + Script + "</script>", title, null, NoIndex), unit, section);
         if (AsApp(ctx)) page = Bare(page);
         return page.WithHeader("X-Robots-Tag", "noindex, nofollow").WithHeader("Cache-Control", "private, no-store").WithHeader("Referrer-Policy", referrer);
     }
@@ -466,9 +472,8 @@ public static partial class GuidePublic
     /// The guide's OWN language chips — only as an app, where the site's header with its language switch is not on the page. Inside the layout the
     /// site's switch does it (it leads to the same guide page, <see cref="WithLanguages"/>); two switches side by side were one too many.
     /// </summary>
-    private static string Languages(IPluginContext ctx, string? unit, string? section)
+    private static string Languages(IPluginContext ctx, IReadOnlyList<string> locales, string? unit, string? section)
     {
-        var locales = ctx.Site.Locales;
         if (!AsApp(ctx) || locales.Count < 2) return "";
         var sb = new StringBuilder("<nav class=\"gg-langs\" aria-label=\"").Append(H(ctx.T("guestguide.pub.language"))).Append("\">");
         foreach (var l in locales)
@@ -477,9 +482,9 @@ public static partial class GuidePublic
         return sb.Append("</nav>").ToString();
     }
 
-    private static PluginResult WithLanguages(IPluginContext ctx, PluginResult page, string? unit, string? section)
+    private static PluginResult WithLanguages(IPluginContext ctx, IReadOnlyList<string> langs, PluginResult page, string? unit, string? section)
     {
-        try { return page.WithAlternates(ctx.Site.Locales.Select(l => new KeyValuePair<string, string>(l, Url(ctx, unit, section, l))).ToList()); }
+        try { return page.WithAlternates(langs.Select(l => new KeyValuePair<string, string>(l, Url(ctx, unit, section, l))).ToList()); }
         catch (MissingMethodException) { return page; }      // a host before API 2.2: its switch goes to the language's home page
     }
 

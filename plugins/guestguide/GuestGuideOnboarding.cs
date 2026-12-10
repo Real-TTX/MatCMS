@@ -17,6 +17,7 @@ public static partial class GuidePublic
         var (g, problem) = await GuestOfAsync(ctx, token, ct);
         if (g is null) return problem!;
         var view = await GuideView.LoadAsync(ctx, ct);
+        if (!view.Languages.Contains(ctx.Locale)) return PluginResult.Redirect(GuideGuests.LocalPath(ctx, token, GuideView.DefaultLocale(ctx))).WithHeader("Referrer-Policy", "no-referrer");
         var unit = view.Units.FirstOrDefault(u => u.Id == g.UnitId);
         if (unit is null) return Gone(ctx);                                                   // the unit was switched off
         var today = GuideGuests.Today;
@@ -37,7 +38,10 @@ public static partial class GuidePublic
         var unlocked = GuideAccess.Unlocked(ctx, unit, open ? g : null);
         var lockedText = "<p class=\"gg-locked\"><i class=\"ti ti-lock\" aria-hidden=\"true\"></i> " +
                          H(ctx.T("guestguide.guest.secretFrom", GuideGuests.Shown(GuideGuests.Plus(g.Arrival, -1), ctx.Locale))) + "</p>";
-        var steps = new List<(string Icon, string Title, string Body, bool Done)>();
+        // the steps as the host ordered and switched them (Gästemappe → Onboarding); a step without content stays out anyway
+        var order = await GuideChoices.StepsAsync(ctx, ct);
+        var wanted = order.Where(s => s.On).Select(s => s.Step).ToHashSet();
+        var built = new Dictionary<string, (string Icon, string Title, string Body, bool Done)>();
 
         // 1. getting here: the way, the house's address with the route, the check-in time
         // the section "Ankommen" of the unit: its address with the route and its points (parking, location …) — kept once, shown here too
@@ -49,12 +53,12 @@ public static partial class GuidePublic
             {
                 var address = arrival.Get("address");
                 sb.Append("<p class=\"gg-addr\"><i class=\"ti ti-map-pin\" aria-hidden=\"true\"></i> ").Append(H(address).Replace("\n", ", ")).Append("</p><span class=\"gg-btns\">")
-                  .Append(Button(MapUrl(arrival.Get("map_url"), address), "ti-route", ctx.T("guestguide.pub.route"), true, primary: true))
+                  .Append(GuideChoices.Route(ctx, arrival) is { Length: > 0 } route ? Button(route, "ti-route", ctx.T("guestguide.pub.route"), true, primary: true) : "")
                   .Append(CopyButton(ctx, address.Replace('\n', ' '), ctx.T("guestguide.pub.copyAddress"))).Append("</span>");
             }
             if (unit.CheckIn.Length > 0) sb.Append("<p class=\"gg-when\"><i class=\"ti ti-clock\" aria-hidden=\"true\"></i> ").Append(H(ctx.T("guestguide.guest.checkInFrom", unit.CheckIn))).Append("</p>");
-            if (arrival is not null) sb.Append(InfoBlocks(view.EntriesOf(arrival, unit).ToList()));
-            if (sb.Length > 0) steps.Add(("ti-car", ctx.T("guestguide.guest.step.travel"), sb.ToString(), today > g.Arrival));
+            if (arrival is not null) sb.Append(InfoBlocks(ctx, view.EntriesOf(arrival, unit).ToList()));
+            if (sb.Length > 0) built[GuideChoices.StepTravel] = ("ti-car", ctx.T("guestguide.guest.step.travel"), sb.ToString(), today > g.Arrival);
         }
 
         // 2. the arrival time: told in a form until the day of arrival, shown afterwards
@@ -69,15 +73,16 @@ public static partial class GuidePublic
             if (today <= g.Arrival)
                 sb.Append("<form method=\"post\" class=\"gg-form\">").Append(ctx.Antiforgery).Append("<input type=\"hidden\" name=\"action\" value=\"arrival\">")
                   .Append("<label for=\"gg-time\">").Append(H(ctx.T("guestguide.guest.time"))).Append("</label>")
-                  .Append("<input id=\"gg-time\" type=\"time\" name=\"time\" required step=\"900\" value=\"").Append(H(g.ArrivalTime.Length > 0 ? g.ArrivalTime : "16:00")).Append("\">")
+                  .Append("<input id=\"gg-time\" type=\"time\" name=\"time\" required step=\"900\" value=\"").Append(H(g.ArrivalTime.Length > 0 ? g.ArrivalTime : GuideGuests.Time(unit.CheckIn) ?? "")).Append("\">")
                   .Append("<button type=\"submit\" class=\"gg-btn gg-btn-primary\"><i class=\"ti ti-send\" aria-hidden=\"true\"></i> ")
                   .Append(H(g.ArrivalTime.Length > 0 ? ctx.T("guestguide.guest.change") : ctx.T("guestguide.guest.tell"))).Append("</button></form>");
-            steps.Add(("ti-clock-hour-4", ctx.T("guestguide.guest.step.arrivalTime"), sb.ToString(), g.ArrivalTime.Length > 0));
+            built[GuideChoices.StepTime] = ("ti-clock-hour-4", ctx.T("guestguide.guest.step.arrivalTime"), sb.ToString(), g.ArrivalTime.Length > 0);
         }
 
         // 3. the online check-in of the stay's own plugin (a direct booking), and/or what the house asks for at check-in
         {
-            var (available, done, _) = await GuideGuests.CheckinAsync(ctx, g, false, ct);
+            // the stay's own plugin is asked only while the step is on
+            var (available, done, _) = wanted.Contains(GuideChoices.StepCheckin) ? await GuideGuests.CheckinAsync(ctx, g, false, ct) : (false, false, "");
             var sb = new StringBuilder();
             if (unit.ObCheckin.Trim().Length > 0) sb.Append("<div class=\"gg-text\">").Append(Render(unit.ObCheckin)).Append("</div>");
             if (done) sb.Append("<p class=\"gg-ok\"><i class=\"ti ti-circle-check\" aria-hidden=\"true\"></i> ").Append(H(ctx.T("guestguide.guest.checkinDone"))).Append("</p>");
@@ -85,7 +90,7 @@ public static partial class GuidePublic
             // once done, no button: the form behind this link only fills in (what was entered stays with the booking's own mailed link)
             if (available && !done)
                 sb.Append("<span class=\"gg-btns\">").Append(Button(self + "/checkin", "ti-id", ctx.T("guestguide.guest.checkinNow"), false, primary: true)).Append("</span>");
-            if (sb.Length > 0) steps.Add(("ti-id-badge-2", ctx.T("guestguide.guest.step.checkin"), sb.ToString(), done));
+            if (sb.Length > 0) built[GuideChoices.StepCheckin] = ("ti-id-badge-2", ctx.T("guestguide.guest.step.checkin"), sb.ToString(), done);
         }
 
         // 4. the keys: where and when (never secret), the code or key box only in the window
@@ -96,7 +101,7 @@ public static partial class GuidePublic
             if (unit.Access.Trim().Length > 0)
                 sb.Append("<div class=\"gg-secret-in\"><small>").Append(H(ctx.T("guestguide.pub.access"))).Append("</small>")
                   .Append(unlocked ? "<div class=\"gg-text\">" + Render(unit.Access) + "</div>" : lockedText).Append("</div>");
-            steps.Add(("ti-key", ctx.T("guestguide.guest.step.keys"), sb.ToString(), today > g.Arrival));
+            built[GuideChoices.StepKeys] = ("ti-key", ctx.T("guestguide.guest.step.keys"), sb.ToString(), today > g.Arrival);
         }
 
         // 5. on site: Wi-Fi, the house rules, and the whole guide below
@@ -114,7 +119,7 @@ public static partial class GuidePublic
                       .Append(H(s.ShownIcon)).Append("\" aria-hidden=\"true\"></i></span><span class=\"gg-tile-title\">").Append(H(TitleOf(ctx, s))).Append("</span></a>");
                 sb.Append("</nav>");
             }
-            if (sb.Length > 0) steps.Add(("ti-home-heart", ctx.T("guestguide.guest.step.stay"), sb.ToString(), today > g.Departure));
+            if (sb.Length > 0) built[GuideChoices.StepStay] = ("ti-home-heart", ctx.T("guestguide.guest.step.stay"), sb.ToString(), today > g.Departure);
         }
 
         // 6. departure: the time, what to do, and — at the end — the review and booking again
@@ -123,7 +128,7 @@ public static partial class GuidePublic
             if (unit.CheckOut.Length > 0) sb.Append("<p class=\"gg-when\"><i class=\"ti ti-clock\" aria-hidden=\"true\"></i> ").Append(H(ctx.T("guestguide.guest.checkOutUntil", unit.CheckOut))).Append("</p>");
             if (unit.CheckoutNotes.Trim().Length > 0) sb.Append("<div class=\"gg-text\">").Append(Render(unit.CheckoutNotes)).Append("</div>");
             if (view.Visible(unit).FirstOrDefault(s => s.Kind == SectionKind.Closing) is { } closing) sb.Append(SectionContent(ctx, view, closing, unit, unlocked));
-            if (sb.Length > 0) steps.Add(("ti-door-exit", ctx.T("guestguide.guest.step.departure"), sb.ToString(), today > g.Departure));
+            if (sb.Length > 0) built[GuideChoices.StepDeparture] = ("ti-door-exit", ctx.T("guestguide.guest.step.departure"), sb.ToString(), today > g.Departure);
         }
 
         // the head: welcome by name, the unit, the dates, how long until (or how long still)
@@ -136,6 +141,7 @@ public static partial class GuidePublic
             .Append("<p class=\"gg-lead\"><i class=\"ti ti-calendar\" aria-hidden=\"true\"></i> ").Append(H(GuideGuests.Shown(g.Arrival, ctx.Locale))).Append(" – ")
             .Append(H(GuideGuests.Shown(g.Departure, ctx.Locale))).Append("</p><p class=\"gg-countdown\">").Append(H(Countdown(ctx, g, today))).Append("</p></div></header>");
 
+        var steps = order.Where(s => s.On && built.ContainsKey(s.Step)).Select(s => built[s.Step]).ToList();
         var list = new StringBuilder("<ol class=\"gg-steps\" aria-label=\"").Append(H(ctx.T("guestguide.guest.steps"))).Append("\">");
         for (var i = 0; i < steps.Count; i++)
         {
@@ -148,18 +154,18 @@ public static partial class GuidePublic
 
         var (phone, whatsapp, hostName) = view.Host(unit);
         var host = new StringBuilder();
-        if (TelUrl(phone).Length > 0 || WhatsappUrl(whatsapp.Length > 0 ? whatsapp : phone).Length > 0)
+        if (TelUrl(phone).Length > 0 || WhatsappUrl(whatsapp).Length > 0)
         {
             host.Append("<div class=\"gg-quick gg-host\"><i class=\"ti ti-user-heart\" aria-hidden=\"true\"></i><div><small>").Append(H(ctx.T("guestguide.pub.yourHost"))).Append("</small>")
                 .Append(hostName.Length > 0 ? "<b class=\"gg-host-name\">" + H(hostName) + "</b>" : "").Append("<span class=\"gg-btns\">");
             if (TelUrl(phone) is { Length: > 0 } t) host.Append(Button(t, "ti-phone", ctx.T("guestguide.pub.call"), false));
-            if (WhatsappUrl(whatsapp.Length > 0 ? whatsapp : phone) is { Length: > 0 } wa) host.Append(Button(wa, "ti-brand-whatsapp", "WhatsApp", true));
+            if (WhatsappUrl(whatsapp) is { Length: > 0 } wa) host.Append(Button(wa, "ti-brand-whatsapp", "WhatsApp", true));
             host.Append("</span></div></div>");
         }
 
-        var html = "<div class=\"gg gg-guest\">" + TopBar(ctx, "", Languages(ctx, GuideGuests.Segment + "/" + token, null)) + hero + host + list + "</div>";
+        var html = "<div class=\"gg gg-guest\">" + TopBar(ctx, "", Languages(ctx, view.Languages, GuideGuests.Segment + "/" + token, null)) + hero + host + list + "</div>";
         // no-referrer: the token is in the address, and a click on a map or a restaurant's site must not hand it over
-        var page = Page(ctx, html, ctx.T("guestguide.pub.title") + " · " + unit.Name, GuideGuests.Segment + "/" + token, null, "no-referrer");
+        var page = Page(ctx, view.Languages, html, ctx.T("guestguide.pub.title") + " · " + unit.Name, GuideGuests.Segment + "/" + token, null, "no-referrer");
         // in the window the whole guide knows the guest (Wi-Fi on the unit's page too) — up to the end of the day of departure, never longer
         if (open) page = page.WithCookie(GuideGuests.Cookie, token, TimeSpan.FromDays(Math.Clamp(g.Departure.DayNumber - today.DayNumber + 1, 1, 30)));
         return page;
@@ -192,7 +198,7 @@ public static partial class GuidePublic
     {
         var html = "<div class=\"gg gg-gone\"><div class=\"gg-card gg-scan\"><i class=\"ti ti-link-off\" aria-hidden=\"true\"></i><div><h1>" + H(ctx.T("guestguide.guest.goneTitle")) +
                    "</h1><p>" + H(ctx.T("guestguide.guest.goneText")) + "</p><span class=\"gg-btns\">" + Button(Url(ctx), "ti-book-2", ctx.T("guestguide.guest.goneOpen"), false) + "</span></div></div></div>";
-        return Page(ctx, html, ctx.T("guestguide.pub.title"), null, null, "no-referrer").WithStatus(404);
+        return Page(ctx, ctx.Site.Locales, html, ctx.T("guestguide.pub.title"), null, null, "no-referrer").WithStatus(404);
     }
 
     private static string Countdown(IPluginContext ctx, GuestLink g, DateOnly today)

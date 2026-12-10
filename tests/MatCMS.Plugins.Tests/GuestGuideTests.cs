@@ -475,7 +475,9 @@ public class GuestGuideTests : IClassFixture<GuestGuideApp>
         foreach (var url in new[] { "/admin/p/guestguide/units", "/admin/p/guestguide/units/" + id, "/admin/p/guestguide/units/" + id + "?lang=en", "/admin/p/guestguide/sections",
                      "/admin/p/guestguide/sections/" + await SectionIdAsync("food"), "/admin/p/guestguide/sections/" + await SectionIdAsync("help") + "?lang=en",
                      "/admin/p/guestguide/entries/0?section=" + await SectionIdAsync("house-rules"), "/admin/p/guestguide/translations", "/admin/p/guestguide/print", "/admin/p/guestguide/access",
-                     "/admin/p/guestguide/_settings", "/admin" })
+                     "/admin/p/guestguide/onboarding", "/admin/p/guestguide/languages", "/admin/p/guestguide/guests", "/admin/p/guestguide/guests/0",
+                     "/admin/p/guestguide/_settings?group=guestguide.set.groupLook", "/admin/p/guestguide/_settings?group=guestguide.set.groupStay",
+                     "/admin/p/guestguide/_settings?group=guestguide.set.groupCards", "/admin/p/guestguide/_settings?group=guestguide.set.groupLinks", "/admin" })
             Assert.True((await _f.Admin.GetAsync(url)).StatusCode == HttpStatusCode.OK, url);
         foreach (var url in new[] { "/admin/p/guestguide/units/" + id + "/card", "/admin/p/guestguide/units/" + id + "/card?format=tent&lang=en&en=1", "/admin/p/guestguide/print?pdf=1&format=a6" })
         {

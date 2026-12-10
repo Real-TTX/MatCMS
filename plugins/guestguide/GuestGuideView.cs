@@ -18,6 +18,8 @@ public sealed class GuideView
     /// Wi-Fi and way in show on every page of the guide then, as with the card's key.
     /// </summary>
     public GuestLink? Guest { get; init; }
+    /// <summary>The languages the guide is offered in (Gästemappe → Sprachen): the site's, or the ones chosen of them.</summary>
+    public IReadOnlyList<string> Languages { get; init; } = Array.Empty<string>();
 
     public static async Task<GuideView> LoadAsync(IPluginContext ctx, CancellationToken ct)
     {
@@ -28,10 +30,12 @@ public sealed class GuideView
         return new GuideView
         {
             Locale = locale,
-            Units = (await store.UnitsAsync(ct)).Where(u => u.Active).Select(u => texts.For(u, locale)).ToList(),
+            // the times a guest sees: the house's, the unit's own or none (GuideChoices) — from here on every page reads Unit.CheckIn/CheckOut as shown
+            Units = (await store.UnitsAsync(ct)).Where(u => u.Active).Select(u => GuideChoices.WithTimes(ctx, texts.For(u, locale))).ToList(),
             Sections = (await store.SectionsAsync(ct)).Where(s => s.Active).Select(s => texts.For(s, locale)).ToList(),
             Entries = (await store.AllEntriesAsync(ct)).Where(e => e.Active).Select(e => texts.For(e, locale)).ToList(),
-            Guest = await GuestAsync(ctx, ct)
+            Guest = await GuestAsync(ctx, ct),
+            Languages = await GuideChoices.LanguagesAsync(ctx, ct)
         };
     }
 
@@ -64,17 +68,20 @@ public sealed class GuideView
         {
             SectionKind.Apartment => unit is not null,
             SectionKind.Arrival => s.Get("address").Length > 0 || EntriesOf(s, unit).Any() || unit is { Access.Length: > 0 },
-            SectionKind.Help => s.Get("host_phone").Length > 0 || s.Get("host_whatsapp").Length > 0 || EntriesOf(s, unit).Any(),
+            SectionKind.Help => s.Get("host_phone").Length > 0 || GuideChoices.HostWhatsapp(s).Length > 0 || EntriesOf(s, unit).Any(),
             SectionKind.Closing => s.Get("book_url").Length > 0 || s.Get("code").Length > 0 || EntriesOf(s, unit).Any(),
             _ => EntriesOf(s, unit).Any()
         };
     }
 
-    /// <summary>The host for the quick bar: phone, WhatsApp and name of the first help section that has a number.</summary>
+    /// <summary>
+    /// The host for the quick bar and a personal link's head: phone, the WhatsApp number as chosen (the phone's, its own, none) and name of the first
+    /// help section for this unit that has a number.
+    /// </summary>
     public (string Phone, string Whatsapp, string Name) Host(Unit? unit)
     {
         foreach (var s in Sections.Where(s => s.Kind == SectionKind.Help && (unit is null ? s.Units.Count == 0 : s.AppliesTo(unit.Id))))
-            if (s.Get("host_phone").Length > 0 || s.Get("host_whatsapp").Length > 0) return (s.Get("host_phone"), s.Get("host_whatsapp"), s.Get("host_name"));
+            if (s.Get("host_phone").Length > 0 || GuideChoices.HostWhatsapp(s).Length > 0) return (s.Get("host_phone"), GuideChoices.HostWhatsapp(s), s.Get("host_name"));
         return ("", "", "");
     }
 }

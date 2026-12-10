@@ -9,7 +9,7 @@ namespace MatCMS.Plugin.GuestGuide;
 /// </summary>
 public sealed class GuideStore
 {
-    public const string TUnits = "units", TSections = "sections", TEntries = "entries", TTexts = "texts";
+    public const string TUnits = "units", TSections = "sections", TEntries = "entries", TTexts = "texts", TOptions = "options";
 
     /// <summary>The fields that have a translation, per kind of row. Everything else (addresses, phone numbers, links, Wi-Fi) is the same in every language.</summary>
     public static readonly IReadOnlyDictionary<string, string[]> Translatable = new Dictionary<string, string[]>
@@ -26,18 +26,31 @@ public sealed class GuideStore
     public IDataTable Sections => _data.Table(TSections);
     public IDataTable Entries => _data.Table(TEntries);
     public IDataTable Texts => _data.Table(TTexts);
+    public IDataTable Options => _data.Table(TOptions);
+
+    /// <summary>One of the guide's own options ("" while never written).</summary>
+    public async Task<string> OptionAsync(string key, CancellationToken ct = default) =>
+        await Options.FindAsync(DataQuery.Everything.Eq("name", key), ct) is { } r ? r.Text("value") : "";
+
+    public async Task SetOptionAsync(string key, string value, CancellationToken ct = default)
+    {
+        if (await Options.FindAsync(DataQuery.Everything.Eq("name", key), ct) is { } r) await Options.UpdateAsync(r.Id, new Dictionary<string, object?> { ["value"] = value }, ct);
+        else await Options.InsertAsync(new Dictionary<string, object?> { ["name"] = key, ["value"] = value }, ct);
+    }
 
     public static void Declare(IDataBuilder b)
     {
         b.Table(TUnits, t => t.Text("slug", required: true, def: "").Text("name", required: true, def: "").Text("summary").Text("image")
             .Text("wifi_name").Text("wifi_pass").Text("access").Text("check_in").Text("check_out").Text("checkout_notes").Text("appliances")
             .Text("secret_mode").Text("qr_key").Bool("wifi_qr", def: "1").Text("source").Int("sort", def: "0").Bool("active", def: "1")
-            .Text("ob_travel").Text("ob_checkin").Text("ob_keys").UniqueIndex("slug"));
+            .Text("ob_travel").Text("ob_checkin").Text("ob_keys").Text("times_mode").UniqueIndex("slug"));
         b.Table(TSections, t => t.Text("kind", required: true, def: "text").Text("slug", required: true, def: "").Text("title").Text("intro").Text("body").Text("icon")
             .Json("data").Text("units").Int("sort", def: "0").Bool("active", def: "1").UniqueIndex("slug"));
         b.Table(TEntries, t => t.Int("section_id", required: true, def: "0").Text("name").Text("text").Text("category").Text("icon").Text("image")
             .Text("address").Text("map_url").Text("phone").Text("whatsapp").Text("web_url").Text("hours").Text("distance").Text("discount")
-            .Text("units").Int("sort", def: "0").Bool("active", def: "1").Index("section_id"));
+            .Text("units").Int("sort", def: "0").Bool("active", def: "1").Text("map_mode").Index("section_id"));
+        // small settings of the guide that depend on the site (its languages) or are an order (the onboarding steps) — a host setting can be neither
+        b.Table(TOptions, t => t.Text("name", required: true, def: "").Text("value").UniqueIndex("name"));
         b.Table(TTexts, t => t.Text("kind", required: true, def: "").Int("item_id", required: true, def: "0").Text("locale", required: true, def: "")
             .Text("field", required: true, def: "").Text("value").UniqueIndex("kind", "item_id", "locale", "field").Index("locale"));
     }
@@ -47,14 +60,14 @@ public sealed class GuideStore
     public static Unit UnitOf(DataRow r) => new(r.Id, r.Text("slug"), r.Text("name"), r.Text("summary"), r.Text("image"), r.Text("wifi_name"), r.Text("wifi_pass"),
         r.Text("access"), r.Text("check_in"), r.Text("check_out"), r.Text("checkout_notes"), r.Text("appliances"), r.Text("secret_mode") == "open" ? "open" : "key",
         r.Text("qr_key"), r.IsNull("wifi_qr") || r.Bool("wifi_qr"), r.Text("source"), r.Int("sort"), r.IsNull("active") || r.Bool("active"),
-        r.Text("ob_travel"), r.Text("ob_checkin"), r.Text("ob_keys"));
+        r.Text("ob_travel"), r.Text("ob_checkin"), r.Text("ob_keys"), r.Text("times_mode"));
 
     public static Section SectionOf(DataRow r) => new(r.Id, SectionKind.IsKnown(r.Text("kind")) ? r.Text("kind") : SectionKind.Text, r.Text("slug"), r.Text("title"),
         r.Text("intro"), r.Text("body"), r.Text("icon"), r.Json("data") as JsonObject ?? new JsonObject(), Ids(r.Text("units")), r.Int("sort"), r.IsNull("active") || r.Bool("active"));
 
     public static Entry EntryOf(DataRow r) => new(r.Id, r.Int("section_id"), r.Text("name"), r.Text("text"), r.Text("category"), r.Text("icon"), r.Text("image"),
         r.Text("address"), r.Text("map_url"), r.Text("phone"), r.Text("whatsapp"), r.Text("web_url"), r.Text("hours"), r.Text("distance"), r.Text("discount"),
-        Ids(r.Text("units")), r.Int("sort"), r.IsNull("active") || r.Bool("active"));
+        Ids(r.Text("units")), r.Int("sort"), r.IsNull("active") || r.Bool("active"), r.Text("map_mode"));
 
     /// <summary>A comma list of ids, as the "for which units" columns keep it.</summary>
     public static IReadOnlyList<long> Ids(string text) =>

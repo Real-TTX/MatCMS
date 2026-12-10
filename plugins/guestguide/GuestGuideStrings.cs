@@ -31,7 +31,7 @@ public static partial class GuideStrings
     }
 
     /// <summary>Every row: the guide's own and the guest links' (<see cref="GuestRows"/>, <see cref="GuestPublicRows"/>). A property — the parts live in two files.</summary>
-    public static (string Key, string De, string En)[] All => _all ??= BaseRows.Concat(GuestRows).Concat(GuestPublicRows).ToArray();
+    public static (string Key, string De, string En)[] All => _all ??= BaseRows.Concat(GuestRows).Concat(GuestPublicRows).Concat(ConfigRows).ToArray();
     private static (string Key, string De, string En)[]? _all;
 
     private static readonly (string Key, string De, string En)[] BaseRows =
@@ -172,10 +172,10 @@ public static partial class GuideStrings
         ("guestguide.admin.keyRenewed", "Neuer QR-Schlüssel – bitte die Karten neu drucken.", "New QR key – please reprint the cards."),
         ("guestguide.admin.deleteUnitConfirm", "Unterkunft „{0}“ mit ihren Übersetzungen löschen? Abschnitte und Einträge nur für sie werden ausgeschaltet.",
             "Delete the unit \"{0}\" with its translations? Sections and entries only for it are switched off."),
-        ("guestguide.admin.fromSource", "Übernommen aus: {0}. Ein neues Übernehmen aktualisiert Name und Zeiten.", "Taken over from: {0}. Taking over again updates name and times."),
+        ("guestguide.admin.fromSource", "Übernommen aus: {0}. Ein neues Übernehmen aktualisiert den Namen – die Zeiten nur bei „Eigene Zeiten“.", "Taken over from: {0}. Taking over again updates the name – the times only with \"Times of its own\"."),
         ("guestguide.admin.importTitle", "Aus Buchungen übernehmen", "Take over from bookings"),
-        ("guestguide.admin.importHelp", "Ein anderes Plugin führt Unterkünfte (z. B. Buchungen). Übernommen wird eine Kopie: Name, Adresse, Zeiten, Bild, WLAN und Zugang (nur wo hier noch leer). Bereits übernommene bekommen Name und Zeiten neu.",
-            "Another plugin keeps units (e.g. Bookings). A copy is taken over: name, address, times, picture, Wi-Fi and access (only where still empty here). Units taken over before get their name and times again."),
+        ("guestguide.admin.importHelp", "Ein anderes Plugin führt Unterkünfte (z. B. Buchungen). Übernommen wird eine Kopie: Name, Adresse, Zeiten, Bild, WLAN und Zugang (nur wo hier noch leer). Bereits übernommene bekommen den Namen neu, die Zeiten nur bei „Eigene Zeiten“.",
+            "Another plugin keeps units (e.g. Bookings). A copy is taken over: name, address, times, picture, Wi-Fi and access (only where still empty here). Units taken over before get their name again, the times only with \"Times of its own\"."),
         ("guestguide.admin.importKnown", "schon übernommen", "taken over before"),
         ("guestguide.admin.importButton", "Übernehmen", "Take over"),
         ("guestguide.admin.importNone", "Keine Unterkunft ausgewählt.", "No unit chosen."),
@@ -195,15 +195,15 @@ public static partial class GuideStrings
         ("guestguide.admin.deleteEntryConfirm", "Eintrag „{0}“ löschen?", "Delete the entry \"{0}\"?"),
         ("guestguide.admin.backToSection", "Zum Abschnitt", "To the section"),
         ("guestguide.admin.forUnits", "Für welche Unterkünfte", "For which units"),
-        ("guestguide.admin.forUnitsHelp", "Nichts angehakt = für alle. Sonst erscheint der Abschnitt nur bei den angehakten Unterkünften.", "Nothing ticked = for all. Otherwise the section shows only for the units ticked."),
-        ("guestguide.admin.forUnitsEntryHelp", "Nichts angehakt = für alle. Sonst sehen ihn nur Gäste der angehakten Unterkünfte.", "Nothing ticked = for all. Otherwise only guests of the units ticked see it."),
+        ("guestguide.admin.forUnitsHelp", "Bei „Nur für ausgewählte“ erscheint der Abschnitt nur bei den angehakten Unterkünften.", "With \"Only for the ones chosen\" the section shows only for the units ticked."),
+        ("guestguide.admin.forUnitsEntryHelp", "Bei „Nur für ausgewählte“ sehen den Eintrag nur Gäste der angehakten Unterkünfte.", "With \"Only for the ones chosen\" only guests of the units ticked see the entry."),
         ("guestguide.admin.allUnits", "alle", "all"),
         ("guestguide.admin.iconDefault", "Standard der Art", "Default of the kind"),
         ("guestguide.admin.iconNone", "Kein Symbol", "No icon"),
         ("guestguide.admin.formatTitle", "Texte gestalten", "Formatting texts"),
         ("guestguide.admin.formatHelp", "Leerzeile = neuer Absatz · Zeile mit „- “ = Liste · **fett** · [Text](https://…) = Link (auch tel:+385… und mailto:). Mehr nicht – so sieht es auf jedem Handy gut aus.",
             "Empty line = new paragraph · line starting with \"- \" = list · **bold** · [text](https://…) = link (also tel:+385… and mailto:). Nothing else – so it looks good on every phone."),
-        ("guestguide.admin.oneLanguage", "Die Website hat nur eine Sprache – es gibt nichts zu übersetzen.", "The site has one language – there is nothing to translate."),
+        ("guestguide.admin.oneLanguage", "Die Gästemappe hat nur eine Sprache – es gibt nichts zu übersetzen. Weitere Sprachen der Website schalten Sie unter „Sprachen“ zu.", "The guide has one language – there is nothing to translate. Further languages of the site are switched on under \"Languages\"."),
         ("guestguide.admin.missingIn", "Fehlt in", "Missing in"),
         ("guestguide.admin.allTranslated", "Alles übersetzt.", "Everything is translated."),
         ("guestguide.admin.translationsHelp", "Was in {0} geschrieben ist und in einer anderen Sprache noch fehlt. Fehlende Texte sehen Gäste in der Standardsprache.",
@@ -220,7 +220,7 @@ public static partial class GuideStrings
         ("guestguide.admin.makePdf", "PDF erzeugen", "Create PDF"),
         ("guestguide.admin.guestUrl", "Adresse auf den Karten", "Address on the cards"),
         ("guestguide.admin.qrLinkBase", "Beginnt mit", "Starts with"),
-        ("guestguide.admin.guestUrlHelp", "Ändern unter Einstellungen (eigene Domain der Gästemappe).", "Change it under Settings (the guide's own domain)."),
+        ("guestguide.admin.guestUrlHelp", "Ändern unter Einstellungen → QR-Karten (eigene Domain der Gästemappe).", "Change it under Settings → QR cards (the guide's own domain)."),
 
         // fields
         ("guestguide.field.name", "Name", "Name"),
@@ -261,12 +261,12 @@ public static partial class GuideStrings
         ("guestguide.field.address", "Adresse", "Address"),
         ("guestguide.field.entryAddressHelp", "Optional: zeigt einen Routen-Knopf (z. B. zum Parkplatz).", "Optional: shows a directions button (e.g. to the car park)."),
         ("guestguide.field.mapUrl", "Karten-Link", "Map link"),
-        ("guestguide.field.mapUrlHelp", "Leer = Google-Maps-Suche nach der Adresse. Sonst ein https-Link (z. B. aus „Teilen“ in Google Maps).", "Empty = a Google Maps search for the address. Otherwise an https link (e.g. from \"Share\" in Google Maps)."),
+        ("guestguide.field.mapUrlHelp", "Nur bei „Eigener Link“: ein https-Link, z. B. aus „Teilen“ in Google Maps.", "Only with \"A link of its own\": an https link, e.g. from \"Share\" in Google Maps."),
         ("guestguide.field.hostName", "Name", "Name"),
         ("guestguide.field.hostNameHelp", "Wer für die Gäste da ist, z. B. „Andrea“ – erscheint in der Schnellleiste und auf den Knöpfen („Andrea anrufen“).", "Who is there for the guests, e.g. \"Andrea\" – shown in the quick bar and on the buttons (\"Call Andrea\")."),
         ("guestguide.field.hostPhone", "Telefon des Gastgebers", "Host's phone"),
         ("guestguide.field.hostWhatsapp", "WhatsApp des Gastgebers", "Host's WhatsApp"),
-        ("guestguide.field.whatsappHelp", "Leer = dieselbe Nummer wie das Telefon. Mit Ländervorwahl (+385 …).", "Empty = the same number as the phone. With the country code (+385 …)."),
+        ("guestguide.field.whatsappHelp", "Nur bei „Eigene WhatsApp-Nummer“. Mit Ländervorwahl (+385 …).", "Only with \"A WhatsApp number of its own\". With the country code (+385 …)."),
         ("guestguide.field.emergency", "Notrufnummer", "Emergency number"),
         ("guestguide.field.phone", "Telefon", "Phone"),
         ("guestguide.field.phoneHelp", "Mit Ländervorwahl (+385 …), damit es aus jedem Netz klappt.", "With the country code (+385 …), so it works from any network."),

@@ -14,7 +14,8 @@ public static partial class GuideOps
     private const string LocaleArg = "locale (optional: Sprache der Texte, z. B. \"en\"; ohne = Standardsprache der Website; Adressen, Telefonnummern und Links gelten für alle Sprachen)";
 
     public static readonly PluginOperationSpec UnitList = new("unit.list",
-        "Alle Unterkünfte (Units) der Gästemappe: id, slug (Adresse /guide/{slug}), name, summary, check_in, check_out, wifi_name, ob ein WLAN-Passwort und ein Zugang " +
+        "Alle Unterkünfte (Units) der Gästemappe: id, slug (Adresse /guide/{slug}), name, summary, times_mode (house = Zeiten des Hauses aus den Einstellungen, own = eigene " +
+        "check_in/check_out, none = keine Zeiten zeigen), check_in, check_out, wifi_name, ob ein WLAN-Passwort und ein Zugang " +
         "gesetzt sind (wifi_pass_set, access_set), secret_mode (key = Geheimes nur über den QR-Link, open = für alle), active, source (übernommen aus einem anderen Plugin). " + LocaleArg + ".",
         "{}", Writes: false);
     public static readonly PluginOperationSpec UnitRead = new("unit.read",
@@ -22,8 +23,8 @@ public static partial class GuideOps
         "persönlichen Gästelinks: Anfahrt, Check-in, Schlüsselübergabe), ohne WLAN-Passwort und Zugangscode " +
         "(nur ob gesetzt). Dazu translations: welche Sprachen welche Felder übersetzt haben. " + LocaleArg + ".", """{"slug":"lavanda"}""", Writes: false);
     public static readonly PluginOperationSpec UnitCreate = new("unit.create",
-        "Legt eine Unterkunft an: name (Pflicht), slug (optional, sonst aus dem Namen), summary, image (Bild aus der Mediathek /uploads/… oder https), check_in, check_out " +
-        "(Uhrzeit als Text, z. B. \"15:00\"), wifi_name, checkout_notes, appliances (Text: Absätze, Listen mit \"- \", **fett**, [Link](https://…)), secret_mode (key|open), active; " +
+        "Legt eine Unterkunft an: name (Pflicht), slug (optional, sonst aus dem Namen), summary, image (Bild aus der Mediathek /uploads/… oder https), times_mode " +
+        "(house|own|none; ohne Angabe own, wenn Zeiten genannt sind, sonst house), check_in, check_out (Uhrzeit als Text, z. B. \"15:00\"; gelten bei times_mode own), wifi_name, checkout_notes, appliances (Text: Absätze, Listen mit \"- \", **fett**, [Link](https://…)), secret_mode (key|open), active; " +
         "für die persönlichen Gästelinks: ob_travel (Anfahrt und Parken), ob_checkin (was zum Check-in mitzubringen ist), ob_keys (wo und wann die Schlüssel übergeben werden – " +
         "OHNE Code; der Code gehört in access). " +
         "WLAN-Passwort und Zugang setzt unit.set_secrets. Eine neue Unterkunft bekommt ihren QR-Schlüssel selbst.",
@@ -39,15 +40,17 @@ public static partial class GuideOps
         "Setzt WLAN-Passwort (wifi_pass), WLAN-Name (wifi_name) und/oder den Zugang (access) einer Unterkunft (id); mit locale den Zugangstext in dieser Sprache. " +
         "new_key: true erzeugt einen neuen QR-Schlüssel (alte Karten gelten dann nicht mehr).", """{"id":2,"wifi_pass":"Sommer2026"}""", PersonalData: true);
     public static readonly PluginOperationSpec UnitImport = new("unit.import",
-        "Übernimmt Unterkünfte aus einem anderen Plugin, das sie führt (z. B. dem Buchungs-Plugin), als Kopie: neue werden angelegt, schon übernommene bekommen Name und Zeiten " +
-        "neu. Ohne Argument alle; mit only eine Liste der Herkunft (\"booking:lavanda\").", "{}");
+        "Übernimmt Unterkünfte aus einem anderen Plugin, das sie führt (z. B. dem Buchungs-Plugin), als Kopie: neue werden angelegt, schon übernommene bekommen den Namen " +
+        "neu, die Zeiten nur bei times_mode own. Ohne Argument alle; mit only eine Liste der Herkunft (\"booking:lavanda\").", "{}");
 
     public static readonly PluginOperationSpec SectionList = new("section.list",
         "Alle Abschnitte (Kacheln der Startseite) in ihrer Reihenfolge: id, kind (arrival = Ankommen, apartment = Dein Apartment, rules = Hausregeln, help = Hilfe & Notfall, " +
         "places = Orte/Tipps wie Strände, Essen, Einkaufen, Ausflüge, closing = Abschluss mit Bewerten/Wieder buchen, text = freier Text), slug, title (leer = Standardtitel der " +
         "Art in der Sprache des Gastes), icon, units (leer = für alle Unterkünfte), entries (Zahl), active. " + LocaleArg + ".", "{}", Writes: false);
     public static readonly PluginOperationSpec SectionRead = new("section.read",
-        "Ein Abschnitt (id oder slug) mit seinen Feldern und allen Einträgen. Feste Felder je Art: arrival address, map_url; help host_name (Name des Gastgebers, z. B. „Andrea“), host_phone, host_whatsapp, emergency (Standard 112); " +
+        "Ein Abschnitt (id oder slug) mit seinen Feldern und allen Einträgen. Feste Felder je Art: arrival address, map_mode (address = Route aus der Adresse, own = eigener " +
+        "Link map_url, none = kein Route-Knopf), map_url; help host_name (Name des Gastgebers, z. B. „Andrea“), host_phone, host_whatsapp_mode (phone = gleiche Nummer wie " +
+        "host_phone, own = eigene Nummer host_whatsapp, none = kein WhatsApp), host_whatsapp, emergency_mode (on|none), emergency (die Nummer, z. B. 112); " +
         "closing book_url, code (Stammgast-Code). " + LocaleArg + ".", """{"slug":"food"}""", Writes: false);
     public static readonly PluginOperationSpec SectionCreate = new("section.create",
         "Legt einen Abschnitt an: kind (Pflicht, siehe section.list), title, intro (kurzer Text oben), body (Text unten), icon (Tabler-Name, z. B. ti-beach), units (Liste von " +
@@ -62,12 +65,12 @@ public static partial class GuideOps
         "Schaltet einen Abschnitt (id) ab (Gäste sehen ihn nicht mehr; Rückgängig schaltet ihn wieder an).", """{"id":5}""");
 
     public static readonly PluginOperationSpec EntryList = new("entry.list",
-        "Die Einträge eines Abschnitts (section: id oder slug): id, name, category, text, address, map_url, phone, whatsapp, web_url, hours, distance, discount, icon, image, units, active. " + LocaleArg + ".",
+        "Die Einträge eines Abschnitts (section: id oder slug): id, name, category, text, address, map_mode (address|own|none), map_url, phone, whatsapp, web_url, hours, distance, discount, icon, image, units, active. " + LocaleArg + ".",
         """{"section":"food"}""", Writes: false);
     public static readonly PluginOperationSpec EntryRead = new("entry.read", "Ein Eintrag (id) mit allen Feldern und seinen Übersetzungen. " + LocaleArg + ".", """{"id":17}""", Writes: false);
     public static readonly PluginOperationSpec EntryCreate = new("entry.create",
         "Legt einen Eintrag in einem Abschnitt an (section: id oder slug; nicht in apartment/text). name (Pflicht). Je nach Art: places/help: category (z. B. Restaurant, Bar, " +
-        "Sandstrand, Apotheke), text, address, map_url (leer = Google-Maps-Suche nach der Adresse), phone, whatsapp, web_url, hours (Öffnungszeiten als Text), distance " +
+        "Sandstrand, Apotheke), text, address, map_mode (address = Route aus der Adresse, own = eigener Link map_url, none = kein Route-Knopf), map_url, phone, whatsapp (leer = kein WhatsApp), web_url, hours (Öffnungszeiten als Text), distance " +
         "(\"350 m · 5 min zu Fuß\"), discount (Rabatt-Hinweis, nur places), image; rules: icon (ti-smoking-no, ti-paw-off, ti-volume-off, ti-confetti-off, ti-swimming, ti-recycle, …) " +
         "und text; arrival: icon, text (Parken, Schlüssel, Anreise …), address; closing: name + web_url = ein Bewertungs-Knopf. units: Liste von Unterkunfts-ids (leer = alle).",
         """{"section":"food","name":"Konoba Marina","category":"Restaurant","address":"Obala kralja Petra Krešimira IV 12, Biograd","hours":"täglich 12–23 Uhr","phone":"+385 23 383 123","discount":"10 % mit dieser Gästemappe"}""");
@@ -117,6 +120,72 @@ public static partial class GuideOps
         b.Operation(EntryRemove, H((c, a, t) => RemoveAsync(c, "entry", a, t)));
         b.Operation(EntryRestore, H(RestoreAsync));
         RegisterGuests(b);
+        b.Operation(OptionsRead, H(OptionsReadAsync));
+        b.Operation(OptionsUpdate, H(OptionsUpdateAsync));
+        b.Operation(OptionsRestore, H(OptionsRestoreAsync));
+    }
+
+    // ---- the guide's own options (0.5): onboarding steps and languages -------------------------------------------------
+
+    public static readonly PluginOperationSpec OptionsRead = new("options.read",
+        "Die Einstellungen der Gästemappe, die keine Website-Einstellungen sind: steps (die Schritte eines persönlichen Gästelinks in ihrer Reihenfolge, je " +
+        "{step, on}; step ist travel = Anreise, time = Ankunftszeit, checkin = Check-in, keys = Schlüsselübergabe, stay = Vor Ort, departure = Abreise) und " +
+        "languages (die Sprachen der Website, in denen die Mappe angeboten wird; all = true, solange alle).", "{}", Writes: false);
+    public static readonly PluginOperationSpec OptionsUpdate = new("options.update",
+        "Setzt steps (Liste in der gewünschten Reihenfolge, je {step, on}; fehlende Schritte kommen eingeschaltet an ihren Platz) und/oder languages (Liste von " +
+        "Sprachkürzeln der Website; die Standardsprache ist immer dabei; leere Liste oder alle = alle Sprachen).",
+        """{"steps":[{"step":"keys","on":true},{"step":"travel","on":false}],"languages":["de","en"]}""");
+    public static readonly PluginOperationSpec OptionsRestore = new("options.restore", "Setzt die Optionen zurück (Rückgängig).", Internal: true);
+
+    private static async Task<JsonObject> OptionsStateAsync(IPluginContext ctx, CancellationToken ct)
+    {
+        var store = new GuideStore(ctx.Data);
+        return new JsonObject { ["steps"] = await store.OptionAsync(GuideChoices.StepsOption, ct), ["languages"] = await store.OptionAsync(GuideChoices.LanguagesOption, ct) };
+    }
+
+    private static async Task<JsonObject> OptionsReadAsync(IPluginContext ctx, JsonObject a, CancellationToken ct)
+    {
+        var steps = new JsonArray((await GuideChoices.StepsAsync(ctx, ct)).Select(s => (JsonNode)new JsonObject { ["step"] = s.Step, ["on"] = s.On }).ToArray());
+        var langs = await GuideChoices.LanguagesAsync(ctx, ct);
+        return Answer("applied", "Optionen der Gästemappe.", new JsonObject
+        {
+            ["steps"] = steps, ["languages"] = new JsonArray(langs.Select(l => (JsonNode)l).ToArray()), ["all"] = langs.Count == ctx.Site.Locales.Count,
+            ["site_languages"] = new JsonArray(ctx.Site.Locales.Select(l => (JsonNode)l).ToArray())
+        });
+    }
+
+    private static async Task<JsonObject> OptionsUpdateAsync(IPluginContext ctx, JsonObject a, CancellationToken ct)
+    {
+        var store = new GuideStore(ctx.Data);
+        var before = await OptionsStateAsync(ctx, ct);
+        if (a["steps"] is JsonArray steps)
+        {
+            var list = new List<(string, bool)>();
+            foreach (var s in steps.OfType<JsonObject>())
+            {
+                var name = Str(s, "step");
+                if (!GuideChoices.Steps.Contains(name)) return Failed($"Den Schritt „{name}“ gibt es nicht (travel, time, checkin, keys, stay, departure).");
+                list.Add((name, s["on"] is not JsonValue v || !v.TryGetValue<bool>(out var on) || on));
+            }
+            await store.SetOptionAsync(GuideChoices.StepsOption, GuideChoices.WriteSteps(GuideChoices.ReadSteps(GuideChoices.WriteSteps(list))), ct);
+        }
+        if (a["languages"] is JsonArray languages)
+        {
+            var wanted = languages.Select(x => x?.ToString() ?? "").Where(x => x.Length > 0).ToList();
+            if (wanted.FirstOrDefault(l => !ctx.Site.Locales.Contains(l)) is { } bad) return Failed($"Die Website hat die Sprache „{bad}“ nicht (vorhanden: {string.Join(", ", ctx.Site.Locales)}).");
+            var def = GuideView.DefaultLocale(ctx);
+            var chosen = ctx.Site.Locales.Where(l => l == def || wanted.Contains(l)).ToList();
+            await store.SetOptionAsync(GuideChoices.LanguagesOption, wanted.Count == 0 || chosen.Count == ctx.Site.Locales.Count ? "" : string.Join(",", chosen), ct);
+        }
+        return Answer("applied", "Optionen gespeichert.", (await OptionsReadAsync(ctx, a, ct))["data"]?.DeepClone(), OptionsRestore.Name, before);
+    }
+
+    private static async Task<JsonObject> OptionsRestoreAsync(IPluginContext ctx, JsonObject a, CancellationToken ct)
+    {
+        var store = new GuideStore(ctx.Data);
+        await store.SetOptionAsync(GuideChoices.StepsOption, Str(a, "steps"), ct);
+        await store.SetOptionAsync(GuideChoices.LanguagesOption, Str(a, "languages"), ct);
+        return Answer("applied", "Optionen zurückgesetzt.");
     }
 
     // ---- answers ----------------------------------------------------------------------------------------------------
@@ -180,7 +249,7 @@ public static partial class GuideOps
 
     private static JsonObject UnitJson(Unit u) => new()
     {
-        ["id"] = u.Id, ["slug"] = u.Slug, ["name"] = u.Name, ["summary"] = u.Summary, ["image"] = u.Image, ["check_in"] = u.CheckIn, ["check_out"] = u.CheckOut,
+        ["id"] = u.Id, ["slug"] = u.Slug, ["name"] = u.Name, ["summary"] = u.Summary, ["image"] = u.Image, ["times_mode"] = GuideChoices.TimesMode(u), ["check_in"] = u.CheckIn, ["check_out"] = u.CheckOut,
         ["wifi_name"] = u.WifiName, ["wifi_pass_set"] = u.WifiPass.Length > 0, ["access_set"] = u.Access.Length > 0, ["secret_mode"] = u.SecretMode,
         ["wifi_qr"] = u.WifiQr, ["active"] = u.Active, ["source"] = u.Source, ["url"] = GuidePublic.Root + "/" + u.Slug
     };
@@ -288,7 +357,14 @@ public static partial class GuideOps
     {
         ["id"] = s.Id, ["kind"] = s.Kind, ["slug"] = s.Slug, ["title"] = s.Title, ["shown_title"] = GuidePublic.TitleOf(ctx, s), ["intro"] = s.Intro, ["body"] = s.Body,
         ["icon"] = s.ShownIcon, ["units"] = new JsonArray(s.Units.Select(x => (JsonNode)x).ToArray()), ["entries"] = entries, ["active"] = s.Active,
-        ["data"] = s.Data.DeepClone()
+        ["data"] = s.Data.DeepClone(),
+        // the choices as they apply (also for a row the migration has not reached yet)
+        ["choices"] = s.Kind switch
+        {
+            SectionKind.Help => new JsonObject { ["host_whatsapp_mode"] = GuideChoices.WhatsappMode(s), ["emergency_mode"] = GuideChoices.EmergencyMode(s) },
+            SectionKind.Arrival => new JsonObject { ["map_mode"] = GuideChoices.MapMode(s) },
+            _ => new JsonObject()
+        }
     };
 
     private static async Task<Section?> FindSectionAsync(GuideStore store, JsonObject a, string key, CancellationToken ct)
@@ -371,7 +447,7 @@ public static partial class GuideOps
     private static JsonObject EntryJson(Entry e) => new()
     {
         ["id"] = e.Id, ["section"] = e.SectionId, ["name"] = e.Name, ["category"] = e.Category, ["text"] = e.Text, ["icon"] = e.Icon, ["image"] = e.Image, ["address"] = e.Address,
-        ["map_url"] = e.MapUrl, ["phone"] = e.Phone, ["whatsapp"] = e.Whatsapp, ["web_url"] = e.WebUrl, ["hours"] = e.Hours, ["distance"] = e.Distance, ["discount"] = e.Discount,
+        ["map_mode"] = GuideChoices.MapMode(e), ["map_url"] = e.MapUrl, ["phone"] = e.Phone, ["whatsapp"] = e.Whatsapp, ["web_url"] = e.WebUrl, ["hours"] = e.Hours, ["distance"] = e.Distance, ["discount"] = e.Discount,
         ["units"] = new JsonArray(e.Units.Select(x => (JsonNode)x).ToArray()), ["active"] = e.Active
     };
 

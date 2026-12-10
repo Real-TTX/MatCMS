@@ -34,7 +34,7 @@ Angesprochen wird eine Operation als `{Plugin-Key}.{Name}` (`leserstimmen.review
 | `bot` | eigene Operationen (siehe Plugin) | |
 | `docs` | eigene Operationen (siehe Plugin) | |
 | `forum` | eigene Operationen (siehe Plugin) | |
-| `guestguide` | eigene Operationen (siehe Plugin; WLAN-Passwort und Zugang nur über `unit.secrets`/`unit.set_secrets` = PersonalData; persönliche Gästelinks `guest.*` alle PersonalData) | |
+| `guestguide` | eigene Operationen (siehe Plugin; WLAN-Passwort und Zugang nur über `unit.secrets`/`unit.set_secrets` = PersonalData; persönliche Gästelinks `guest.*` alle PersonalData; `options.read/update` = Reihenfolge der Onboarding-Schritte und Sprachen der Mappe) | |
 | `matcms-store` | eigene Operationen (siehe Plugin) | |
 | `moments` | eigene Operationen (siehe Plugin) | |
 | `shop` | eigene Operationen (siehe Plugin) | |

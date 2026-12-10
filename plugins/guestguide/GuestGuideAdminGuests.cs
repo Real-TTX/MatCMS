@@ -12,6 +12,9 @@ public static partial class GuideAdmin
 {
     public static string GuestUrl(long id) => Section + "/guests/" + I(id);
 
+    /// <summary>The back office's own language (dates of the guest list): the admin reads it in German or English.</summary>
+    private static string AdminLang => GuideLanguages.AdminLang;
+
     public static async Task<PluginResult> GuestsAsync(IPluginContext ctx, CancellationToken ct)
     {
         var units = (await new GuideStore(ctx.Data).UnitsAsync(ct)).ToDictionary(u => u.Id);
@@ -19,9 +22,9 @@ public static partial class GuideAdmin
         var days = GuideGuests.Days(ctx);
         var guests = (await GuideGuests.AllAsync(ctx.Data, ct)).OrderBy(g => g.Departure < today).ThenBy(g => g.Arrival).ToList();
         var rows = guests.Select(g => Ui.RowFor(g.FirstName + " " + (units.GetValueOrDefault(g.UnitId)?.Name ?? ""),
-            Ui.Html($"<a href=\"{GuestUrl(g.Id)}\"><strong>{H(g.FirstName)}</strong></a>"),
+            Ui.Link(g.FirstName, GuestUrl(g.Id)),
             Ui.Text(units.GetValueOrDefault(g.UnitId)?.Name ?? "—") with { Inline = true },
-            Ui.Text(GuideGuests.Shown(g.Arrival, "de") + " – " + GuideGuests.Shown(g.Departure, "de")) with { Inline = true },
+            Ui.Text(GuideGuests.Shown(g.Arrival, AdminLang) + " – " + GuideGuests.Shown(g.Departure, AdminLang)) with { Inline = true },
             Ui.Text(g.ArrivalTime.Length > 0 ? g.ArrivalTime : "—") with { Inline = true },
             Ui.Text(g.FromBooking ? ctx.T("guestguide.admin.guestFromBooking") : ctx.T("guestguide.admin.guestByHand")) with { Inline = true },
             State(ctx, g, today, days),
@@ -35,7 +38,8 @@ public static partial class GuideAdmin
         {
             Below = units.Count == 0 ? Array.Empty<UiNode>() : new UiNode[] { Ui.Button(ctx.T("guestguide.admin.newGuest"), GuestUrl(0), icon: "ti-plus") }
         };
-        return PluginResult.Page(Ui.Stack(table, Ui.Muted(ctx.T("guestguide.admin.guestsHelp", days))), ctx.T("guestguide.admin.guests"));
+        return PluginResult.Page(Ui.Stack(Ui.PageHead(ctx.T("guestguide.admin.guestsHelp", days), null,
+            Ui.Button(ctx.T("guestguide.nav.settings"), Section + "/" + SettingsUrl(GuestGuidePlugin.GroupCards), UiButtonKind.Ghost, "ti-settings")), table), ctx.T("guestguide.admin.guests"));
     }
 
     private static UiNode State(IPluginContext ctx, GuestLink g, DateOnly today, int days)
@@ -90,14 +94,15 @@ public static partial class GuideAdmin
         string V(string field, string current) => req.IsPost && req.Form.ContainsKey(field) ? req.F(field) : current;
         var today = GuideGuests.Today;
         var def = GuideView.DefaultLocale(ctx);
+        var langs = await GuideChoices.LanguagesAsync(ctx, ct);
         var form = Ui.Form(
             error is null ? null : Ui.Alert(error, UiTone.Error),
             Ui.Input("first_name", ctx.T("guestguide.field.firstName"), V("first_name", guest?.FirstName ?? "")) with { Required = true, MaxLength = 40, Help = ctx.T("guestguide.field.firstNameHelp") },
             Ui.Select("unit_id", ctx.T("guestguide.admin.unit"), V("unit_id", I(guest?.UnitId ?? units[0].Id)), units.Select(u => Ui.Option(I(u.Id), u.Name)).ToArray()),
             Ui.Input("arrival", ctx.T("guestguide.field.arrival"), V("arrival", guest is null ? "" : GuideGuests.DayText(guest.Arrival)), UiInputType.Date) with { Required = true },
             Ui.Input("departure", ctx.T("guestguide.field.departure"), V("departure", guest is null ? "" : GuideGuests.DayText(guest.Departure)), UiInputType.Date) with { Required = true },
-            ctx.Site.Locales.Count > 1
-                ? (UiNode)(Ui.Select("locale", ctx.T("guestguide.field.guestLocale"), V("locale", guest?.Locale ?? def), ctx.Site.Locales.Select(l => Ui.Option(l, l.ToUpperInvariant())).ToArray())
+            langs.Count > 1
+                ? (UiNode)(Ui.Select("locale", ctx.T("guestguide.field.guestLocale"), V("locale", guest?.Locale ?? def), langs.Select(l => Ui.Option(l, GuideLanguages.Name(l))).ToArray())
                     with { Help = ctx.T("guestguide.field.guestLocaleHelp") })
                 : Ui.Hidden("locale", def),
             Ui.FormActions(Ui.Submit(guest is null ? ctx.T("guestguide.admin.createGuest") : ctx.T("guestguide.admin.save"), name: "action", value: "save", icon: guest is null ? "ti-link" : null)));
@@ -114,7 +119,7 @@ public static partial class GuideAdmin
                 Ui.KeyValue(
                     (ctx.T("guestguide.admin.arrivalTime"), guest.ArrivalTime.Length > 0 ? guest.ArrivalTime : ctx.T("guestguide.admin.notTold")),
                     (ctx.T("guestguide.admin.origin"), guest.FromBooking ? ctx.T("guestguide.admin.guestFromBooking") : ctx.T("guestguide.admin.guestByHand")),
-                    (ctx.T("guestguide.admin.guestValid"), GuideGuests.Shown(GuideGuests.Plus(guest.Departure, days), "de"))),
+                    (ctx.T("guestguide.admin.guestValid"), GuideGuests.Shown(GuideGuests.Plus(guest.Departure, days), AdminLang))),
                 Ui.Muted(ctx.T("guestguide.admin.guestOnce")),
                 Ui.Form(Ui.FormActions(
                     Ui.Submit(ctx.T("guestguide.admin.guestRenew"), UiButtonKind.Primary, "action", "renew", guest.Revoked ? null : ctx.T("guestguide.admin.guestRenewConfirm"), "ti-refresh"),
@@ -136,24 +141,23 @@ public static partial class GuideAdmin
         var unitName = unit is null ? "" : texts.For(unit, g.Locale).Name;
         var url = GuideGuests.Url(ctx, token, g.Locale);
         var message = GuideGuests.Message(g, unitName, url);
-        var copy = "<input class=\"mat-input\" type=\"text\" readonly value=\"" + H(url) + "\" aria-label=\"" + H(ctx.T("guestguide.admin.guestLink")) + "\" style=\"width:100%\" data-native>";
         return PluginResult.Page(Ui.Columns(
             new UiNode?[]
             {
                 Ui.Alert(created ? ctx.T("guestguide.admin.guestCreated", g.FirstName) : ctx.T("guestguide.admin.guestRenewed", g.FirstName), UiTone.Success),
                 Ui.Card(ctx.T("guestguide.admin.guestLink"),
-                    Ui.Html(copy),
+                    Ui.Input("link", ctx.T("guestguide.admin.guestLinkField"), url),
                     Ui.Muted(ctx.T("guestguide.admin.guestShownOnce")),
                     Ui.Inline(
                         Ui.Button(ctx.T("guestguide.admin.shareWhatsapp"), GuideGuests.WhatsappShare(message), UiButtonKind.Primary, "ti-brand-whatsapp") with { NewTab = true },
                         Ui.Button(ctx.T("guestguide.admin.view"), url, UiButtonKind.Ghost, "ti-external-link") with { NewTab = true },
                         Ui.Button(ctx.T("guestguide.admin.backToGuest"), GuestUrl(g.Id), UiButtonKind.Ghost, "ti-arrow-left")),
-                    Ui.Heading(ctx.T("guestguide.admin.message"), 3),
-                    Ui.Html("<textarea class=\"mat-input\" readonly rows=\"4\" style=\"width:100%\" data-native>" + H(message) + "</textarea>"))
+                    Ui.TextArea("message", ctx.T("guestguide.admin.message"), message, 4))
             },
             new UiNode?[]
             {
-                Ui.Card(ctx.T("guestguide.admin.qr"), Ui.Html("<div style=\"max-width:240px;margin:0 auto\">" + QrCode.Encode(url).ToSvg() + "</div>"), Ui.Muted(ctx.T("guestguide.admin.guestQrHelp")))
+                // the token is shown on this one answer only, so its QR code is drawn into it (an address of its own would carry the token)
+                Ui.Card(ctx.T("guestguide.admin.qr"), Ui.Html(QrCode.Encode(url).ToSvg()), Ui.Muted(ctx.T("guestguide.admin.guestQrHelp")))
             }), g.FirstName).WithHeader("Cache-Control", "no-store").WithHeader("Referrer-Policy", "no-referrer");
     }
 }

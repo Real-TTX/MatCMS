@@ -19,7 +19,9 @@ public static class GuideActions
         ["wifi_pass"] = (K.Line, 100), ["access"] = (K.Text, 2000), ["check_in"] = (K.Line, 40), ["check_out"] = (K.Line, 40),
         ["checkout_notes"] = (K.Text, 3000), ["appliances"] = (K.Text, 6000), ["secret_mode"] = (K.Line, 10), ["wifi_qr"] = (K.Bool, 0), ["active"] = (K.Bool, 0),
         // the onboarding of a personal link (§18): how to get here, what the check-in asks, where and when the keys are handed over — none of them secret
-        ["ob_travel"] = (K.Text, 3000), ["ob_checkin"] = (K.Text, 2000), ["ob_keys"] = (K.Text, 2000)
+        ["ob_travel"] = (K.Text, 3000), ["ob_checkin"] = (K.Text, 2000), ["ob_keys"] = (K.Text, 2000),
+        // 0.5: which check-in/-out a guest sees — the house's, the unit's own, none (GuideChoices)
+        ["times_mode"] = (K.Line, 10)
     };
 
     /// <summary>The unit's secrets: never in an answer or an undo of an operation that is not marked as personal data.</summary>
@@ -35,14 +37,26 @@ public static class GuideActions
     {
         ["address"] = (SectionKind.Arrival, 300, false), ["map_url"] = (SectionKind.Arrival, 1000, true),
         ["host_name"] = (SectionKind.Help, 60, false), ["host_phone"] = (SectionKind.Help, 40, false), ["host_whatsapp"] = (SectionKind.Help, 40, false), ["emergency"] = (SectionKind.Help, 20, false),
-        ["book_url"] = (SectionKind.Closing, 1000, true), ["code"] = (SectionKind.Closing, 40, false)
+        ["book_url"] = (SectionKind.Closing, 1000, true), ["code"] = (SectionKind.Closing, 40, false),
+        // 0.5: the explicit choices (GuideChoices) — what the WhatsApp button opens, whether there is an emergency button, where the route leads
+        ["host_whatsapp_mode"] = (SectionKind.Help, 10, false), ["emergency_mode"] = (SectionKind.Help, 10, false), ["map_mode"] = (SectionKind.Arrival, 10, false)
     };
+
+    /// <summary>The values a choice may take; anything else is refused with the field's name.</summary>
+    private static readonly Dictionary<string, string[]> ChoiceValues = new()
+    {
+        ["times_mode"] = GuideChoices.TimesModes, ["host_whatsapp_mode"] = GuideChoices.WhatsappModes, ["emergency_mode"] = GuideChoices.EmergencyModes,
+        ["map_mode"] = GuideChoices.MapModes
+    };
+
+    private static bool BadChoice(string key, string value) => ChoiceValues.TryGetValue(key, out var allowed) && !allowed.Contains(value);
 
     private static readonly Dictionary<string, (K Kind, int Max)> EntryFields = new()
     {
         ["name"] = (K.Line, 160), ["text"] = (K.Text, 3000), ["category"] = (K.Line, 60), ["icon"] = (K.Icon, 50), ["image"] = (K.Image, 500),
         ["address"] = (K.Text, 300), ["map_url"] = (K.Url, 1000), ["phone"] = (K.Line, 40), ["whatsapp"] = (K.Line, 40), ["web_url"] = (K.Url, 1000),
-        ["hours"] = (K.Text, 500), ["distance"] = (K.Line, 80), ["discount"] = (K.Line, 120), ["units"] = (K.Ids, 0), ["active"] = (K.Bool, 0)
+        ["hours"] = (K.Text, 500), ["distance"] = (K.Line, 80), ["discount"] = (K.Line, 120), ["units"] = (K.Ids, 0), ["active"] = (K.Bool, 0),
+        ["map_mode"] = (K.Line, 10)
     };
 
     public static IEnumerable<string> UnitFieldNames => UnitFields.Keys;
@@ -93,8 +107,22 @@ public static class GuideActions
             if (!UnitFields.TryGetValue(key, out var rule) || key == "slug") continue;
             var v = Clean(rule.Kind, rule.Max, raw ?? "");
             if (key == "secret_mode") v = Line(raw, 10) == "open" ? "open" : "key";
+            if (BadChoice(key, v as string ?? "")) return new Saved(0, ctx.T("guestguide.err.choice", key));
             if (translate && Translates("unit", key)) texts[key] = (string)v!;
             else row[key] = v;
+        }
+        // the times are checked only when they are written (a save of the Wi-Fi alone must not fail on them)
+        if (values.ContainsKey("times_mode") || values.ContainsKey("check_in") || values.ContainsKey("check_out"))
+        {
+            string After(string col, string current) => row.TryGetValue(col, out var x) ? (string)x! : current;
+            var timesMode = After("times_mode", existing is null ? "" : GuideChoices.TimesMode(existing));
+            // a time sent without its choice to a unit that shows the house's or none: say so, never store what no guest sees
+            if (existing is not null && !values.ContainsKey("times_mode") && timesMode != GuideChoices.TimesOwn
+                && (After("check_in", "").Length > 0 || After("check_out", "").Length > 0) && (row.ContainsKey("check_in") || row.ContainsKey("check_out")))
+                return new Saved(0, ctx.T("guestguide.err.timesIgnored"));
+            // "own times" with none filled in would show nothing — the choice for that is "none"
+            if (timesMode == GuideChoices.TimesOwn && After("check_in", existing?.CheckIn ?? "").Length == 0 && After("check_out", existing?.CheckOut ?? "").Length == 0)
+                return new Saved(0, ctx.T("guestguide.err.timesMissing"));
         }
         if (existing is null)
         {
@@ -105,6 +133,10 @@ public static class GuideActions
             row.TryAdd("active", 1L);
             row.TryAdd("wifi_qr", 1L);
             row.TryAdd("secret_mode", "key");
+            // a new unit without a choice: its own times when it brings any (an import), else the house's
+            if (!row.ContainsKey("times_mode"))
+                row["times_mode"] = row.TryGetValue("check_in", out var ci) && ((string)ci!).Length > 0 || row.TryGetValue("check_out", out var co) && ((string)co!).Length > 0
+                    ? GuideChoices.TimesOwn : GuideChoices.TimesHouse;
             row["sort"] = await GuideStore.NextSortAsync(store.Units, DataQuery.Everything, ct);
             var newId = await store.Units.InsertAsync(row, ct);
             return new Saved(newId, null);
@@ -168,6 +200,7 @@ public static class GuideActions
             {
                 if (d.Kind != theKind) continue;
                 var v = d.Url ? (Clip(raw, d.Max) is var u && u.Length > 0 ? SafeUrl(u) : "") : key == "address" ? Clip(raw, d.Max) : Line(raw, d.Max);
+                if (BadChoice(key, v)) return new Saved(0, ctx.T("guestguide.err.choice", key));
                 data[key] = v;
                 dataChanged = true;
                 continue;
@@ -178,6 +211,21 @@ public static class GuideActions
             if (translate && Translates("section", key)) texts[key] = (string)value!;
             else row[key] = value;
         }
+        if (existing is null)
+        {
+            // a new section states its choices at once (the old silent defaults, written down): WhatsApp = the phone's, 112, a route from the address
+            if (theKind == SectionKind.Help)
+            {
+                data.TryAdd("host_whatsapp_mode", JsonValue.Create(data["host_whatsapp"]?.ToString() is { Length: > 0 } ? GuideChoices.WaOwn : GuideChoices.WaPhone));
+                data.TryAdd("emergency_mode", JsonValue.Create(GuideChoices.EmergencyOn));
+                if (data["emergency"]?.ToString() is not { Length: > 0 }) data["emergency"] = GuideChoices.DefaultEmergency;
+            }
+            if (theKind == SectionKind.Arrival)
+                data.TryAdd("map_mode", JsonValue.Create(GuideChoices.OwnMap(data["map_url"]?.ToString()).Length > 0 ? GuideChoices.MapOwn : GuideChoices.MapAddress));
+        }
+        // the choices are checked when one of them (or its value) is written, or for a new section — a translation or a title alone never fails on them
+        if ((existing is null || values.Keys.Any(SectionData.ContainsKey)) && Check(ctx, theKind, data, values) is { } problem) return new Saved(0, problem);
+        if (values.TryGetValue("units", out var unitsRaw) && await UnknownUnitsAsync(store, unitsRaw, ct)) return new Saved(0, ctx.T("guestguide.err.unitsUnknown"));
         if (dataChanged || existing is null) row["data"] = data.ToJsonString();
         if (existing is null)
         {
@@ -194,6 +242,45 @@ public static class GuideActions
         if (row.Count > 0) await store.Sections.UpdateAsync(existing.Id, row, ct);
         if (texts.Count > 0) await store.SetTextsAsync("section", existing.Id, lang, texts, ct);
         return new Saved(existing.Id, null);
+    }
+
+    /// <summary>
+    /// "For which units" sent as something that names no unit here (slugs instead of ids, a deleted unit): refused — stored, it would mean "all units"
+    /// (nothing parsed) or nobody (unknown ids).
+    /// </summary>
+    private static async Task<bool> UnknownUnitsAsync(GuideStore store, string raw, CancellationToken ct)
+    {
+        if (raw.Trim().Length == 0) return false;
+        var ids = GuideStore.Ids(raw);
+        var known = (await store.UnitsAsync(ct)).Select(u => u.Id).ToHashSet();
+        return ids.Count == 0 || ids.Any(id => !known.Contains(id));
+    }
+
+    /// <summary>
+    /// A choice that asks for a value needs it (an own WhatsApp number, an emergency number, a map link of its own), a WhatsApp button needs a number
+    /// with its country code, and a value sent WITHOUT its choice to a choice that ignores it is refused — it would be stored and seen by nobody.
+    /// </summary>
+    private static string? Check(IPluginContext ctx, string kind, JsonObject data, IReadOnlyDictionary<string, string> values)
+    {
+        string Get(string k) => data[k] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
+        bool Ignored(string valueKey, string modeKey, string needed, string mode) =>
+            !values.ContainsKey(modeKey) && values.TryGetValue(valueKey, out var v) && v.Trim().Length > 0 && mode != needed;
+        var probe = new Section(0, kind, "", "", "", "", "", data, Array.Empty<long>(), 0, true);
+        if (kind == SectionKind.Help)
+        {
+            var wa = GuideChoices.WhatsappMode(probe);
+            if (Ignored("host_whatsapp", "host_whatsapp_mode", GuideChoices.WaOwn, wa)) return ctx.T("guestguide.err.whatsappIgnored");
+            if (wa == GuideChoices.WaOwn && Get("host_whatsapp").Length == 0) return ctx.T("guestguide.err.whatsappMissing");
+            if (wa == GuideChoices.WaOwn && WhatsappUrl(Get("host_whatsapp")).Length == 0) return ctx.T("guestguide.err.whatsappNumber");
+            if (wa == GuideChoices.WaPhone && Get("host_phone").Length > 0 && WhatsappUrl(Get("host_phone")).Length == 0) return ctx.T("guestguide.err.whatsappNumber");
+            if (GuideChoices.EmergencyMode(probe) == GuideChoices.EmergencyOn && data.ContainsKey("emergency_mode") && Get("emergency").Length == 0) return ctx.T("guestguide.err.emergencyMissing");
+        }
+        if (kind == SectionKind.Arrival)
+        {
+            if (Ignored("map_url", "map_mode", GuideChoices.MapOwn, GuideChoices.MapMode(probe))) return ctx.T("guestguide.err.mapIgnored");
+            if (GuideChoices.MapMode(probe) == GuideChoices.MapOwn && GuideChoices.OwnMap(Get("map_url")).Length == 0) return ctx.T("guestguide.err.mapMissing");
+        }
+        return null;
     }
 
     public static async Task DeleteSectionAsync(IPluginContext ctx, long id, CancellationToken ct)
@@ -236,13 +323,25 @@ public static class GuideActions
         {
             if (!EntryFields.TryGetValue(key, out var rule)) continue;
             var v = Clean(rule.Kind, rule.Max, raw ?? "");
+            if (BadChoice(key, v as string ?? "")) return new Saved(0, ctx.T("guestguide.err.choice", key));
             if (translate && Translates("entry", key)) texts[key] = (string)v!;
             else row[key] = v;
         }
+        // a route of its own needs its link; a link sent without the choice to an entry that ignores it is refused (nobody would see it)
+        var mapMode = row.TryGetValue("map_mode", out var mm) ? (string)mm! : existing is null ? "" : GuideChoices.MapMode(existing);
+        var mapUrl = row.TryGetValue("map_url", out var mu) ? (string)mu! : existing?.MapUrl ?? "";
+        if (existing is not null && !values.ContainsKey("map_mode") && row.ContainsKey("map_url") && mapUrl.Length > 0 && mapMode != GuideChoices.MapOwn)
+            return new Saved(0, ctx.T("guestguide.err.mapIgnored"));
+        if (mapMode == GuideChoices.MapOwn && GuideChoices.OwnMap(mapUrl).Length == 0) return new Saved(0, ctx.T("guestguide.err.mapMissing"));
+        // a review button without its address would be a heading with nothing under it
+        if (section.Kind == SectionKind.Closing && SafeUrl(row.TryGetValue("web_url", out var wu) ? (string)wu! : existing?.WebUrl ?? "").Length == 0)
+            return new Saved(0, ctx.T("guestguide.err.reviewUrl"));
+        if (values.TryGetValue("units", out var unitsRaw) && await UnknownUnitsAsync(store, unitsRaw, ct)) return new Saved(0, ctx.T("guestguide.err.unitsUnknown"));
         if (existing is null)
         {
             var name = row.TryGetValue("name", out var n) ? (string)n! : "";
             if (name.Length == 0) return new Saved(0, ctx.T("guestguide.err.nameMissing"));
+            if (!row.ContainsKey("map_mode")) row["map_mode"] = GuideChoices.OwnMap(mapUrl).Length > 0 ? GuideChoices.MapOwn : GuideChoices.MapAddress;
             row["section_id"] = section.Id;
             row.TryAdd("active", 1L);
             row["sort"] = await GuideStore.NextSortAsync(store.Entries, DataQuery.Everything.Eq("section_id", section.Id), ct);
@@ -343,7 +442,13 @@ public static class GuideActions
         {
             var data = new JsonObject();
             if (preset.Length > 0) data["preset"] = preset;
-            if (kind == SectionKind.Help) data["emergency"] = "112";
+            if (kind == SectionKind.Help)
+            {
+                data["emergency"] = GuideChoices.DefaultEmergency;
+                data["emergency_mode"] = GuideChoices.EmergencyOn;
+                data["host_whatsapp_mode"] = GuideChoices.WaPhone;
+            }
+            if (kind == SectionKind.Arrival) data["map_mode"] = GuideChoices.MapAddress;
             await store.Sections.InsertAsync(new Dictionary<string, object?>
             {
                 ["kind"] = kind, ["slug"] = slug, ["title"] = "", ["icon"] = icon, ["data"] = data.ToJsonString(), ["units"] = "", ["sort"] = sort, ["active"] = 1L
@@ -419,13 +524,18 @@ public static class GuideActions
                 continue;
             }
             var change = new Dictionary<string, string> { ["name"] = o.Name };
-            if (o.CheckIn.Length > 0) change["check_in"] = o.CheckIn;
-            if (o.CheckOut.Length > 0) change["check_out"] = o.CheckOut;
+            // the times only where the unit keeps its own: "like the house" or "none" is the host's choice and stays
+            if (GuideChoices.TimesMode(mine) == GuideChoices.TimesOwn)
+            {
+                if (o.CheckIn.Length > 0) change["check_in"] = o.CheckIn;
+                if (o.CheckOut.Length > 0) change["check_out"] = o.CheckOut;
+            }
             if (mine.WifiName.Length == 0 && mine.WifiPass.Length == 0 && o.Wifi.Length > 0) { change["wifi_name"] = ssid; change["wifi_pass"] = pass; }
             if (mine.Access.Length == 0 && o.Access.Length > 0) change["access"] = o.Access;
             if (mine.Image.Length == 0 && o.Image.Length > 0) change["image"] = o.Image;
-            await SaveUnitAsync(ctx, mine.Id, change, null, ct);
-            updated++;
+            var saved = await SaveUnitAsync(ctx, mine.Id, change, null, ct);
+            if (saved.Error is null) updated++;
+            else ctx.Log($"Gästemappe: Übernehmen von {o.Origin} abgelehnt: {saved.Error}");
         }
         // the house's address for the arrival section, while that has none
         var address = offered.FirstOrDefault(o => o.Address.Length > 0 && (only is null || only.Contains(o.Origin)))?.Address;

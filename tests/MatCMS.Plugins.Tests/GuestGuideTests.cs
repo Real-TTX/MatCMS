@@ -475,7 +475,9 @@ public class GuestGuideTests : IClassFixture<GuestGuideApp>
         foreach (var url in new[] { "/admin/p/guestguide/units", "/admin/p/guestguide/units/" + id, "/admin/p/guestguide/units/" + id + "?lang=en", "/admin/p/guestguide/sections",
                      "/admin/p/guestguide/sections/" + await SectionIdAsync("food"), "/admin/p/guestguide/sections/" + await SectionIdAsync("help") + "?lang=en",
                      "/admin/p/guestguide/entries/0?section=" + await SectionIdAsync("house-rules"), "/admin/p/guestguide/translations", "/admin/p/guestguide/print", "/admin/p/guestguide/access",
-                     "/admin/p/guestguide/_settings", "/admin" })
+                     "/admin/p/guestguide/onboarding", "/admin/p/guestguide/languages", "/admin/p/guestguide/guests", "/admin/p/guestguide/guests/0",
+                     "/admin/p/guestguide/_settings?group=guestguide.set.groupLook", "/admin/p/guestguide/_settings?group=guestguide.set.groupStay",
+                     "/admin/p/guestguide/_settings?group=guestguide.set.groupCards", "/admin/p/guestguide/units/" + id + "/qr", "/admin" })
             Assert.True((await _f.Admin.GetAsync(url)).StatusCode == HttpStatusCode.OK, url);
         foreach (var url in new[] { "/admin/p/guestguide/units/" + id + "/card", "/admin/p/guestguide/units/" + id + "/card?format=tent&lang=en&en=1", "/admin/p/guestguide/print?pdf=1&format=a6" })
         {
@@ -601,6 +603,10 @@ public class GuestGuideStringsTests
             foreach (var part in new[] { "entries", "add", "entryName" }) used.Add("guestguide.kind." + kind + "." + part);
         foreach (var preset in new[] { "beaches", "shopping", "food", "trips" }) used.Add("guestguide.preset." + preset);
         foreach (var k in new[] { "unit", "section", "entry" }) used.Add("guestguide.admin.kind." + k);
+        // 0.5: the explicit choices and the onboarding steps, put together from their values
+        foreach (var v in GuideChoices.WhatsappModes) used.Add("guestguide.wa." + v);
+        foreach (var v in GuideChoices.EmergencyModes) used.Add("guestguide.sos." + v);
+        foreach (var v in GuideChoices.Steps) { used.Add("guestguide.steps." + v + ".from"); used.Add("guestguide.guest.step." + (v == "time" ? "arrivalTime" : v)); }
         var missing = used.Where(k => !known.Contains(k)).ToList();
         Assert.True(missing.Count == 0, "without text: " + string.Join(", ", missing));
 

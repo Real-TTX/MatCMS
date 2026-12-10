@@ -164,7 +164,8 @@ public static class GuideGuests
             || !Plausible(arrival.Value, Today) || !Plausible(departure.Value, Today))
             return new Saved(null, ctx.T("guestguide.err.guestDates", MaxNights));
         var locale = V("locale", existing?.Locale ?? "").Trim();
-        if (!ctx.Site.Locales.Contains(locale)) locale = GuideView.DefaultLocale(ctx);
+        // only a language the guide is offered in (Gästemappe → Sprachen): the link and its WhatsApp text speak it
+        if (!(await GuideChoices.LanguagesAsync(ctx, ct)).Contains(locale)) locale = GuideView.DefaultLocale(ctx);
 
         var row = new Dictionary<string, object?>
         {

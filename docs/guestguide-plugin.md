@@ -353,7 +353,7 @@ auch `/guide/{unit}` dieser einen Unterkunft das Geheime zeigt (und sie bei „N
 
 **Missbrauch.** Ein unbekannter Token zählt wie ein falscher Kartenschlüssel (gemeinsamer Zähler: 10 je Adresse und Stunde, danach öffnet von dort
 nichts, auch kein richtiger Link). Unbekannt, abgelaufen, gesperrt und blockiert sehen gleich aus (404 „Dieser Link öffnet nicht (mehr)“). Seiten
-mit Token: `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store`, `noindex`. Alles kodiert ausgegeben (auch der Vorname).
+mit Token: `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store`, `noindex`. Alles kodiert ausgegeben (auch der Name).
 
 **Zwei Wege zum Link.**
 - *Von Hand* (Portal-Gäste, kabri.es ohne Buchungs-Plugin): Backoffice → Gästelinks, oder Operation `guest.create`.
@@ -379,7 +379,7 @@ den Rand des Kalenders geklemmt, der Löschjob fängt Fehler je Zeile. Eine eige
 Das Cookie-Weg prüft die Sperre der Adresse ebenfalls. Bekannt und hingenommen: Der Token steht in der Adresse — Skripte der Website (z. B. GA4 nach
 Einwilligung) sehen ihn; die Gäste-Adresse ohne Token wäre nicht mehr teilbar. Gemeinsame Sperre hinter einem WLAN (NAT) wie bei den Karten.
 
-**Datenschutz.** Gespeichert: Vorname, Unterkunft, Anreise, Abreise, Sprache, Ankunftszeit (+ Herkunft `ref`). Kein Mitgliedskonto beteiligt, daher
+**Datenschutz.** Gespeichert: Name (so wird der Gast begrüßt — seit 0.6 frei, z. B. „Anna“ oder „Familie Muster“), Unterkunft, Anreise, Abreise, Sprache, Ankunftszeit (+ Herkunft `ref`). Kein Mitgliedskonto beteiligt, daher
 kein Export-/Löschweg über `host.member.*` nötig. Einstellung `linkDays` (Standard 14): danach öffnet der Link nicht mehr, der tägliche Job
 `guest-links` löscht ihn samt Tokens (auch verwaiste Tokens). Die Tabellen reisen wie alle Plugin-Tabellen im Backup. Operationen `guest.*` sind alle
 `PersonalData` (der Assistent schickt sie nie an ein Modell, ein MCP-Schlüssel braucht `guestguide:personal`).
@@ -426,3 +426,46 @@ QR-Karten) · Einstellungen (Allgemein = die Einstellungsgruppen Allgemein, Aufe
 Inhalt, Adresse & Route, Gastgeber, Notruf, Wieder buchen; Eintrag, Lage & Öffnungszeiten, Kontakt), rechts „Anzeige“ (sichtbar, Symbol, Adresse,
 Gilt für) und die QR-Karte. Lose Erklärsätze unter Listen sind weg (Hilfe steht am Feld). Der Teilen-Dialog eines Gästelinks nutzt `Ui.Input`/`Ui.TextArea`
 statt eigener Felder. Vorher/Nachher-Bilder: `matcms-websites/matcms-site/build/store-release-2026-12-10-gg05/vergleich`.
+
+## 20. 0.6 — Backoffice rund gemacht, „Name“ statt „Vorname“ (10.12.2026)
+
+Auslöser (Matthias): „Mach das mal komplett schön. Vorname wird zu Name und man kann z. B. Familie Schmoldt eingeben … Das ist alles noch nicht ganz
+rund und gut zu bedienen. Mach mal bisschen UI/UX im Admin-Bereich vor allem!“ Vorgehen: unabhängige UX-Prüfung jeder Admin-Seite (Desktop + Handy,
+60 bestätigte Funde), Umsetzung in vier Bereichen, danach eine unabhängige Prüfung des Ergebnisses. Vorher/Nachher-Bilder:
+`matcms-websites/matcms-site/build/store-release-2026-12-10-gg06/vergleich`.
+
+**Name statt Vorname.** Ein Gästelink trägt den Namen, mit dem die Mappe begrüßt — „Anna“, „Familie Schmoldt“, „Anna & Ben“ (eine Zeile, Leerzeichen
+zusammengefasst, höchstens 60 Zeichen, `GuideGuests.GuestName`). Spalte bleibt `first_name`, die Operationen verstehen zusätzlich `name` und antworten
+mit beiden Feldern. Eine Direktbuchung bringt weiter nur den Vornamen mit (`FirstName`; „Familie Müller“, „Herr Müller“ bleiben ganz) und aktualisiert ihn,
+bis der Gastgeber den Namen selbst ändert (`name_set`) — danach bleibt seine Fassung.
+
+**Felder nur, wenn ihre Wahl sie braucht** — dafür bekam das Toolkit `UiField.ShowWhen` (API 2.5, CLAUDE.md): eigene WhatsApp-Nummer, Notrufnummer,
+eigener Karten-Link, Auswahl der Unterkünfte, eigene Check-in-/Check-out-Zeiten. Ein verstecktes Feld schickt nichts, der gespeicherte Wert bleibt
+(die Prüfungen aus §19 sehen nur, was geschrieben wird). Auf einem älteren Host (`GuideUi.When`) stehen alle Felder da wie in 0.5.
+
+**Gästelinks.** Reiter Aktuell & kommend · Abgereist · Gesperrt · Alle (`?state=`), wer als Nächstes kommt, steht oben; der Status sagt, was zählt („Anreise
+in 3 Tagen“, „Vor Ort“, „Abgereist · Link bis …“), dazu ob der Gast den Link geöffnet hat (`opened_first/opened_last`, nur bei einem Besuch des Gastes,
+höchstens stündlich, nie für einen angemeldeten Admin oder die Vorschau; gelöscht mit dem Link). Neuer Link: Unterkunft bewusst wählen (bei mehreren),
+die Teilen-Seite hat „Nachricht kopieren“ und „Nur den Link kopieren“ (für den Chat von Booking.com/Airbnb, SMS, WhatsApp), den Hinweis „nur jetzt
+sichtbar“ oben; Neuladen legt keinen zweiten Link an (Einmalwert im Formular, gespeichert nur als Hash in `once`). „So sieht es der Gast“ =
+Vorschau `/guide/g/vorschau` (nur Admins, GET, kein Token in der Adresse, kein Cookie, kein „geöffnet“, Geheimes nur wie für diesen Gast; mit
+Beispielgast vor/während/nach dem Aufenthalt). Gesperrte Links lassen sich wieder freigeben; Daten und Unterkunft einer Direktbuchung sind gesperrt.
+„Ablauf Gästelink“ zeigt je Schritt, ob Gäste ihn sehen (gleicher Baustein wie die Gastseite).
+
+**Unterkünfte.** Die Liste zeigt, was fehlt (WLAN & Zugang vollständig / fehlt, sichtbar, aus Buchungen); „Aus Buchungen übernehmen“ nur bei neuen,
+Aktualisieren als Dialog. Editor: Allgemein · Ankunft und Abreise · Ausstattung · WLAN & Zugang (erst „Wer sieht …?“) · Für den persönlichen Gästelink;
+rechts Adresse und Sichtbarkeit, QR-Karte („Alte Karten sperren“ statt „Neuer QR-Schlüssel“), Herkunft. WLAN & Zugang zeigt den Stand je Unterkunft;
+QR-Karten: Tabelle und Auswahl der Unterkünfte fürs gemeinsame PDF.
+
+**Abschnitte.** Status nach dem, was Gäste sehen (sichtbar · leer – unsichtbar · ausgeblendet), neuer Abschnitt direkt aus dem Dialog (Art erklärt, Titel
+optional), Position in einem Schritt („Ganz oben / Nach …“), Einträge ein-/ausblenden in der Liste, Eintrag in einen anderen Abschnitt derselben Art
+verschieben, Kategorie nennt die schon benutzten, Sprach-Reiter mit offenen Texten, ein Spickzettel fürs Textformat.
+
+**Übersicht, Menü, Einstellungen, Übersetzungen.** Neue Startseite „Übersicht“ (was Gäste sehen, was fehlt — mit Knopf dorthin; fehlendes WLAN/Zugang
+auch im Dashboard). Menü: Übersicht · Unterkünfte (WLAN & Zugang, QR-Karten) · Inhalte (Abschnitte, Übersetzungen) · Gäste · Einstellungen (jede Gruppe
+ein Punkt, Sprachen). Einstellungen in den Worten des Gastgebers, der Karten-Dienst unter „Ansicht für Gäste“ (Schlüssel unverändert). Übersetzungen:
+Reiter je Sprache mit Anzahl, die fehlenden Felder je Zeile, eine Seite je Text mit dem Original daneben und „Speichern und nächster Text“; mit KI der
+Website „Leere Felder mit KI vorschlagen“ (füllt nur vor, speichert nichts, schickt Zugang und Schlüsselübergabe nie).
+
+**Unverändert:** keine Spalte, Tabelle, Operation oder Einstellung umbenannt; neue Spalten sind optional (`once`, `opened_first`, `opened_last`,
+`name_set`), alte Adressen des Backoffice antworten weiter.

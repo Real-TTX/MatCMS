@@ -347,7 +347,7 @@ members (`AddAdminMenu`, `AddBlock`, …) stay for the plugins already written a
   site's head; then the guide shows its own language chips), the remembered unit (cookie `last`, `/guide?choose=1`) and the host's name (`host_name`).
   Plugin page meta (`PluginResult.Page(meta:)`) is written as `name=` (robots, description) and only keys with a colon (`og:…`) as `property=`.
   0.4: **personal guest links** `/guide/g/{token}` ("Willkommen, Anna!" + onboarding steps; `GuideGuests`, tables `guests` + `guest_keys`): the token
-  (192 bit) is stored ONLY as its SHA-256 and shown once (back office answers the POST itself, `guest.create` op); only first name, unit, dates,
+  (192 bit) is stored ONLY as its SHA-256 and shown once (back office answers the POST itself, `guest.create` op); only the name the guest is greeted with (since 0.6 free: "Familie Muster"; column `first_name`), unit, dates,
   locale, arrival time are kept; a link ends `linkDays` (14) after departure and the job `guest-links` deletes it. Secrets only from the day before
   arrival to departure (`GuideGuests.SecretsOpen`, Europe/Berlin day) — then the visit sets cookie `guest` and `GuideAccess.Unlocked/MaySee` accept
   it for THAT unit. Wrong tokens share the QR-key limiter (`GuideAccess.Blocked/CountWrong`). Direct bookings: event `lodging.guide_link` (asked by
@@ -358,6 +358,10 @@ members (`AddAdminMenu`, `AddBlock`, …) stay for the plugins already written a
   (`map_mode` address|own|none + setting `mapProvider`), times (`times_mode` house|own|none + settings `checkIn`/`checkOut`), quick bar, "Gilt für" (all |
   chosen), onboarding steps (order/on-off) and the guide's languages (table `options`). Rows of before get their old meaning written by `MigrateAsync`
   on every load AND the readers infer the same for an unmigrated row — keep both when adding a choice; a choice that needs a value refuses to save without it.
+  0.6 (docs §20): back office reworked — overview start page, fields only when their choice needs them (`UiField.ShowWhen` through `GuideUi.When`;
+  hidden = not posted = the stored value stays), guest links by status tabs with "opened" stamps (`opened_first/last`, never for an admin or the preview),
+  a one-time form value against double links on reload (`once`), an admin-only preview `/guide/g/vorschau` (no token), a booking's name kept once the
+  host changed it (`name_set`), translations text by text (optional AI suggestions that never see access texts or key handover).
 - **The media library for plugins** (API 2.3, `IPluginSite.ReadMediaAsync/FindMediaAsync/AddMediaAsync`, implemented in `PluginSiteFacade`): read a stored
   `/uploads/{name}` file, find a byte-identical one, add one. ONE set of upload rules (`Services/MediaUpload.cs`: types, sizes, SafeSvg, random name, row,
   warmed thumbs) for the admin's `/admin/api/upload` and plugins — a plugin can never bring what an upload could not. `AddMediaAsync` reuses an identical

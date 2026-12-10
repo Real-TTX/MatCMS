@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using static MatCMS.Plugin.GuestGuide.GuideText;
 
@@ -8,12 +9,16 @@ namespace MatCMS.Plugin.GuestGuide;
 /// as numbered steps — getting here, telling the arrival time, the online check-in (when the stay's own plugin offers one), the key handover, on site
 /// (Wi-Fi, house rules, the whole guide), departure. A step without content is left out. The secrets show only from the day before arrival to the day of
 /// departure; during that window the visit also leaves a cookie, so the unit's own pages show them too. A wrong token counts like a wrong card key.
+/// 0.6: a guest's visit is noted (first and last opened, for the host's list); the admin's PREVIEW (<c>/guide/g/vorschau</c>) draws the same page from
+/// a link's stored data or from a sample guest — no token, no cookie, nothing written.
 /// </summary>
 public static partial class GuidePublic
 {
     private static async Task<PluginResult> GuestAsync(IPluginContext ctx, CancellationToken ct)
     {
         var token = ctx.Request.R("token");
+        // the preview is the admin's only; for anybody else "vorschau" is an unknown link like any other (and counted like one)
+        if (token == GuideGuests.PreviewToken && ctx.User.IsAdmin) return await PreviewAsync(ctx, ct);
         var (g, problem) = await GuestOfAsync(ctx, token, ct);
         if (g is null) return problem!;
         var view = await GuideView.LoadAsync(ctx, ct);
@@ -34,13 +39,127 @@ public static partial class GuidePublic
             return PluginResult.Redirect(self);
         }
 
+        // the host's list shows whether the guest opened the link — a look of the host (signed in to the back office) is not the guest's
+        if (!ctx.User.IsAdmin) await GuideGuests.MarkOpenedAsync(ctx.Data, g, ct);
         var open = GuideGuests.SecretsOpen(g, today);
-        var unlocked = GuideAccess.Unlocked(ctx, unit, open ? g : null);
+        var page = await DrawGuestAsync(ctx, view, unit, g, today, self, GuideGuests.Segment + "/" + token, GuideAccess.Unlocked(ctx, unit, open ? g : null), null, ct);
+        // in the window the whole guide knows the guest (Wi-Fi on the unit's page too) — up to the end of the day of departure, never longer
+        if (open) page = page.WithCookie(GuideGuests.Cookie, token, TimeSpan.FromDays(Math.Clamp(g.Departure.DayNumber - today.DayNumber + 1, 1, 30)));
+        return page;
+    }
+
+    // ---- the admin's preview ----------------------------------------------------------------------------------------------
+
+    /// <summary>The phases of a stay the preview can show (a sample guest's dates are put around today so that the page is in that phase).</summary>
+    public static readonly string[] PreviewPhases = { "before", "arrival", "during", "after" };
+
+    /// <summary>The preview of one link (its stored name, unit, dates and language — the token is never needed).</summary>
+    public static string PreviewUrl(IPluginContext ctx, GuestLink g) => GuideGuests.LocalPath(ctx, GuideGuests.PreviewToken, g.Locale) + "?guest=" + I(g.Id);
+
+    /// <summary>The preview with a sample guest: a unit (its address key) in a phase.</summary>
+    public static string PreviewUrl(IPluginContext ctx, string locale, string? unitSlug = null, string? phase = null) =>
+        GuideGuests.LocalPath(ctx, GuideGuests.PreviewToken, locale) + "?unit=" + Uri.EscapeDataString(unitSlug ?? "") + "&phase=" + Uri.EscapeDataString(phase ?? PreviewPhases[0]);
+
+    /// <summary>A sample guest whose stay puts today into <paramref name="phase"/>: before (arrival in five days), arrival (today), during, after (left yesterday).</summary>
+    public static GuestLink SampleGuest(string name, long unitId, string phase, DateOnly today, string locale)
+    {
+        var (from, to) = phase switch { "arrival" => (0, 7), "during" => (-3, 4), "after" => (-8, -1), _ => (5, 12) };
+        return new GuestLink(0, name, unitId, GuideGuests.Plus(today, from), GuideGuests.Plus(today, to), locale, "", "", "", false, null, false);
+    }
+
+    /// <summary>
+    /// <c>/guide/g/vorschau</c> for the back office: <c>?guest={id}</c> draws that link as its guest sees it, else a sample guest (<c>?unit=&amp;phase=</c>).
+    /// Never written: no visit noted, no cookie, the arrival-time form drawn but switched off, the stay's own plugin not asked to move dates.
+    /// </summary>
+    private static async Task<PluginResult> PreviewAsync(IPluginContext ctx, CancellationToken ct)
+    {
+        var req = ctx.Request;
+        var query = req.Q("guest").Length > 0 ? "?guest=" + Uri.EscapeDataString(req.Q("guest")) : "?unit=" + Uri.EscapeDataString(req.Q("unit")) + "&phase=" + Uri.EscapeDataString(req.Q("phase"));
+        if (req.IsPost) return PluginResult.Redirect(GuideGuests.LocalPath(ctx, GuideGuests.PreviewToken, ctx.Locale) + query);
+        var view = await GuideView.LoadAsync(ctx, ct);
+        if (!view.Languages.Contains(ctx.Locale)) return PluginResult.Redirect(GuideGuests.LocalPath(ctx, GuideGuests.PreviewToken, GuideView.DefaultLocale(ctx)) + query);
+        var today = GuideGuests.Today;
+        GuestLink? g;
+        Unit? unit;
+        var sample = false;
+        var phase = PreviewPhases.Contains(req.Q("phase")) ? req.Q("phase") : PreviewPhases[0];
+        if (long.TryParse(req.Q("guest"), NumberStyles.None, CultureInfo.InvariantCulture, out var id))
+        {
+            g = await GuideGuests.GetAsync(ctx.Data, id, ct);
+            unit = g is null ? null : view.Units.FirstOrDefault(u => u.Id == g.UnitId);
+        }
+        else
+        {
+            unit = view.Units.FirstOrDefault(u => u.Slug == req.Q("unit")) ?? view.Units.FirstOrDefault();
+            g = unit is null ? null : SampleGuest(ctx.T("guestguide.admin.previewGuestName"), unit.Id, phase, today, ctx.Locale);
+            sample = true;
+        }
+        if (g is null || unit is null) return Gone(ctx);
+
+        var banner = new StringBuilder("<div class=\"gg-preview\" role=\"status\"><p><i class=\"ti ti-eye\" aria-hidden=\"true\"></i> ")
+            .Append(H(ctx.T("guestguide.admin.guestPreviewBanner"))).Append("</p>");
+        if (sample)
+        {
+            banner.Append("<nav aria-label=\"").Append(H(ctx.T("guestguide.admin.stepsPreview"))).Append("\">");
+            foreach (var p in PreviewPhases)
+                banner.Append("<a href=\"").Append(H(PreviewUrl(ctx, ctx.Locale, unit.Slug, p))).Append('"').Append(p == phase ? " class=\"is-on\" aria-current=\"true\"" : "").Append('>')
+                      .Append(H(PhaseLabel(ctx, p))).Append("</a>");
+            banner.Append("</nav>");
+            if (view.Units.Count > 1)
+            {
+                banner.Append("<nav aria-label=\"").Append(H(ctx.T("guestguide.admin.unit"))).Append("\">");
+                foreach (var u in view.Units)
+                    banner.Append("<a href=\"").Append(H(PreviewUrl(ctx, ctx.Locale, u.Slug, phase))).Append('"').Append(u.Id == unit.Id ? " class=\"is-on\" aria-current=\"true\"" : "").Append('>')
+                          .Append(H(u.Name)).Append("</a>");
+                banner.Append("</nav>");
+            }
+        }
+        banner.Append("</div>");
+
+        // what THIS guest would see: the secrets only in the window (the admin's own right to see them does not count here)
+        var unlocked = unit.Open || !unit.HasSecrets || GuideGuests.SecretsOpen(g, today);
+        var self = GuideGuests.LocalPath(ctx, GuideGuests.PreviewToken, ctx.Locale) + query;
+        return (await DrawGuestAsync(ctx, view, unit, g, today, self, GuideGuests.Segment + "/" + GuideGuests.PreviewToken, unlocked, banner.ToString(), ct))
+            .WithHeader("Cache-Control", "no-store");
+    }
+
+    private static string PhaseLabel(IPluginContext ctx, string phase) => phase switch
+    {
+        "arrival" => ctx.T("guestguide.admin.previewPhaseArrival"),
+        "during" => ctx.T("guestguide.admin.previewPhaseDuring"),
+        "after" => ctx.T("guestguide.admin.previewPhaseAfter"),
+        _ => ctx.T("guestguide.admin.previewPhaseBefore")
+    };
+
+    // ---- which steps have something to show (the back office's step list) ---------------------------------------------
+
+    /// <summary>
+    /// For the back office's step list: per step, for how many of the active units it has something to show — the SAME building as the guest's page
+    /// (a sample guest before arrival, every step switched on). The arrival time's form always shows before arrival; the online check-in of a direct
+    /// booking is not counted (it is the stay's own plugin's).
+    /// </summary>
+    public static async Task<(IReadOnlyDictionary<string, int> Filled, int Units)> StepContentAsync(IPluginContext ctx, CancellationToken ct)
+    {
+        var view = await GuideView.LoadAsync(ctx, ct);
+        var today = GuideGuests.Today;
+        var all = GuideChoices.Steps.ToHashSet();
+        var filled = GuideChoices.Steps.ToDictionary(s => s, _ => 0);
+        foreach (var unit in view.Units)
+        {
+            var g = SampleGuest("", unit.Id, PreviewPhases[0], today, ctx.Locale);
+            foreach (var step in (await StepsAsync(ctx, view, unit, g, today, "", true, all, true, ct)).Keys)
+                if (filled.ContainsKey(step)) filled[step]++;
+        }
+        return (filled, view.Units.Count);
+    }
+
+    // ---- the page -------------------------------------------------------------------------------------------------------
+
+    private static async Task<Dictionary<string, (string Icon, string Title, string Body, bool Done)>> StepsAsync(IPluginContext ctx, GuideView view, Unit unit, GuestLink g,
+        DateOnly today, string self, bool unlocked, IReadOnlySet<string> wanted, bool preview, CancellationToken ct)
+    {
         var lockedText = "<p class=\"gg-locked\"><i class=\"ti ti-lock\" aria-hidden=\"true\"></i> " +
                          H(ctx.T("guestguide.guest.secretFrom", GuideGuests.Shown(GuideGuests.Plus(g.Arrival, -1), ctx.Locale))) + "</p>";
-        // the steps as the host ordered and switched them (Gästemappe → Onboarding); a step without content stays out anyway
-        var order = await GuideChoices.StepsAsync(ctx, ct);
-        var wanted = order.Where(s => s.On).Select(s => s.Step).ToHashSet();
         var built = new Dictionary<string, (string Icon, string Title, string Body, bool Done)>();
 
         // 1. getting here: the way, the house's address with the route, the check-in time
@@ -61,21 +180,24 @@ public static partial class GuidePublic
             if (sb.Length > 0) built[GuideChoices.StepTravel] = ("ti-car", ctx.T("guestguide.guest.step.travel"), sb.ToString(), today > g.Arrival);
         }
 
-        // 2. the arrival time: told in a form until the day of arrival, shown afterwards
+        // 2. the arrival time: told in a form until the day of arrival, shown afterwards (the preview draws the form switched off)
         if (today <= g.Arrival || g.ArrivalTime.Length > 0)
         {
             var sb = new StringBuilder();
-            var note = ctx.Request.Q("t");
+            var note = preview ? "" : ctx.Request.Q("t");
             if (note == "ok") sb.Append("<p class=\"gg-ok\"><i class=\"ti ti-check\" aria-hidden=\"true\"></i> ").Append(H(ctx.T("guestguide.guest.thanks"))).Append("</p>");
             if (note == "bad") sb.Append("<p class=\"gg-err\">").Append(H(ctx.T("guestguide.guest.badTime"))).Append("</p>");
             if (g.ArrivalTime.Length > 0) sb.Append("<p class=\"gg-told\">").Append(H(ctx.T("guestguide.guest.told", g.ArrivalTime))).Append("</p>");
             else sb.Append("<p>").Append(H(ctx.T("guestguide.guest.arrivalTimeText"))).Append("</p>");
             if (today <= g.Arrival)
-                sb.Append("<form method=\"post\" class=\"gg-form\">").Append(ctx.Antiforgery).Append("<input type=\"hidden\" name=\"action\" value=\"arrival\">")
+            {
+                var off = preview ? " disabled" : "";
+                sb.Append("<form method=\"post\" class=\"gg-form\">").Append(preview ? "" : ctx.Antiforgery).Append("<input type=\"hidden\" name=\"action\" value=\"arrival\">")
                   .Append("<label for=\"gg-time\">").Append(H(ctx.T("guestguide.guest.time"))).Append("</label>")
-                  .Append("<input id=\"gg-time\" type=\"time\" name=\"time\" required step=\"900\" value=\"").Append(H(g.ArrivalTime)).Append("\">")
-                  .Append("<button type=\"submit\" class=\"gg-btn gg-btn-primary\"><i class=\"ti ti-send\" aria-hidden=\"true\"></i> ")
+                  .Append("<input id=\"gg-time\" type=\"time\" name=\"time\" required step=\"900\" value=\"").Append(H(g.ArrivalTime)).Append('"').Append(off).Append('>')
+                  .Append("<button type=\"submit\" class=\"gg-btn gg-btn-primary\"").Append(off).Append("><i class=\"ti ti-send\" aria-hidden=\"true\"></i> ")
                   .Append(H(g.ArrivalTime.Length > 0 ? ctx.T("guestguide.guest.change") : ctx.T("guestguide.guest.tell"))).Append("</button></form>");
+            }
             built[GuideChoices.StepTime] = ("ti-clock-hour-4", ctx.T("guestguide.guest.step.arrivalTime"), sb.ToString(), g.ArrivalTime.Length > 0);
         }
 
@@ -87,9 +209,10 @@ public static partial class GuidePublic
             if (unit.ObCheckin.Trim().Length > 0) sb.Append("<div class=\"gg-text\">").Append(Render(unit.ObCheckin)).Append("</div>");
             if (done) sb.Append("<p class=\"gg-ok\"><i class=\"ti ti-circle-check\" aria-hidden=\"true\"></i> ").Append(H(ctx.T("guestguide.guest.checkinDone"))).Append("</p>");
             else if (available) sb.Append("<p>").Append(H(ctx.T("guestguide.guest.checkinText"))).Append("</p>");
-            // once done, no button: the form behind this link only fills in (what was entered stays with the booking's own mailed link)
+            // once done, no button: the form behind this link only fills in (what was entered stays with the booking's own mailed link). The preview's
+            // button leads nowhere: behind it the stay's own plugin would make a fresh key.
             if (available && !done)
-                sb.Append("<span class=\"gg-btns\">").Append(Button(self + "/checkin", "ti-id", ctx.T("guestguide.guest.checkinNow"), false, primary: true)).Append("</span>");
+                sb.Append("<span class=\"gg-btns\">").Append(Button(preview ? "#" : self + "/checkin", "ti-id", ctx.T("guestguide.guest.checkinNow"), false, primary: true)).Append("</span>");
             if (sb.Length > 0) built[GuideChoices.StepCheckin] = ("ti-id-badge-2", ctx.T("guestguide.guest.step.checkin"), sb.ToString(), done);
         }
 
@@ -130,6 +253,17 @@ public static partial class GuidePublic
             if (view.Visible(unit).FirstOrDefault(s => s.Kind == SectionKind.Closing) is { } closing) sb.Append(SectionContent(ctx, view, closing, unit, unlocked));
             if (sb.Length > 0) built[GuideChoices.StepDeparture] = ("ti-door-exit", ctx.T("guestguide.guest.step.departure"), sb.ToString(), today > g.Departure);
         }
+        return built;
+    }
+
+    /// <summary>The guest's page — for the guest (<paramref name="banner"/> null) and for the admin's preview (with its banner on top).</summary>
+    private static async Task<PluginResult> DrawGuestAsync(IPluginContext ctx, GuideView view, Unit unit, GuestLink g, DateOnly today, string self, string langPath, bool unlocked,
+        string? banner, CancellationToken ct)
+    {
+        // the steps as the host ordered and switched them (Gästemappe → Ablauf Gästelink); a step without content stays out anyway
+        var order = await GuideChoices.StepsAsync(ctx, ct);
+        var wanted = order.Where(s => s.On).Select(s => s.Step).ToHashSet();
+        var built = await StepsAsync(ctx, view, unit, g, today, self, unlocked, wanted, banner is not null, ct);
 
         // the head: welcome by name, the unit, the dates, how long until (or how long still)
         var hero = new StringBuilder("<header class=\"gg-hero gg-hero-guest").Append(unit.Image.Length > 0 && SafeImage(unit.Image).Length > 0 ? " gg-hero-img" : "").Append('"');
@@ -163,12 +297,9 @@ public static partial class GuidePublic
             host.Append("</span></div></div>");
         }
 
-        var html = "<div class=\"gg gg-guest\">" + TopBar(ctx, "", Languages(ctx, view.Languages, GuideGuests.Segment + "/" + token, null)) + hero + host + list + "</div>";
+        var html = "<div class=\"gg gg-guest\">" + (banner ?? "") + TopBar(ctx, "", Languages(ctx, view.Languages, langPath, null)) + hero + host + list + "</div>";
         // no-referrer: the token is in the address, and a click on a map or a restaurant's site must not hand it over
-        var page = Page(ctx, view.Languages, html, ctx.T("guestguide.pub.title") + " · " + unit.Name, GuideGuests.Segment + "/" + token, null, "no-referrer");
-        // in the window the whole guide knows the guest (Wi-Fi on the unit's page too) — up to the end of the day of departure, never longer
-        if (open) page = page.WithCookie(GuideGuests.Cookie, token, TimeSpan.FromDays(Math.Clamp(g.Departure.DayNumber - today.DayNumber + 1, 1, 30)));
-        return page;
+        return Page(ctx, view.Languages, html, ctx.T("guestguide.pub.title") + " · " + unit.Name, langPath, null, "no-referrer");
     }
 
     /// <summary>The way to the online check-in of the stay's own plugin: asked only on a click (it makes a fresh link there), never on every view.</summary>
@@ -228,9 +359,14 @@ public static partial class GuidePublic
 .gg-form{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .gg-form label{font-weight:600;font-size:.9rem}
 .gg-form input[type=time]{font:inherit;font-size:1.05rem;padding:8px 10px;border:1px solid var(--gg-line);border-radius:12px;background:var(--gg-bg);color:var(--gg-ink);min-height:42px}
+.gg-form [disabled]{opacity:.6;cursor:not-allowed}
 .gg-ok{color:#15803d;font-weight:600}.gg-err{color:#b91c1c;font-weight:600}.gg-told{font-weight:600}
 .gg-secret-in{background:var(--gg-soft);border-radius:12px;padding:10px 12px}
 .gg-tiles-small .gg-tile{min-height:92px;padding:12px;gap:10px}.gg-tiles-small .gg-tile-icon .ti{font-size:22px;padding:8px}
 .gg-gone h1{font-size:1.3rem;margin-bottom:6px}
+.gg-preview{display:flex;flex-direction:column;gap:8px;border:2px dashed var(--gg-accent);border-radius:var(--gg-r);padding:12px 14px;background:var(--gg-soft)}
+.gg-preview p{margin:0;font-weight:600}.gg-preview nav{display:flex;flex-wrap:wrap;gap:6px}
+.gg-preview nav a{padding:5px 12px;border-radius:999px;border:1px solid var(--gg-line);background:var(--gg-bg);color:var(--gg-ink);text-decoration:none;font-size:.9rem}
+.gg-preview nav a.is-on{background:var(--gg-accent);border-color:var(--gg-accent);color:var(--gg-on-accent)}
 """;
 }

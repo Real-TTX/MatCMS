@@ -289,8 +289,9 @@ public class GuestGuideLinkTests : IClassFixture<GuestGuideApp>
         Assert.Equal(1, _f.Db(db => db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM p_booking_keys WHERE booking_id = {0} AND via = 'guide'", bookingId).AsEnumerable().Single()));
         Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync(checkinPath)).StatusCode);
 
-        // the host renames the link ("Familie Gost"); a second ask for the same stay keeps ONE row (a fresh token, same guest) AND the host's name
-        _f.Db(db => db.Database.ExecuteSqlRaw("UPDATE p_guestguide_guests SET first_name = 'Familie Gost' WHERE ref = {0}", "booking:" + bookingId));
+        // the host renames the link in the back office ("Familie Gost"); a second ask for the same stay keeps ONE row (a fresh token, same guest) AND the host's name
+        var linkId = _f.Db(db => db.Database.SqlQueryRaw<long>("SELECT id AS Value FROM p_guestguide_guests WHERE ref = {0}", "booking:" + bookingId).AsEnumerable().Single());
+        await _f.PostAsync("/admin/p/guestguide/guests/" + linkId, new Dictionary<string, string> { ["action"] = "save", ["first_name"] = "Familie Gost", ["locale"] = "de" });
         await guest.GetAsync("/buchung/gast/" + key + "/mappe");
         Assert.Equal(1, _f.Db(db => db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM p_guestguide_guests WHERE ref = {0}", "booking:" + bookingId).AsEnumerable().Single()));
         Assert.Equal("Familie Gost", _f.Db(db => db.Database.SqlQueryRaw<string>("SELECT first_name AS Value FROM p_guestguide_guests WHERE ref = {0}", "booking:" + bookingId).AsEnumerable().Single()));

@@ -234,6 +234,29 @@ public static class Throttle
     public static void Reset() => Misses.Clear();
 }
 
+/// <summary>
+/// Login CSRF: the sign-in form has no antiforgery token (it also sits in a block on ordinary pages, which have none to give), so another site could
+/// post a code of ITS choosing and sign a visitor in as that household — whatever the visitor then uploads lands in the stranger's account. A sign-in
+/// is therefore taken only from this site itself: the browser's Sec-Fetch-Site (every current browser sends it) must say same-origin or none (typed,
+/// bookmarked); where it is missing, an Origin header must name one of the site's own hosts (the request's Host, the proxy's forwarded host, the
+/// cloud edge's X-MatCMS-Host, the canonical address). "same-site" is NOT enough: sites under one cloud domain (*.cloud2.matthix.de) are same-site
+/// with each other. A request with neither header (an old browser, a script) is let through — it carries no third-party page either.
+/// </summary>
+public static class SameOrigin
+{
+    public static bool Foreign(RequestData r, string siteOrigin)
+    {
+        var fetch = r.Header("Sec-Fetch-Site").Trim().ToLowerInvariant();
+        if (fetch.Length > 0) return fetch is not ("same-origin" or "none");
+        var origin = r.Header("Origin").Trim();
+        if (origin.Length == 0) return false;
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var o)) return true;   // "null" (a sandboxed frame, a data: page) included
+        var own = new[] { r.Header("Host"), r.Header("X-Forwarded-Host"), r.Header("X-MatCMS-Host"), Uri.TryCreate(siteOrigin, UriKind.Absolute, out var s) ? s.Authority : "" };
+        return !own.Any(h => h.Split(',').Any(x => string.Equals(x.Trim(), o.Authority, StringComparison.OrdinalIgnoreCase)
+                                                     || string.Equals(x.Trim(), o.Host, StringComparison.OrdinalIgnoreCase)));
+    }
+}
+
 /// <summary>Small helpers: encoding, dates in the request's language (the host runs with invariant globalization).</summary>
 public static class M
 {

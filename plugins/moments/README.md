@@ -154,6 +154,11 @@ Intern (nur als Rückgängig): `album.remove`, `album.restore`, `album.recreate`
   eine Adresse für alle – die ganze Gesellschaft aus, die richtigen Codes eingeschlossen. IPv6 zählt je /64. Ein unbekannter Benutzername
   kostet dieselbe Rechenzeit wie ein falsches Passwort. Das POST-Limit des Hosts gilt pro Plugin und Adresse über ALLE Routen –
   bei einer Feier lädt die ganze Gesellschaft über die eine Adresse des WLANs hoch, daher 600/min.
+- **Login-CSRF** (seit 1.15): ohne Token könnte eine fremde Seite einen Code IHRER Wahl absenden und den Besucher als diesen Haushalt
+  anmelden – was er dann hochlädt, landet beim Fremden. Angenommen wird eine Anmeldung deshalb nur von der Website selbst (`SameOrigin`):
+  `Sec-Fetch-Site` muss `same-origin` oder `none` sagen (`same-site` reicht nicht – Seiten unter einer Cloud-Domain sind untereinander
+  same-site); fehlt der Header, muss ein `Origin` einen eigenen Host nennen (Host, X-Forwarded-Host, X-MatCMS-Host, kanonische Adresse).
+  Ohne beide Header (alter Browser, Skript) geht es durch – dann steckt auch keine fremde Seite dahinter.
 - **Standortdaten**: aus dem JPEG-Original wird der GPS-Block der EXIF-Daten geleert (Einträge und Werte genullt, Anzahl 0 – ein
   gültiges leeres Verzeichnis, Ausrichtung und Aufnahmezeit bleiben) und ein XMP-Paket (auch „erweitertes XMP“) mit GPS-Angaben überschrieben
   (`MomentsImage.StripLocation`) – seit 1.11 auch in den Bildern, die ein Handy HINTER das eigentliche Bild hängt (MPF: HDR-Gain-Map,

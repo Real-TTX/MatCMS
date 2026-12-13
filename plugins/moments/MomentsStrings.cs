@@ -133,6 +133,7 @@ internal static class MomentsStrings
             "Open your phone’s camera, point it at the QR code on your card and tap the link that appears – and you’re signed in straight away."),
         ("moments.login.noAccess", "Mit diesem Konto gibt es keinen Zugang zum Gästebereich. Meldet euch mit eurem Zugang von der Karte an.",
             "This account has no access to the guest area. Please sign in with the access from your card."),
+        ("moments.login.foreign", "Die Anmeldung kam von einer anderen Seite und wurde deshalb nicht angenommen. Bitte gebt euren Code hier noch einmal ein.", "The sign-in came from another site and was therefore not accepted. Please enter your code here once more."),
         ("moments.login.tooMany", "Zu viele falsche Versuche. Bitte wartet ein paar Minuten und versucht es dann noch einmal.", "Too many wrong attempts. Please wait a few minutes and try again."),
         ("moments.login.wrongPassword", "Benutzername oder Passwort stimmt nicht. Bitte prüft beides noch einmal – oder fragt uns.", "The user name or password is wrong. Please check both again – or ask us."),
         ("moments.login.usePassword", "Bitte meldet euch mit eurem Benutzernamen und Passwort an.", "Please sign in with your user name and password."),

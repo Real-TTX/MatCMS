@@ -67,6 +67,8 @@ public static class MomentsPublic
         var back = SafeBack(ctx.Request.F("zurueck"));
         var withPassword = ctx.Request.F("benutzer").Length > 0 || ctx.Request.F("passwort").Length > 0;
         var typedLogin = M.Line(ctx.Request.F("benutzer"), 40);
+        if (SameOrigin.Foreign(ctx.Request, ctx.Site.Origin))
+            return LoginPage(ctx, ctx.T("moments.login.foreign"), back);
         var store = new MomentsStore(ctx.Data);
         if (Throttle.Blocked(ctx.Request, await MomentsSettings.StrongCodesAsync(ctx, store, ct)))
             return LoginPage(ctx, ctx.T("moments.login.tooMany"), back, passwordOpen: withPassword, login: typedLogin);

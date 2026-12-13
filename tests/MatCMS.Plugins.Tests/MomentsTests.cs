@@ -170,6 +170,34 @@ public class MomentsTests : IClassFixture<MomentsApp>
     private long LastPhoto() => _app.Db(db => db.Database.SqlQueryRaw<long>("select id as Value from p_moments_photos order by id desc limit 1").AsEnumerable().Single());
 
     [Fact]
+    public async Task A_sign_in_posted_from_another_site_is_refused_and_the_same_site_still_gets_in()
+    {
+        var (_, code) = await GuestAsync("Lea & Tom", "Lea, Tom");
+        async Task<HttpResponseMessage> PostAsync(params (string Name, string Value)[] headers)
+        {
+            var c = _app.App.Browser();
+            var req = new HttpRequestMessage(HttpMethod.Post, "/moments/anmelden") { Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["code"] = code }) };
+            foreach (var (n, v) in headers) req.Headers.TryAddWithoutValidation(n, v);
+            return await c.SendAsync(req);
+        }
+        // a stranger's page posting its own code: modern browsers say cross-site (or same-site for a sibling under the same cloud domain)
+        foreach (var fetch in new[] { "cross-site", "same-site" })
+        {
+            var res = await PostAsync(("Sec-Fetch-Site", fetch));
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);   // the sign-in page again, nobody signed in
+            Assert.Contains("von einer anderen Seite", WebUtility.HtmlDecode(await res.Content.ReadAsStringAsync()));
+            Assert.DoesNotContain(res.Headers, h => h.Key == "Set-Cookie" && h.Value.Any(v => v.StartsWith("matcms.member=", StringComparison.Ordinal)));
+        }
+        // an older browser without Sec-Fetch-Site: the Origin decides
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(("Origin", "https://evil.example"))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(("Origin", "null"))).StatusCode);
+        // the site's own form: same-origin, its own Origin, or no header at all — the code works
+        Assert.Equal(HttpStatusCode.Redirect, (await PostAsync(("Sec-Fetch-Site", "same-origin"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, (await PostAsync(("Origin", "http://localhost"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, (await PostAsync()).StatusCode);
+    }
+
+    [Fact]
     public async Task A_household_signs_in_with_its_code_or_link_and_gets_an_account_that_receives_no_mail()
     {
         var (id, code) = await GuestAsync("Zoe & Fabian", "Zoe, Fabian", "Startlinie");

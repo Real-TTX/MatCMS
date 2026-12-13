@@ -249,7 +249,9 @@ members (`AddAdminMenu`, `AddBlock`, …) stay for the plugins already written a
   any other role answers 409), others ATTACH with its address + key and keep a COPY. Every shared guest field has its own time stamp (`guests.stamps`) — a
   local write must go through `BookingFederation.StampLocal` or its change loses against an older one. The queue is "changed since the last SUCCESSFUL run"
   (`updated` on guests/bookings, watermark `fed.pushed`), so a merge taken FROM the leader must not touch `updated` on the attached site. Only stay summaries
-  travel, never `travellers`. Tests put two whole sites in one test (`FederationSites`) and route the attached one to the leader's TestServer through
+  travel, never `travellers`. An erasure ("Daten löschen", 0.20, `BookingErase`) leaves a TOMBSTONE in `erased` that names the guest only by the
+  SHA-256 of the address: a house sends it to the leader (`DELETE guests?hash=`), the leader hands it to the houses in `GET guests` (`erased`), and a card
+  with a COMING stay is kept wherever it is; the leader does not take an erased card back unless a field changed after the erasure. Tests put two whole sites in one test (`FederationSites`) and route the attached one to the leader's TestServer through
   `BookingFederation.HandlerFactory`, set by reflection on every loaded copy of the DLL.
   **Portals (0.16, `docs/booking-plugin.md` §7a):** Booking.com and Airbnb take no new API partners, so directly there is only iCal; the lever is
   **Rentlio** (`BookingRentlio`, optional, a Secret setting `rentlio.key`): a Rentlio reservation becomes a REAL confirmed booking (`source` = `rentlio`,

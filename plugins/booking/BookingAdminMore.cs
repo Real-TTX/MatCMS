@@ -179,33 +179,18 @@ public static class BookingAdminMore
         {
             if (ctx.Request.Action == "erase")
             {
-                var today = B.Today;
-                if (bookings.Any(b => b.Holds && b.Departure >= today))
-                    return PluginResult.Redirect(self, ctx.T("booking.admin.guestHasBooking"), true);
-                // on the central site of a federation: also not while another house reports a coming stay of this guest (its next report would write
-                // the data back into the mirror)
-                if (g.Email.Length > 0 && (await ctx.Data.Table(BookingStore.TRemoteStays).QueryAsync(DataQuery.Everything.Eq("email", g.Email)
-                        .Where("departure", DataOp.Ge, B.Iso(today)).Where("status", DataOp.In, new List<string> { BookingStatus.Request, BookingStatus.Offer, BookingStatus.Confirmed }), ct)).Count > 0)
-                    return PluginResult.Redirect(self, ctx.T("booking.admin.guestHasBooking"), true);
-                foreach (var b in bookings)
+                // here (BookingErase: card, stays anonymised, links gone, the central site's mirror) — and, in a federation, on the other sites too
+                var (outcome, stays) = await BookingErase.EraseAsync(ctx.Data, row, ct);
+                if (outcome == BookingErase.Outcome.Busy) return PluginResult.Redirect(self, ctx.T("booking.admin.guestHasBooking"), true);
+                var role = BookingFederation.Role(ctx);
+                if (role != BookingFederation.Solo && g.Email.Length > 0)
                 {
-                    // the history names the address too ("verschickt an …")
-                    await ctx.Data.Table(BookingStore.TBookings).UpdateAsync(b.Id, new Dictionary<string, object?>
-                    {
-                        ["name"] = "(gelöscht)", ["email"] = "", ["phone"] = "", ["message"] = "", ["guest_id"] = 0, ["updated"] = DateTime.UtcNow,
-                        ["history"] = BookingFlow.HistoryWithout(b, g.Email)
-                    }, ct);
-                    await ctx.Data.Table(BookingStore.TKeys).DeleteWhereAsync(DataQuery.Everything.Eq("booking_id", b.Id), ct);
-                    await BookingFlow.NoteAsync(ctx.Data, b.Id, "Daten des Gastes gelöscht (Name, Kontakt, Nachricht); die Buchung bleibt für die Buchhaltung.", ct);
+                    // a house hands the tombstone to the central site with its next push; the central site hands it to the houses with their next pull
+                    await BookingErase.RememberAsync(ctx.Data, BookingErase.Hash(g.Email), sent: role == BookingFederation.Lead, ct);
+                    if (role == BookingFederation.Member) await BookingFederation.PushNowAsync(ctx, ct);
+                    return PluginResult.Redirect(R + "guests", ctx.T("booking.admin.guestErasedFed", stays));
                 }
-                // what the houses of a federation reported about this guest (the central site's mirror)
-                if (g.Email.Length > 0)
-                    await ctx.Data.Table(BookingStore.TRemoteStays).UpdateWhereAsync(DataQuery.Everything.Eq("email", g.Email), new Dictionary<string, object?>
-                    {
-                        ["name"] = "(gelöscht)", ["email"] = "", ["phone"] = "", ["message"] = ""
-                    }, ct);
-                await ctx.Data.Table(BookingStore.TGuests).DeleteAsync(g.Id, ct);
-                return PluginResult.Redirect(R + "guests", ctx.T("booking.admin.guestErased", bookings.Count));
+                return PluginResult.Redirect(R + "guests", ctx.T("booking.admin.guestErased", stays));
             }
             await ctx.Data.Table(BookingStore.TGuests).UpdateAsync(g.Id, BookingFederation.StampLocal(row, new Dictionary<string, object?>
             {

@@ -3,7 +3,22 @@
 Ferienhäuser, Villen und Apartments für eine MatCMS-Seite, gebaut nur gegen `MatCMS.Plugin.Abstractions`. Key `booking`, Admin unter
 Admin → Buchungen. Entwurf und Phasen: [`docs/booking-plugin.md`](../../docs/booking-plugin.md). Erste Seiten: Villa Nika, Villa Sogi.
 
-## Stand: 0.19 — persönliche Gästemappe einer Buchung
+## Stand: 0.20 — Löschen im ganzen Verbund
+
+„Daten löschen“ an einem Gast wirkte bisher nur auf der eigenen Seite und im Spiegel der Zentrale; die Karte der Zentrale (mit gemerktem Check-in)
+und die Kopien der anderen Häuser blieben. Jetzt hinterlässt jede Löschung einen **Grabstein** (Tabelle `erased`), der den Gast nur über den
+SHA-256 der kleingeschriebenen Adresse nennt (`BookingErase`):
+
+- Ein Haus schickt seine Grabsteine sofort und mit jedem Abgleich an die Zentrale (`DELETE /api/v1/booking/guests?hash=…`, Recht `booking:personal`).
+  Die Zentrale löscht Karte und Spiegel und behält den Grabstein.
+- Die Zentrale gibt ihre Grabsteine beim nächsten Abgleich an die Häuser weiter (`erased` in `GET guests`, nur auf Seite 1; ein älteres Haus übergeht
+  das Feld). Jedes Haus löscht seine Kopie.
+- Wo der Gast noch einen Aufenthalt vor sich hat, bleibt seine Karte (der Aufenthalt braucht sie); die Löschung dort macht der Gastgeber danach von Hand.
+- Schickt ein Haus die alte Karte noch einmal (es hatte die Löschung noch nicht abgeholt), legt die Zentrale sie nicht wieder an. Nur ein Feld, das
+  NACH der Löschung geändert wurde (der Gast kommt wieder), bringt die Karte zurück; dann vergisst die Zentrale den Grabstein.
+- Test: `BookingFederationTests.Deleting_a_guest_reaches_every_site_of_the_federation_but_not_a_card_with_a_coming_stay`.
+
+## Stand davor: 0.19 — persönliche Gästemappe einer Buchung
 
 Hat die Website die Gästemappe (`plugins/guestguide` 0.4) mit der Unterkunft, bekommt eine bestätigte Direktbuchung (keine Portal-Buchung) ihren
 persönlichen Gästelink — ohne dass eines der Plugins das andere kennt (Ereignisse, nur JSON):

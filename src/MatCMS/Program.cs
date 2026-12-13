@@ -165,6 +165,8 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         options.ExpireTimeSpan = TimeSpan.FromDays(30);
         options.SlidingExpiration = true;
         options.Cookie.Name = "matcms.member";
+        // A new password ends the sessions opened with the old one (SiteMember.SessionStamp); a deleted or switched-off account is out at once.
+        options.Events.OnValidatePrincipal = MatCMS.Services.MemberService.ValidatePrincipalAsync;
         MatCMS.Services.RelativeAuthRedirects.Apply(options);
         options.Cookie.HttpOnly = true;
         options.Cookie.SameSite = SameSiteMode.Lax;

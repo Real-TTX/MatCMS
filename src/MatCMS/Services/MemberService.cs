@@ -242,6 +242,7 @@ public class MemberService
         var m = await FindByResetTokenAsync(token, ct);
         if (m is null) return false;
         m.PasswordHash = HashPassword(newPassword);
+        m.SessionStamp = NewStamp();   // whoever had a session with the old password (a forgotten tablet, a thief) is out
         m.ResetTokenHash = ""; m.ResetTokenExpiresAt = null;
         // Whoever can read the mailbox has proven the address too.
         m.EmailConfirmedAt ??= DateTime.UtcNow;
@@ -256,8 +257,11 @@ public class MemberService
         var m = await _db.SiteMembers.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (m is null || !m.IsActive || string.IsNullOrEmpty(m.PasswordHash)) return false;
         if (_hasher.VerifyHashedPassword(m, m.PasswordHash, currentPassword ?? "") == PasswordVerificationResult.Failed) return false;
+        var own = await OwnSessionAsync(m.Id);   // read BEFORE the new stamp: afterwards this very cookie no longer validates
         m.PasswordHash = HashPassword(newPassword);
+        m.SessionStamp = NewStamp();
         await _db.SaveChangesAsync(ct);
+        if (own is { } o) await SignInAsync(o.Http, m, o.Persistent);
         return true;
     }
 
@@ -271,6 +275,7 @@ public class MemberService
         var m = await _db.SiteMembers.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (m is null) return false;
         m.PasswordHash = HashPassword(newPassword!);
+        m.SessionStamp = NewStamp();
         await _db.SaveChangesAsync(ct);
         return true;
     }
@@ -320,6 +325,7 @@ public class MemberService
             new(ClaimTypes.NameIdentifier, member.Id.ToString()),
             new(ClaimTypes.Name, member.Username),
             new("DisplayName", string.IsNullOrWhiteSpace(member.DisplayName) ? member.Username : member.DisplayName),
+            new(StampClaim, member.SessionStamp ?? ""),
         };
         foreach (var role in member.Roles) claims.Add(new Claim(ClaimTypes.Role, role));
 
@@ -345,6 +351,47 @@ public class MemberService
         }
         await SignInAsync(http, member, persistent);
         return returnUrl;
+    }
+
+    /// <summary>The claim that carries <see cref="SiteMember.SessionStamp"/> in the member cookie.</summary>
+    public const string StampClaim = "mat_mstamp";
+
+    private static string NewStamp() => Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+
+    /// <summary>
+    /// After the member changed their OWN password in this request (a shop's account page, a club's member area), the session they are using gets
+    /// the new stamp: only the OTHER sessions are to end. A change for somebody else (an operator, a plugin acting on another account) renews nothing.
+    /// </summary>
+    private async Task<(HttpContext Http, bool Persistent)?> OwnSessionAsync(long memberId)
+    {
+        var http = (_services.GetService(typeof(IHttpContextAccessor)) as IHttpContextAccessor)?.HttpContext;
+        if (http is null) return null;
+        var auth = await http.AuthenticateAsync(Scheme);
+        if (!auth.Succeeded || auth.Principal.FindFirst(ClaimTypes.NameIdentifier)?.Value != memberId.ToString(CultureInfo.InvariantCulture)) return null;
+        return (http, auth.Properties?.IsPersistent == true);
+    }
+
+    /// <summary>
+    /// The member cookie's <c>OnValidatePrincipal</c>: a session whose stamp is not the account's (the password changed since), or whose account is gone
+    /// or switched off, is rejected and its cookie removed. One small read per request that carries a member cookie: <c>ctx.Member</c> reads the row
+    /// anyway, and the host's own members-only pages trusted the cookie alone before.
+    /// </summary>
+    public static async Task ValidatePrincipalAsync(Microsoft.AspNetCore.Authentication.Cookies.CookieValidatePrincipalContext context)
+    {
+        var principal = context.Principal;
+        if (!long.TryParse(principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var id)) { await RejectAsync(context); return; }
+        var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
+        var row = await db.SiteMembers.AsNoTracking().Where(m => m.Id == id)
+            .Select(m => new { m.IsActive, m.SessionStamp }).FirstOrDefaultAsync(context.HttpContext.RequestAborted);
+        var stamp = principal!.FindFirst(StampClaim)?.Value ?? "";
+        if (row is null || !row.IsActive || !string.Equals(row.SessionStamp ?? "", stamp, StringComparison.Ordinal))
+            await RejectAsync(context);
+    }
+
+    private static Task RejectAsync(Microsoft.AspNetCore.Authentication.Cookies.CookieValidatePrincipalContext context)
+    {
+        context.RejectPrincipal();
+        return context.HttpContext.SignOutAsync(Scheme);
     }
 
     public Task SignOutAsync(HttpContext http) { http.Items.Remove(ItemsKey); return http.SignOutAsync(Scheme); }

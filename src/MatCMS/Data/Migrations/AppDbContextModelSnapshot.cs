@@ -15,7 +15,7 @@ namespace MatCMS.Data.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.16");
 
             modelBuilder.Entity("MatCMS.Models.AiChange", b =>
                 {
@@ -777,6 +777,10 @@ namespace MatCMS.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("RolesCsv")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SessionStamp")
                         .IsRequired()
                         .HasColumnType("TEXT");
 

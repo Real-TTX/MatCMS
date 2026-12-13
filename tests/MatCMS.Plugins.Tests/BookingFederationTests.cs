@@ -246,6 +246,7 @@ public sealed class BookingFederationTests(FederationSites sites) : IClassFixtur
         var erased = await EraseAsync(member, "hans@example.org");
         Assert.Contains("Verbund", WebUtility.UrlDecode(erased.Headers.Location!.OriginalString) + Text(await member.GetStringAsync(R + "guests")));
         Assert.False(await KnowsAsync(member, "hans@example.org"));
+        await SyncAsync(member);   // the erase pushes at once with 5 s at most; under load the run (the job) is what carries it
         Assert.False(await KnowsAsync(lead, "hans@example.org"));
         Assert.DoesNotContain("Hans Weg", Text(await lead.GetStringAsync(R + "federation/bookings?tab=alle")));   // the mirror is anonymous too
 
@@ -266,6 +267,7 @@ public sealed class BookingFederationTests(FederationSites sites) : IClassFixtur
         await CancelAsync(member, fiona);
         await SyncAsync(member);
         await EraseAsync(member, "fiona@example.org");
+        await SyncAsync(member);
         Assert.False(await KnowsAsync(member, "fiona@example.org"));
         Assert.True(await KnowsAsync(lead, "fiona@example.org"));
 

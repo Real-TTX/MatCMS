@@ -345,6 +345,7 @@ public sealed class PluginDataService
     private static DbCommand Command(AppDbContext db, string sql, params (string Name, object? Value)[] ps)
     {
         var conn = db.Database.GetDbConnection();
+        MatCMS.Data.SqliteFold.Ensure(conn);   // Contains/StartsWith compare through matcms_fold (Unicode case)
         var cmd = conn.CreateCommand();
         cmd.CommandText = sql;
         var tx = db.Database.CurrentTransaction?.GetDbTransaction();

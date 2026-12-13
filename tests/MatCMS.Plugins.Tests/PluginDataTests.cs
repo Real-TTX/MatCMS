@@ -134,6 +134,25 @@ public class PluginDataTests
     }
 
     [Fact]
+    public async Task Contains_and_StartsWith_ignore_case_for_every_letter_not_only_ascii()
+    {
+        var (h, _, t) = await Start();
+        using var _h = h;
+        await t.InsertAsync(Row("Äpfel aus Österreich"));
+        await t.InsertAsync(Row("Villa Šogi"));
+        await t.InsertAsync(Row("ΣΟΦΙΑ"));
+        await t.InsertAsync(Row("Apfelsaft"));
+        Assert.Equal(1, await t.CountAsync(DataQuery.Everything.Where("name", DataOp.Contains, "äpfel")));
+        Assert.Equal(1, await t.CountAsync(DataQuery.Everything.Where("name", DataOp.Contains, "ÖSTERREICH")));
+        Assert.Equal(1, await t.CountAsync(DataQuery.Everything.Where("name", DataOp.Contains, "šOGI")));
+        Assert.Equal(1, await t.CountAsync(DataQuery.Everything.Where("name", DataOp.StartsWith, "σοφ")));
+        Assert.Equal(1, await t.CountAsync(DataQuery.Everything.Where("name", DataOp.StartsWith, "APFEL")));   // ASCII as before
+        Assert.Equal(0, await t.CountAsync(DataQuery.Everything.Where("name", DataOp.Contains, "sogi")));      // case only, accents stay
+        // QueryAsync reads through the same fold
+        Assert.Single(await t.QueryAsync(DataQuery.Everything.Where("name", DataOp.Contains, "VILLA š")));
+    }
+
+    [Fact]
     public async Task A_unique_index_refuses_a_duplicate_and_an_undeclared_table_name_is_an_error()
     {
         var (h, ctx, t) = await Start();

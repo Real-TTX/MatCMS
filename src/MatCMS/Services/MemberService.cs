@@ -182,7 +182,7 @@ public class MemberService
         {
             ["name"] = string.IsNullOrWhiteSpace(m.DisplayName) ? m.Username : m.DisplayName,
             ["link"] = link, ["hours"] = TokenHours.ToString(CultureInfo.InvariantCulture), ["site_name"] = SiteName
-        });
+        }, locale: PluginRequestContext.CurrentLocale());
     }
 
     /// <summary>Issues a fresh confirmation token and mails the link. False when the account has no address or the mail did not go out.</summary>

@@ -295,7 +295,7 @@ public class MatPlatformSiteTests
         app.Services.GetRequiredService<Microsoft.AspNetCore.Routing.EndpointDataSource>().Endpoints
             .OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>().Any(e => "/" + e.RoutePattern.RawText?.TrimStart('/') == path);
 
-    private static MatSmtpSettings MatSmtp(int port) => MatSmtpSettings.From(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+    internal static MatSmtpSettings MatSmtp(int port) => MatSmtpSettings.From(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
     {
         ["MATSMTP_HOST"] = "127.0.0.1", ["MATSMTP_PORT"] = port.ToString(), ["MATSMTP_FROM"] = "matcms@mat.example", ["MATSMTP_TLS"] = "none",
     }).Build());
@@ -309,7 +309,7 @@ public class MatPlatformSiteTests
     }
 
     /// <summary>Just enough SMTP for MailKit without TLS or authentication: keeps what was sent.</summary>
-    private sealed class FakeSmtp : IDisposable
+    internal sealed class FakeSmtp : IDisposable
     {
         public sealed record Message(string MailFrom, List<string> Recipients, string Data);
 

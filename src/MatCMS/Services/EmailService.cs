@@ -140,12 +140,23 @@ public class EmailService
         string key, IEnumerable<string> to, IReadOnlyDictionary<string, string> values,
         string? replyTo = null,
         IReadOnlyDictionary<string, IReadOnlyList<MatCMS.Shared.MailTemplates.Item>>? lists = null,
-        MatCMS.Shared.MailTemplates.Definition? fallback = null)
+        MatCMS.Shared.MailTemplates.Definition? fallback = null,
+        string? locale = null)
     {
         var row = await _db.MailTemplates.AsNoTracking().FirstOrDefaultAsync(t => t.Key == key);
         if (row is not null && !row.Enabled) return (false, "Diese Benachrichtigung ist deaktiviert.");
 
         var def = MatCMS.Shared.MailTemplates.Find(key) ?? fallback;
+        // The recipient's language: its own row (switched on), else its declared text, else the main template. The main row's switch above
+        // already decided whether the mail goes at all.
+        if (!string.IsNullOrWhiteSpace(locale) && locale.Length <= 10 && !locale.Contains('@'))
+        {
+            var lkey = MatCMS.Shared.MailTemplates.Localized(key, locale.Trim().ToLowerInvariant());
+            var lrow = await _db.MailTemplates.AsNoTracking().FirstOrDefaultAsync(t => t.Key == lkey);
+            var ldef = MatCMS.Shared.MailTemplates.Find(lkey);
+            if (lrow is { Enabled: true }) { row = lrow; def = ldef ?? def; }
+            else if (lrow is null && ldef is not null) { row = null; def = ldef; }
+        }
         var subject = row?.Subject ?? def?.Subject;
         var body = row?.Body ?? def?.Body;
         var isHtml = row?.IsHtml ?? false;

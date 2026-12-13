@@ -148,6 +148,7 @@ internal static partial class BookingStrings
         ("booking.admin.noGuests", "Noch keine Gäste – sie kommen mit der ersten Anfrage.", "No guests yet – they come with the first request."),
         ("booking.admin.guestHasBooking", "Der Gast hat noch eine offene oder kommende Buchung – erst danach (oder nach einer Stornierung) löschen.", "The guest still has an open or upcoming booking – delete only after it (or after a cancellation)."),
         ("booking.admin.guestErased", "Gast gelöscht, {0} Aufenthalt(e) anonymisiert.", "Guest deleted, {0} stay(s) anonymised."),
+        ("booking.admin.guestErasedFed", "Gast gelöscht, {0} Aufenthalt(e) anonymisiert. Die Löschung geht an die anderen Seiten des Verbunds; wo der Gast noch einen Aufenthalt vor sich hat, bleibt seine Karte dort bis danach.", "Guest deleted, {0} stay(s) anonymised. The deletion goes to the other sites of the federation; where the guest still has a stay ahead, the card stays there until after it."),
         ("booking.admin.phone", "Telefon", "Phone"), ("booking.admin.noteInternal", "Notiz (intern)", "Note (internal)"),
         ("booking.admin.guestNoteHelp", "z. B. Stammgast, Hund", "e.g. regular guest, dog"), ("booking.admin.eraseData", "Daten löschen", "Delete data"),
         ("booking.admin.confirmErase", "Name, Kontakt und Nachrichten dieses Gastes löschen? Seine Aufenthalte bleiben anonym stehen, seine Links gehen nicht mehr.", "Delete this guest's name, contact and messages? The stays remain anonymously, the guest's links stop working."),

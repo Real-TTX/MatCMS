@@ -253,7 +253,7 @@ public class ContentTools
         McpContext me, InstanceService instances,
         [Description("The instance id, as returned by list_instances.")] string instanceId,
         [Description("The product's slug.")] string product,
-        [Description("JSON array: [{\"name\":\"M\",\"deltaCents\":200,\"stock\":5,\"sku\":\"T-M\",\"image\":\"/uploads/x.jpg\"}]. deltaCents is the surcharge on the product's price; leave stock out for unlimited.")] string variantsJson,
+        [Description("JSON array: [{\"name\":\"M\",\"deltaCents\":200,\"stock\":5,\"sku\":\"T-M\",\"image\":\"/uploads/x.jpg\"}]. deltaCents is the surcharge on the product's price. stock: null = unlimited; leaving stock out keeps an existing variant's stock unchanged (a new variant starts unlimited).")] string variantsJson,
         [Description("Switch off the product's variants that are not in the list. Default false.")] bool replace = false,
         [Description("Optional JSON object option name → values, e.g. {\"Größe\":[\"S\",\"M\"],\"Farbe\":[\"Rot\"]}.")] string? optionsJson = null,
         CancellationToken ct = default)

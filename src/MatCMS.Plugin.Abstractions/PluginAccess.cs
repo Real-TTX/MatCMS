@@ -144,6 +144,22 @@ public sealed record MailTemplateSpec(string Key, string Name, string Descriptio
     public IReadOnlyList<MailLoop> Loops { get; init; } = Array.Empty<MailLoop>();
     /// <summary>An HTML starting point for an operator who switches the template to HTML; empty offers none.</summary>
     public string HtmlBody { get; init; } = "";
+    /// <summary>
+    /// The same mail in further languages: language (<c>en</c>) → subject and body. Each becomes a template of its own in <i>Admin → Mailvorlagen</i>
+    /// (key <c>{Key}@en</c>, editable like the main one) and is sent to a recipient whose language the plugin names in
+    /// <see cref="IPluginMail.SendAsync(string, string, IEnumerable{string}, IReadOnlyDictionary{string, string}, IReadOnlyDictionary{string, IReadOnlyList{IReadOnlyDictionary{string, string}}}?, string?, CancellationToken)"/>.
+    /// The main texts above are the site's default language (German). Switching the main template off switches every language off.
+    /// </summary>
+    public IReadOnlyDictionary<string, MailText> Translations { get; init; } = new Dictionary<string, MailText>();
+}
+
+/// <summary>A mail's texts in one further language (<see cref="MailTemplateSpec.Translations"/>).</summary>
+/// <param name="Subject">The subject.</param>
+/// <param name="Body">The body (plain text; the same placeholders as the main template).</param>
+public sealed record MailText(string Subject, string Body)
+{
+    /// <summary>An HTML starting point in this language; empty offers none.</summary>
+    public string HtmlBody { get; init; } = "";
 }
 
 /// <summary>The outcome of a send.</summary>
@@ -166,6 +182,15 @@ public interface IPluginMail
     /// <param name="ct">Cancellation.</param>
     Task<MailResult> SendAsync(string templateKey, IEnumerable<string> to, IReadOnlyDictionary<string, string> values,
         IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyDictionary<string, string>>>? lists = null, string? replyTo = null, CancellationToken ct = default);
+
+    /// <summary>
+    /// Sends the template in the recipient's language <paramref name="locale"/> (<c>en</c>, usually <c>ctx.Locale</c> at the time of the order): the
+    /// operator's version of <c>{templateKey}@{locale}</c>, else the plugin's translation (<see cref="MailTemplateSpec.Translations"/>), else the
+    /// main template. A default member: an older host has no languages and sends the main template.
+    /// </summary>
+    Task<MailResult> SendAsync(string templateKey, string locale, IEnumerable<string> to, IReadOnlyDictionary<string, string> values,
+        IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyDictionary<string, string>>>? lists = null, string? replyTo = null, CancellationToken ct = default) =>
+        SendAsync(templateKey, to, values, lists, replyTo, ct);
 
     /// <summary>True when the site can send mail at all (an SMTP host and sender, or the cloud relay).</summary>
     Task<bool> IsConfiguredAsync(CancellationToken ct = default);

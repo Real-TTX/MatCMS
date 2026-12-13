@@ -83,7 +83,11 @@ internal sealed class PluginMailAccess : IPluginMail
     public async Task<bool> IsConfiguredAsync(CancellationToken ct = default) =>
         _services.GetService(typeof(EmailService)) is EmailService mail && await mail.IsConfiguredAsync();
 
-    public async Task<MailResult> SendAsync(string templateKey, IEnumerable<string> to, IReadOnlyDictionary<string, string> values,
+    public Task<MailResult> SendAsync(string templateKey, IEnumerable<string> to, IReadOnlyDictionary<string, string> values,
+        IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyDictionary<string, string>>>? lists = null, string? replyTo = null, CancellationToken ct = default) =>
+        SendAsync(templateKey, "", to, values, lists, replyTo, ct);
+
+    public async Task<MailResult> SendAsync(string templateKey, string locale, IEnumerable<string> to, IReadOnlyDictionary<string, string> values,
         IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyDictionary<string, string>>>? lists = null, string? replyTo = null, CancellationToken ct = default)
     {
         try
@@ -107,7 +111,7 @@ internal sealed class PluginMailAccess : IPluginMail
                     }).ToList();
             }
 
-            var (ok, error) = await mail.SendTemplateAsync(templateKey, to, values, replyTo, converted, declared is null ? null : Convert(declared));
+            var (ok, error) = await mail.SendTemplateAsync(templateKey, to, values, replyTo, converted, declared is null ? null : Convert(declared), locale);
             return new MailResult(ok, error);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -120,6 +124,23 @@ internal sealed class PluginMailAccess : IPluginMail
         s.Placeholders.Select(p => new MatCMS.Shared.MailTemplates.Placeholder(p.Token, p.Description)).ToList(),
         s.Loops.Select(l => new MatCMS.Shared.MailTemplates.Loop(l.Name, l.Description, l.Fields.Select(f => new MatCMS.Shared.MailTemplates.Placeholder(f.Token, f.Description)).ToList())).ToList(),
         s.HtmlBody);
+
+    /// <summary>The declaration of one language version (<c>{key}@{locale}</c>): the main template's placeholders with the translated texts.</summary>
+    internal static MatCMS.Shared.MailTemplates.Definition Convert(MailTemplateSpec s, string locale, MailText t)
+    {
+        var main = Convert(s);
+        return main with
+        {
+            Key = MatCMS.Shared.MailTemplates.Localized(s.Key, locale), Name = s.Name + " (" + locale.ToUpperInvariant() + ")",
+            Subject = t.Subject, Body = t.Body, HtmlBody = t.HtmlBody
+        };
+    }
+
+    /// <summary>The languages a declaration is translated into, cleaned: short lower-case codes only, never the main language's own row.</summary>
+    internal static IEnumerable<(string Locale, MailText Text)> Languages(MailTemplateSpec s) =>
+        s.Translations
+            .Select(kv => (Locale: (kv.Key ?? "").Trim().ToLowerInvariant(), Text: kv.Value))
+            .Where(x => x.Text is not null && x.Locale.Length is > 0 and <= 10 && x.Locale.All(ch => ch is >= 'a' and <= 'z' || ch == '-'));
 }
 
 /// <summary>Puts a plugin's declared mails where the operator finds them: known to the mail machinery, and a row each in the template list.</summary>
@@ -134,8 +155,15 @@ internal static class PluginMailTemplates
         foreach (var s in specs)
         {
             MatCMS.Shared.MailTemplates.Register(PluginMailAccess.Convert(s));
-            if (await db.MailTemplates.AnyAsync(t => t.Key == s.Key, ct)) continue;
-            db.MailTemplates.Add(new MailTemplate { Key = s.Key, Name = s.Name, Description = s.Description, Subject = s.Subject, Body = s.Body });
+            if (!await db.MailTemplates.AnyAsync(t => t.Key == s.Key, ct))
+                db.MailTemplates.Add(new MailTemplate { Key = s.Key, Name = s.Name, Description = s.Description, Subject = s.Subject, Body = s.Body });
+            foreach (var (locale, text) in PluginMailAccess.Languages(s))
+            {
+                var def = PluginMailAccess.Convert(s, locale, text);
+                MatCMS.Shared.MailTemplates.Register(def);
+                if (await db.MailTemplates.AnyAsync(t => t.Key == def.Key, ct)) continue;
+                db.MailTemplates.Add(new MailTemplate { Key = def.Key, Name = def.Name, Description = s.Description, Subject = def.Subject, Body = def.Body });
+            }
         }
         await db.SaveChangesAsync(ct);
     }

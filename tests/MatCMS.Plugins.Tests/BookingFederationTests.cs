@@ -220,6 +220,65 @@ public sealed class BookingFederationTests(FederationSites sites) : IClassFixtur
         Assert.Equal(HttpStatusCode.Redirect, (await member.GetAsync(R + "federation/bookings")).StatusCode);
     }
 
+    private static async Task CancelAsync(HttpClient admin, long booking) =>
+        Assert.Equal(HttpStatusCode.Redirect, (await BookingApp.PostAsync(admin, R + "bookings/" + booking, new() { ["action"] = "cancel", ["reason"] = "" })).StatusCode);
+
+    private static async Task<HttpResponseMessage> EraseAsync(HttpClient admin, string email)
+    {
+        var list = await admin.GetStringAsync(R + "guests");
+        var id = Regex.Match(list, "/admin/p/booking/guests/(\\d+)\">[^<]*</a>(?:(?!</tr>)[\\s\\S])*?" + Regex.Escape(email)).Groups[1].Value;
+        Assert.False(id.Length == 0, email + " is not in the guest list");
+        return await BookingApp.PostAsync(admin, R + "guests/" + id, new() { ["action"] = "erase" });
+    }
+
+    private static async Task<bool> KnowsAsync(HttpClient admin, string email) => (await admin.GetStringAsync(R + "guests")).Contains(email);
+
+    [Fact]
+    public async Task Deleting_a_guest_reaches_every_site_of_the_federation_but_not_a_card_with_a_coming_stay()
+    {
+        var (lead, member) = await SetUpAsync();
+
+        // a house erases Hans: the central card goes with the next push (at once, from the erase itself)
+        var hans = await PhoneAsync(member, "2032-01-05", "2032-01-08", "Hans Weg", "hans@example.org");
+        await SyncAsync(member);
+        Assert.True(await KnowsAsync(lead, "hans@example.org"));
+        await CancelAsync(member, hans);
+        var erased = await EraseAsync(member, "hans@example.org");
+        Assert.Contains("Verbund", WebUtility.UrlDecode(erased.Headers.Location!.OriginalString) + Text(await member.GetStringAsync(R + "guests")));
+        Assert.False(await KnowsAsync(member, "hans@example.org"));
+        await SyncAsync(member);   // the erase pushes at once with 5 s at most; under load the run (the job) is what carries it
+        Assert.False(await KnowsAsync(lead, "hans@example.org"));
+        Assert.DoesNotContain("Hans Weg", Text(await lead.GetStringAsync(R + "federation/bookings?tab=alle")));   // the mirror is anonymous too
+
+        // the central site erases Gina: the house's copy goes with its next pull
+        var gina = await PhoneAsync(member, "2032-02-05", "2032-02-08", "Gina Fort", "gina@example.org");
+        await CancelAsync(member, gina);
+        await SyncAsync(member);
+        Assert.True(await KnowsAsync(lead, "gina@example.org"));
+        Assert.Equal(HttpStatusCode.Redirect, (await EraseAsync(lead, "gina@example.org")).StatusCode);
+        Assert.False(await KnowsAsync(lead, "gina@example.org"));
+        Assert.True(await KnowsAsync(member, "gina@example.org"));
+        await SyncAsync(member);
+        Assert.False(await KnowsAsync(member, "gina@example.org"));
+
+        // Fiona still has a stay ahead at the central site: the house erases its copy, the central card stays (the stay needs it)
+        await PhoneAsync(lead, "2032-03-05", "2032-03-08", "Fiona Bleibt", "fiona@example.org");
+        var fiona = await PhoneAsync(member, "2032-04-05", "2032-04-08", "Fiona Bleibt", "fiona@example.org");
+        await CancelAsync(member, fiona);
+        await SyncAsync(member);
+        await EraseAsync(member, "fiona@example.org");
+        await SyncAsync(member);
+        Assert.False(await KnowsAsync(member, "fiona@example.org"));
+        Assert.True(await KnowsAsync(lead, "fiona@example.org"));
+
+        // nothing of the address travels in a tombstone, only its hash
+        using var scope = sites.Lead.App.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var hashes = db.Database.SqlQueryRaw<string>("SELECT hash AS Value FROM p_booking_erased").ToList();
+        Assert.Equal(3, hashes.Count);
+        Assert.All(hashes, h => Assert.Matches("^[0-9a-f]{64}$", h));
+    }
+
     [Fact]
     public async Task The_api_answers_only_a_personal_data_key_and_only_a_leading_site()
     {

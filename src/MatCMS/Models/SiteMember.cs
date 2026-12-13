@@ -63,6 +63,13 @@ public class SiteMember
     /// <summary>The unused recovery codes as SHA-256 hashes, one per line; a concurrency token, so two sign-ins cannot spend the same code.</summary>
     public string? RecoveryCodes { get; set; }
 
+    /// <summary>
+    /// The session stamp: copied into the member cookie at sign-in and compared on every request (<see cref="Services.MemberService.ValidatePrincipalAsync"/>).
+    /// A new password (changed, reset, set by an operator) writes a new stamp, which ends every session that was open before. "" for an account whose
+    /// password has not changed since the stamp came, so the cookies from before keep working until then.
+    /// </summary>
+    public string SessionStamp { get; set; } = "";
+
     /// <summary>The role names as a set, split from <see cref="RolesCsv"/>.</summary>
     public IReadOnlyCollection<string> Roles =>
         (RolesCsv ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

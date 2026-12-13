@@ -39,6 +39,10 @@ public static class MailTemplates
     /// <summary>Carries the link to choose a new password.</summary>
     public const string MemberReset = "member.reset";
 
+    /// <summary>The key of a template's version in a further language: <c>member.reset@en</c>. Its own row, edited like any other; the main
+    /// template's switch decides for all its languages.</summary>
+    public static string Localized(string key, string locale) => key + "@" + locale;
+
     /// <summary>
     /// Every mail the product can send. Today that is one; the shape exists so the next one is a
     /// list entry rather than another hard-coded string in a page handler.
@@ -124,6 +128,53 @@ public static class MailTemplates
             {{link}}
 
             Der Link ist {{hours}} Stunden gültig und lässt sich nur einmal verwenden. Haben Sie das nicht angefordert, ändert sich nichts — ignorieren Sie diese Nachricht.
+            """,
+            [
+                new Placeholder("name", "Name des Kontos"),
+                new Placeholder("link", "Der Link zum Festlegen eines neuen Passworts"),
+                new Placeholder("hours", "Wie lange der Link gilt"),
+                new Placeholder("site_name", "Name der Website"),
+            ],
+            [],
+            ""),
+
+        // English versions of the visitor mails (a guest of an English page reads English). Placeholders as above.
+        new Definition(
+            MemberConfirm + "@en",
+            "Konto bestätigen (English)",
+            "Englische Fassung von „Konto bestätigen“ – für Besucher der englischen Seiten.",
+            "Please confirm your e-mail address – {{site_name}}",
+            """
+            Hello {{name}},
+
+            you created an account at {{site_name}}. Please confirm your e-mail address with this link:
+
+            {{link}}
+
+            The link is valid for {{hours}} hours. If you did not create the account, you can ignore this message.
+            """,
+            [
+                new Placeholder("name", "Name des Kontos"),
+                new Placeholder("link", "Der Bestätigungslink"),
+                new Placeholder("hours", "Wie lange der Link gilt"),
+                new Placeholder("site_name", "Name der Website"),
+            ],
+            [],
+            ""),
+
+        new Definition(
+            MemberReset + "@en",
+            "Passwort zurücksetzen (English)",
+            "Englische Fassung von „Passwort zurücksetzen“ – für Besucher der englischen Seiten.",
+            "New password for {{site_name}}",
+            """
+            Hello {{name}},
+
+            a new password was requested for your account at {{site_name}}. You can choose it here:
+
+            {{link}}
+
+            The link is valid for {{hours}} hours and works once. If you did not ask for it, nothing changes – just ignore this message.
             """,
             [
                 new Placeholder("name", "Name des Kontos"),

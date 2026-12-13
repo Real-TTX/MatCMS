@@ -23,6 +23,7 @@ public sealed class BookingPlugin : IPlugin
     public void Configure(IPluginBuilder b)
     {
         BookingStore.Declare(b.Data);
+        BookingErase.Declare(b.Data);
         BookingStrings.Register(b);
         // the first setting names the group "Allgemein": settings in front of the first named group were not reachable in the back office
         b.Settings.Add(new SettingSpec(CurrencyKey, "booking.set.currency", SettingKind.Choice)

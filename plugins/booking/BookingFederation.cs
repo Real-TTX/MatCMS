@@ -202,6 +202,11 @@ public static class BookingFederation
             Summary = "Verbund: legt einen Gast an oder gleicht ihn ab – je Feld gewinnt der neuere Zeitstempel. Antwort: der Gast, wie er jetzt in der Kartei steht.",
             Example = """{"email":"anna@example.org","fields":{"name":"Anna Muster","phone":"+49 …"},"stamps":{"name":"2026-11-10T09:00:00.000Z"}}"""
         });
+        b.Api("DELETE", "guests", DeleteGuestAsync, new ApiRouteOptions
+        {
+            Access = ApiAccess.PersonalData,
+            Summary = "Verbund: ein Gast wurde in einem Haus gelöscht (?hash= SHA-256 der kleingeschriebenen Adresse). Die Zentrale löscht ihre Karte und ihren Spiegel – außer der Gast hat noch einen Aufenthalt vor sich – und gibt die Löschung an die anderen Häuser weiter.",
+        });
         b.Api("POST", "stays", PostStaysAsync, new ApiRouteOptions
         {
             Access = ApiAccess.PersonalData,
@@ -243,15 +248,50 @@ public static class BookingFederation
         var rows = await t.QueryAsync(q, ct);
         var list = new JsonArray();
         foreach (var r in rows.Take(PageSize)) list.Add(GuestJson(r));
-        return PluginResult.Json(new JsonObject { ["now"] = Stamp(now), ["guests"] = list, ["more"] = rows.Count > PageSize });
+        var answer = new JsonObject { ["now"] = Stamp(now), ["guests"] = list, ["more"] = rows.Count > PageSize };
+        if (page == 1)
+        {
+            // the guests erased since (0.20): only the hash of the address — a house erases its copy, an older house ignores the field
+            var eq = DataQuery.Everything.OrderBy("at");
+            if (since > DateTime.MinValue) eq = eq.Where("at", DataOp.Ge, since);
+            answer["erased"] = new JsonArray((await ctx.Data.Table(BookingErase.TErased).QueryAsync(eq, ct)).Select(r => (JsonNode?)JsonValue.Create(r.Text("hash"))).ToArray());
+        }
+        return PluginResult.Json(answer);
     }
 
     private static async Task<PluginResult> PutGuestAsync(IPluginContext ctx, CancellationToken ct)
     {
         if (await RefuseAsync(ctx, ct) is { } no) return no;
         if (ctx.Request.Json() is not JsonObject body || Email(body["email"]?.GetValue<string>()) is not { Length: > 0 } email) return Error("email fehlt.", 400);
+        // an erased guest: a house that still sends the old card (it had not pulled the erasure yet) does not bring it back - only a field changed
+        // AFTER the erasure does (the guest came back); then the erasure is forgotten, or a house attaching later would erase the new card
+        var erased = ctx.Data.Table(BookingErase.TErased);
+        if (await erased.FindAsync(DataQuery.Everything.Eq("hash", BookingErase.Hash(email)), ct) is { } tomb)
+        {
+            var at = tomb.Timestamp("at") ?? DateTime.MinValue;
+            var stamps = body["stamps"] as JsonObject;
+            if (!Fields.Any(f => StampOf(stamps, f) > at)) return PluginResult.Json(new JsonObject { ["email"] = email, ["erased"] = true });
+            await erased.DeleteAsync(tomb.Id, ct);
+        }
         var row = await ApplyAsync(ctx.Data, email, body["fields"] as JsonObject, body["stamps"] as JsonObject, touch: true, ct);
         return row is null ? Error("Der Gast konnte nicht gespeichert werden.", 500) : PluginResult.Json(GuestJson(row));
+    }
+
+    private static async Task<PluginResult> DeleteGuestAsync(IPluginContext ctx, CancellationToken ct)
+    {
+        if (await RefuseAsync(ctx, ct) is { } no) return no;
+        var hash = ctx.Request.Q("hash").Trim().ToLowerInvariant();
+        if (!BookingErase.IsHash(hash)) return Error("hash fehlt (SHA-256 der Adresse, 64 Hexziffern).", 400);
+        await BookingErase.RememberAsync(ctx.Data, hash, sent: true, ct);
+        var kept = false;
+        if (await BookingErase.FindByHashAsync(ctx.Data, hash, ct) is { } row)
+            kept = (await BookingErase.EraseAsync(ctx.Data, row, ct)).Outcome == BookingErase.Outcome.Busy;
+        else
+            // no card here, but maybe reports of other houses about him (the mirror)
+            foreach (var r in await ctx.Data.Table(BookingStore.TRemoteStays).QueryAsync(DataQuery.Everything.Where("email", DataOp.Ne, ""), ct))
+                if (BookingErase.Hash(r.Text("email")) == hash)
+                    await ctx.Data.Table(BookingStore.TRemoteStays).UpdateAsync(r.Id, new Dictionary<string, object?> { ["name"] = "(gelöscht)", ["email"] = "", ["phone"] = "", ["message"] = "" }, ct);
+        return PluginResult.Json(new JsonObject { ["erased"] = !kept, ["kept"] = kept });
     }
 
     private static async Task<PluginResult> PostStaysAsync(IPluginContext ctx, CancellationToken ct)
@@ -435,6 +475,9 @@ public static class BookingFederation
                 var url = "guests?page=" + page + (pulledSince > DateTime.MinValue ? "&since=" + Uri.EscapeDataString(Stamp(pulledSince.AddSeconds(-2))) : "");
                 var answer = await SendAsync(c, HttpMethod.Get, new Uri(api, url), null, ct) ?? new JsonObject();
                 now ??= answer["now"]?.GetValue<string>();
+                // guests erased elsewhere: erase the copy here, unless a stay here is still to come
+                foreach (var h in (answer["erased"] as JsonArray ?? new JsonArray()).Select(n => (n as JsonValue)?.GetValue<string>() ?? "").Where(BookingErase.IsHash))
+                    if (await BookingErase.FindByHashAsync(ctx.Data, h, ct) is { } gone) await BookingErase.EraseAsync(ctx.Data, gone, ct);
                 foreach (var g in (answer["guests"] as JsonArray ?? new JsonArray()).OfType<JsonObject>())
                 {
                     var email = Email(g["email"]?.GetValue<string>());
@@ -501,6 +544,14 @@ public static class BookingFederation
         {
             var pushedUntil = await MetaTimeAsync(ctx.Data, "fed.pushed", ct);
             var since = pushedUntil == DateTime.MinValue ? DateTime.MinValue : pushedUntil.AddSeconds(-2);     // a small overlap; sending twice changes nothing
+
+            // 0) guests erased here (tombstones not yet handed on) — before the cards, so the central site never gets the card back first
+            var erased = ctx.Data.Table(BookingErase.TErased);
+            foreach (var t in await erased.QueryAsync(DataQuery.Everything.Eq("sent", 0), ct))
+            {
+                await SendAsync(c, HttpMethod.Delete, new Uri(api, "guests?hash=" + t.Text("hash")), null, ct);
+                await erased.UpdateAsync(t.Id, new Dictionary<string, object?> { ["sent"] = 1 }, ct);
+            }
 
             // 1) cards changed here
             var guests = ctx.Data.Table(BookingStore.TGuests);

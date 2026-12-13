@@ -146,8 +146,9 @@ internal sealed class PluginDataAccess : IPluginData
                 DataOp.Le => col + " <= " + P(ToDb(c, f.Value)),
                 DataOp.Gt => col + " > " + P(ToDb(c, f.Value)),
                 DataOp.Ge => col + " >= " + P(ToDb(c, f.Value)),
-                DataOp.Contains => col + " LIKE " + P("%" + EscapeLike(Convert.ToString(f.Value, CultureInfo.InvariantCulture) ?? "") + "%") + " ESCAPE '\\'",
-                DataOp.StartsWith => col + " LIKE " + P(EscapeLike(Convert.ToString(f.Value, CultureInfo.InvariantCulture) ?? "") + "%") + " ESCAPE '\\'",
+                // SQLite's LIKE folds ASCII only ("Ä" never matched "ä"): both sides through the Unicode fold (MatCMS.Data.SqliteFold)
+                DataOp.Contains => Folded(col) + " LIKE " + P("%" + EscapeLike(Fold(f.Value)) + "%") + " ESCAPE '\\'",
+                DataOp.StartsWith => Folded(col) + " LIKE " + P(EscapeLike(Fold(f.Value)) + "%") + " ESCAPE '\\'",
                 DataOp.IsNull => col + " IS NULL",
                 DataOp.NotNull => col + " IS NOT NULL",
                 DataOp.In => InList(col, c, f.Value, P),
@@ -162,6 +163,9 @@ internal sealed class PluginDataAccess : IPluginData
             foreach (var item in items) names.Add(p(ToDb(c, item)));
             return names.Count == 0 ? "0" : col + " IN (" + string.Join(",", names) + ")";
         }
+
+        private static string Folded(string col) => MatCMS.Data.SqliteFold.Function + "(" + col + ")";
+        private static string Fold(object? v) => MatCMS.Data.SqliteFold.Fold(v is string ? v : Convert.ToString(v, CultureInfo.InvariantCulture)) ?? "";
 
         private static string EscapeLike(string s) => s.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
 

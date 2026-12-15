@@ -100,7 +100,8 @@ public class InstanceMonitorService : BackgroundService
             {
                 foreach (var instance in all)
                 {
-                    try { await instances.ClassifyAsync(instance, ct); }
+                    // One shared listing for the whole fleet, not one `docker ps -a` per site.
+                    try { await instances.ClassifyAsync(instance, InstanceService.ClassifyListingMaxAge, ct); }
                     catch (Exception ex) { _log.LogDebug(ex, "Reclassify failed for instance {Id}", instance.Id); }
                 }
                 await db.SaveChangesAsync(ct);
@@ -170,6 +171,35 @@ public class InstanceMonitorService : BackgroundService
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogWarning(ex, "Disk check failed"); }
 
+        // --- 1) offline -------------------------------------------------------
+        // The heartbeat times are read AGAIN here, not taken from the list loaded at the top of the tick. Everything
+        // above talks to Docker (the reclassification, the disk check) and can take minutes on a busy host — and a
+        // site beating once a minute is "offline" by a three-minute-old reading. That is what mailed half of cloud2's
+        // fleet offline every eight minutes while every site was beating (14.12.2026): the message said "kein
+        // Heartbeat seit 00:02" at 00:05 for sites that had beaten at 00:03, 00:04 and 00:05. And it runs in its own
+        // pass BEFORE the auto-updates below, which await container updates and would make the reading old again.
+        await RefreshLivenessAsync(db, all, ct);
+        foreach (var instance in all)
+        {
+            if (!instance.HasConnected || InstanceService.IsOnline(instance) || instance.OfflineNotified) continue;
+
+            var notifyOffline = ProfileService.PolicyFor(instance.Profile, Flag).NotifyOffline;
+            var since = instance.LastHeartbeatUtc!.Value;
+            instances.Log(instance, InstanceEventKind.Offline,
+                $"Kein Heartbeat seit {since:yyyy-MM-dd HH:mm} UTC.", notified: !notifyOffline);
+            instance.OfflineNotified = true;
+            if (notifyOffline)
+                pending.Add((NotifyEvents.Offline, instance,
+                    $"[MatCMS.Cloud] {instance.Name} ist offline",
+                    $"Die Instanz \"{instance.Name}\" meldet sich nicht mehr.\r\n" +
+                    $"Letzter Heartbeat: {since:yyyy-MM-dd HH:mm} UTC\r\n" +
+                    $"Version: {instance.Version ?? "unbekannt"}\r\n" +
+                    $"Host: {instance.HostName ?? "unbekannt"} ({InstanceService.Describe(instance.Hosting)})"));
+        }
+        // Written now, not after the auto-updates: a site that beats while an update runs clears the flag, and a
+        // save of ours afterwards must not set it back.
+        await db.SaveChangesAsync(ct);
+
         // Update notices are COLLECTED, not mailed one by one: a release drop otherwise sent a
         // separate mail for every instance ("richtiger Spam"). They are grouped by recipient list
         // below into one summary per target — recipients can differ per profile, so a single global
@@ -182,25 +212,10 @@ public class InstanceMonitorService : BackgroundService
             // Policy comes from the instance's profile; the global settings are only the fallback
             // for an instance that has none.
             var policy = ProfileService.PolicyFor(instance.Profile, Flag);
-            var notifyOffline = policy.NotifyOffline;
             var notifyUpdate = policy.NotifyUpdate;
             var autoUpdate = policy.AutoUpdateLocal;
 
-            // --- 1) offline -------------------------------------------------
-            if (instance.HasConnected && !InstanceService.IsOnline(instance) && !instance.OfflineNotified)
-            {
-                var since = instance.LastHeartbeatUtc!.Value;
-                instances.Log(instance, InstanceEventKind.Offline,
-                    $"Kein Heartbeat seit {since:yyyy-MM-dd HH:mm} UTC.", notified: !notifyOffline);
-                instance.OfflineNotified = true;
-                if (notifyOffline)
-                    pending.Add((NotifyEvents.Offline, instance,
-                        $"[MatCMS.Cloud] {instance.Name} ist offline",
-                        $"Die Instanz \"{instance.Name}\" meldet sich nicht mehr.\r\n" +
-                        $"Letzter Heartbeat: {since:yyyy-MM-dd HH:mm} UTC\r\n" +
-                        $"Version: {instance.Version ?? "unbekannt"}\r\n" +
-                        $"Host: {instance.HostName ?? "unbekannt"} ({InstanceService.Describe(instance.Hosting)})"));
-            }
+            // (1, offline, ran in its own pass above.)
 
             // --- 2) update available ----------------------------------------
             var latest = releases.LatestVersion;
@@ -288,6 +303,37 @@ public class InstanceMonitorService : BackgroundService
         {
             var (ok, error) = await mail.SendAsync(to, subject, body);
             if (!ok) _log.LogWarning("Notification '{Subject}' could not be sent: {Error}", subject, error);
+        }
+    }
+
+    /// <summary>
+    /// Puts the CURRENT heartbeat time, restart grace and offline flag of every instance onto the tracked entities the
+    /// tick loaded at its start — as their original values too, so the tick's own save never writes them back (a
+    /// heartbeat landing in between must win). Everything else on the entities, including what the reclassification
+    /// changed, is left as it is. A row that vanished meanwhile keeps what it had.
+    /// </summary>
+    public static async Task RefreshLivenessAsync(AppDbContext db, IReadOnlyCollection<Instance> instances, CancellationToken ct)
+    {
+        if (instances.Count == 0) return;
+        var ids = instances.Select(i => i.Id).ToList();
+        var fresh = await db.Instances.AsNoTracking()
+            .Where(i => ids.Contains(i.Id))
+            .Select(i => new { i.Id, i.LastHeartbeatUtc, i.RestartExpectedUntil, i.OfflineNotified })
+            .ToDictionaryAsync(i => i.Id, ct);
+
+        foreach (var instance in instances)
+        {
+            if (!fresh.TryGetValue(instance.Id, out var now)) continue;
+            var entry = db.Entry(instance);
+            entry.Property(i => i.LastHeartbeatUtc).CurrentValue = now.LastHeartbeatUtc;
+            entry.Property(i => i.LastHeartbeatUtc).OriginalValue = now.LastHeartbeatUtc;
+            entry.Property(i => i.RestartExpectedUntil).CurrentValue = now.RestartExpectedUntil;
+            entry.Property(i => i.RestartExpectedUntil).OriginalValue = now.RestartExpectedUntil;
+            entry.Property(i => i.OfflineNotified).CurrentValue = now.OfflineNotified;
+            entry.Property(i => i.OfflineNotified).OriginalValue = now.OfflineNotified;
+            entry.Property(i => i.LastHeartbeatUtc).IsModified = false;
+            entry.Property(i => i.RestartExpectedUntil).IsModified = false;
+            entry.Property(i => i.OfflineNotified).IsModified = false;
         }
     }
 

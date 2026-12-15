@@ -833,6 +833,14 @@ login same-site; it is not used by this flow.
   OWN start (`InstanceService.StartedUtc`) every site that beat in the 15 min before gets one window. Meanwhile `IsOnline` is true and the
   badge says "startet neu" (`IsRestarting`). Before, every update reported the whole fleet offline: 41 containers recreated one after
   another start slower than the 150 s window. Tests: `InstanceRestartGraceTests`.
+  **The offline check reads the heartbeat times AGAIN** (`InstanceMonitorService.RefreshLivenessAsync`, right before its own pass, which runs
+  before the auto-updates): the tick loads its list first and then talks to Docker (reclassification, disks), which on a busy host took
+  minutes — and judged by that old reading, cloud2 mailed half its fleet offline every eight minutes while every site beat (14.12.2026).
+  The refresh sets the values as ORIGINAL values too, so the tick's save never writes an older beat back. Tests: `InstanceMonitorLivenessTests`.
+  **Classification on the beat and in the watchdog shares ONE container listing** (`InstanceService.ClassifyListingMaxAge`, 20 s, one request
+  in flight; "not found" is re-asked live, so a recreated container is never missed): one `docker ps -a` per beat kept dockerd at several
+  cores with 40+ sites. A listing that FAILS (`DockerHostService.LookupContainerAsync` → `Answered` false) leaves the classification as it
+  was — read as "not here" it made a cloud-run site remote and dropped its `CloudManaged`. Pages and actions still ask live.
 - **Who is told is the notification MATRIX** (`Services/NotificationService.cs`, page *Benachrichtigungen*,
   `/api/v1/notifications`, MCP `get_/set_notifications`; stored as `CloudSetting notify.matrix`): rows =
   `g:admins`, `g:operators`, `u:<id>`, `e:<address>`; columns = `NotifyEvents` (offline, update, updateFailed,

@@ -324,7 +324,7 @@ public class InstanceService
         await RecordContentOpReportsAsync(instance, beat, ct);
         await RecordInstanceLogsAsync(instance, beat, ct);
         await RecordStatsAsync(instance, beat, ct);
-        await ClassifyAsync(instance, ct);
+        await ClassifyAsync(instance, ClassifyListingMaxAge, ct);
 
         if (firstEver)
             Log(instance, InstanceEventKind.Connected, $"Instanz verbunden ({instance.Version ?? "?"}).");
@@ -703,23 +703,37 @@ public class InstanceService
     /// heartbeat on purpose: a site that moves to another host must fall back to remote instead of
     /// leaving the cloud pointing at a container that is now something else entirely.
     /// </summary>
-    public async Task ClassifyAsync(Instance instance, CancellationToken ct = default)
+    public async Task ClassifyAsync(Instance instance, CancellationToken ct = default) =>
+        await ClassifyAsync(instance, TimeSpan.Zero, ct);
+
+    /// <summary>How old a container listing the heartbeat and the watchdog may classify from — see
+    /// <see cref="DockerHostService.FindContainerAsync(string?, TimeSpan, CancellationToken)"/>. Pages and actions ask live.</summary>
+    public static readonly TimeSpan ClassifyListingMaxAge = TimeSpan.FromSeconds(20);
+
+    /// <param name="listingMaxAge">Zero = ask the daemon now. The heartbeat and the watchdog pass
+    /// <see cref="ClassifyListingMaxAge"/> and share one listing.</param>
+    public async Task ClassifyAsync(Instance instance, TimeSpan listingMaxAge, CancellationToken ct = default)
     {
         var before = instance.Hosting;
 
-        var container = await _docker.FindContainerAsync(instance.ContainerId, ct);
+        var (answered, container) = await _docker.LookupContainerAsync(instance.ContainerId, listingMaxAge, ct);
         var onNode = container is null ? await FindOnNodeAsync(instance.ContainerId, ct) : null;
 
         // Fallback: the reported id matches nothing, but the host name is Docker's SHORT container id. Older
         // instances read the first 64-hex from mountinfo, which under nested Docker (dind, some LXC/VM setups)
         // is an OUTER volume id — the site then looked unmanageable although its container was right there.
         var shortId = instance.HostName?.Trim().ToLowerInvariant();
-        if (container is null && onNode is null && shortId is { Length: 12 } && shortId.All(Uri.IsHexDigit)
+        if (answered && container is null && onNode is null && shortId is { Length: 12 } && shortId.All(Uri.IsHexDigit)
             && !string.Equals(shortId, instance.ContainerId, StringComparison.OrdinalIgnoreCase))
         {
-            container = await _docker.FindContainerAsync(shortId, ct);
+            (answered, container) = await _docker.LookupContainerAsync(shortId, listingMaxAge, ct);
             onNode = container is null ? await FindOnNodeAsync(shortId, ct) : null;
         }
+
+        // Our daemon could not be asked and no node has it either: that says nothing about where the site runs.
+        // Keep the last classification — "not found" would make a site this cloud runs remote and drop its
+        // CloudManaged licence for as long as the daemon is slow.
+        if (!answered && container is null && onNode is null) return;
 
         // What the cloud acts on from here is the id the DAEMON confirmed — not a guess the instance made.
         if (container is not null) instance.ContainerId = container.Id;

@@ -111,27 +111,81 @@ public class DockerHostService : IDisposable
     /// its own id from the cgroup/hostname and may only know the short 12-character form.
     /// Returns null when the container is not on this daemon → the instance is remote.
     /// </summary>
-    public async Task<ContainerInfo?> FindContainerAsync(string? containerId, CancellationToken ct = default)
+    public Task<ContainerInfo?> FindContainerAsync(string? containerId, CancellationToken ct = default) =>
+        FindContainerAsync(containerId, TimeSpan.Zero, ct);
+
+    /// <summary>
+    /// Like <see cref="FindContainerAsync(string?, CancellationToken)"/>, but content with a container listing that is
+    /// up to <paramref name="maxAge"/> old. For the classification that runs on EVERY heartbeat and in the watchdog:
+    /// 40+ sites beating once a minute each listed every container of the daemon (`docker ps -a`) — once per beat.
+    /// On a busy host that kept dockerd at several cores and made each beat wait seconds for the daemon, which is
+    /// how the watchdog came to report the whole fleet offline (cloud2, 14.12.2026). The beats now share ONE listing
+    /// (and one request in flight). Pages and actions keep asking live (the overload without an age).
+    /// </summary>
+    public async Task<ContainerInfo?> FindContainerAsync(string? containerId, TimeSpan maxAge, CancellationToken ct = default) =>
+        (await LookupContainerAsync(containerId, maxAge, ct)).Container;
+
+    /// <summary>
+    /// The lookup with its verdict: <c>Answered</c> false = the daemon could not be asked (timeout, error), which is
+    /// NOT the same as "no such container here". <see cref="InstanceService.ClassifyAsync"/> needs the difference: read
+    /// as "not here", one slow listing turned a site this cloud runs into a REMOTE one and dropped its
+    /// <c>CloudManaged</c> licence until the next beat. No Docker configured is an answer (nothing is local then).
+    /// </summary>
+    public async Task<(bool Answered, ContainerInfo? Container)> LookupContainerAsync(string? containerId, TimeSpan maxAge, CancellationToken ct = default)
     {
         var client = Client;
-        if (client is null || string.IsNullOrWhiteSpace(containerId)) return null;
+        if (client is null || string.IsNullOrWhiteSpace(containerId)) return (true, null);
 
         var id = containerId.Trim().ToLowerInvariant();
-        if (id.Length < 12) return null; // too short to identify anything safely
+        if (id.Length < 12) return (true, null); // too short to identify anything safely
 
         try
         {
-            var list = await client.Containers.ListContainersAsync(
-                new ContainersListParameters { All = true }, ct);
-
+            var list = await ListAllAsync(client, maxAge).WaitAsync(ct);
             var match = list.FirstOrDefault(c => IdMatches(c.ID, id));
-            return match is null ? null : ToInfo(match);
+
+            // Not in a SHARED listing: it may simply be younger than it (a container recreated by an update, a site just
+            // provisioned). "Not here" is only believed from a fresh listing — the common case, a known container, stays cheap.
+            if (match is null && maxAge > TimeSpan.Zero)
+                match = (await ListAllAsync(client, TimeSpan.Zero).WaitAsync(ct)).FirstOrDefault(c => IdMatches(c.ID, id));
+
+            return (true, match is null ? null : ToInfo(match));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _log.LogWarning(ex, "Listing containers failed");
-            return null;
+            return (false, null);
         }
+    }
+
+    /// <summary>How long one shared listing may take before it counts as failed — the request is shared, so it cannot
+    /// use one caller's token, and a daemon that never answers must not pin every heartbeat behind it.</summary>
+    private static readonly TimeSpan ListingTimeout = TimeSpan.FromSeconds(30);
+
+    private readonly object _listingGate = new();
+    private Task<IList<ContainerListResponse>>? _listing;
+    private DateTime _listingStartedUtc;
+
+    /// <summary>All containers (`docker ps -a`). <paramref name="maxAge"/> zero = ask the daemon now; otherwise a listing
+    /// STARTED within that age is reused — also one still in flight, so a burst of beats waits for one request instead
+    /// of sending one each. A failed listing is never reused. Every fresh listing replaces the shared one.</summary>
+    private Task<IList<ContainerListResponse>> ListAllAsync(DockerClient client, TimeSpan maxAge)
+    {
+        lock (_listingGate)
+        {
+            if (maxAge > TimeSpan.Zero && _listing is { IsFaulted: false, IsCanceled: false } shared
+                && DateTime.UtcNow - _listingStartedUtc <= maxAge)
+                return shared;
+
+            _listingStartedUtc = DateTime.UtcNow;
+            return _listing = ListWithTimeoutAsync(client);
+        }
+    }
+
+    private static async Task<IList<ContainerListResponse>> ListWithTimeoutAsync(DockerClient client)
+    {
+        using var cts = new CancellationTokenSource(ListingTimeout);
+        return await client.Containers.ListContainersAsync(new ContainersListParameters { All = true }, cts.Token);
     }
 
     /// <summary>Prefix match in both directions — an instance may only know the short 12-character id.</summary>

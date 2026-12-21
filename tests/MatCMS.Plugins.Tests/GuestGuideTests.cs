@@ -608,6 +608,7 @@ public class GuestGuideStringsTests
         foreach (var v in GuideChoices.WhatsappModes) used.Add("guestguide.wa." + v);
         foreach (var v in GuideChoices.EmergencyModes) used.Add("guestguide.sos." + v);
         foreach (var v in GuideChoices.Steps) { used.Add("guestguide.steps." + v + ".from"); used.Add("guestguide.guest.step." + (v == "time" ? "arrivalTime" : v)); }
+        used.Remove(GuideNotify.ArrivalTemplate);                                                   // 0.7: the key of a mail template, not a text
         var missing = used.Where(k => !known.Contains(k)).ToList();
         Assert.True(missing.Count == 0, "without text: " + string.Join(", ", missing));
 

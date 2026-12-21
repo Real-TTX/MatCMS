@@ -364,6 +364,10 @@ members (`AddAdminMenu`, `AddBlock`, …) stay for the plugins already written a
   hidden = not posted = the stored value stays), guest links by status tabs with "opened" stamps (`opened_first/last`, never for an admin or the preview),
   a one-time form value against double links on reload (`once`), an admin-only preview `/guide/g/vorschau` (no token), a booking's name kept once the
   host changed it (`name_set`), translations text by text (optional AI suggestions that never see access texts or key handover).
+  0.7 (docs §21, wishes of Villa Šogi): setting `notifyEmail` + mail template `guestguide.arrival.host` (the host is mailed when a guest tells or changes
+  the arrival time; empty = no mail, never the booking plugin's address by default); the door code (`access`) stands in the onboarding step "Vor Ort"
+  next to the Wi-Fi (the key handover shows it only while that step is off); a visitor of a personal link gets cookie `mine` (the unit's slug, no
+  secret) and is offered no "Andere Unterkunft wählen" (`GuidePublic.BoundTo`: card key, guest cookie or `mine`); rule icons umbrella, wind, warning.
 - **The media library for plugins** (API 2.3, `IPluginSite.ReadMediaAsync/FindMediaAsync/AddMediaAsync`, implemented in `PluginSiteFacade`): read a stored
   `/uploads/{name}` file, find a byte-identical one, add one. ONE set of upload rules (`Services/MediaUpload.cs`: types, sizes, SafeSvg, random name, row,
   warmed thumbs) for the admin's `/admin/api/upload` and plugins — a plugin can never bring what an upload could not. `AddMediaAsync` reuses an identical

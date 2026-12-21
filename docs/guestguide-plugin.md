@@ -469,3 +469,15 @@ Website „Leere Felder mit KI vorschlagen“ (füllt nur vor, speichert nichts,
 
 **Unverändert:** keine Spalte, Tabelle, Operation oder Einstellung umbenannt; neue Spalten sind optional (`once`, `opened_first`, `opened_last`,
 `name_set`), alte Adressen des Backoffice antworten weiter.
+
+## 21. 0.7 — Wünsche aus dem Betrieb (21.12.2026)
+
+Auslöser: Andrea (Villa Šogi) per WhatsApp mit Screenshots eines Gästelinks, Matthias: „Mach es heute oder morgen“.
+
+| Wunsch | Umsetzung |
+| --- | --- |
+| „Ist es möglich, dass eine Nachricht an E-Mail generiert wird, sobald der Gast was eingegeben hat? … ohne separat in die App reinzuschauen“ (WhatsApp: nein) | Einstellung **`notifyEmail`** („E-Mail bei Angaben eines Gastes“, Gruppe QR-Karten & Gästelinks; mehrere Adressen mit Komma) und Mailvorlage **`guestguide.arrival.host`** (Name, Unterkunft, Anreise/Abreise, Uhrzeit, „Vorher: …“ bei einer Änderung, Link zum Gästelink im Backoffice). Geht nur, wenn sich die Uhrzeit wirklich ändert; eine Mail, die nicht rausgeht, wird geloggt und ändert nichts an der Antwort des Gastes. Leer = keine Mail — **nicht** still die Adresse des Buchungs-Plugins (Regel aus §19). Deutsch wie die Gastgeber-Mails des Buchungs-Plugins. |
+| „Hier den Türcode hinzu“ (Schritt „Vor Ort“, wo nur das WLAN stand) | Der Zugang (`access`, geheim, ab dem Vortag) steht unter „Vor Ort“ direkt nach dem WLAN. Die Schlüsselübergabe zeigt ihren Text (`ob_keys`) und den Code nur noch, wenn „Vor Ort“ ausgeschaltet ist — die Seite nennt ihn nie zweimal. |
+| „Ist das so gewollt?“ (oben „Andere Unterkunft wählen“, Gast kam über seinen Link) | Wer den persönlichen Link öffnet, bekommt das Cookie **`mine`** (Slug der Unterkunft, kein Geheimnis, bis zum Abreisetag) und `last`; `GuidePublic.BoundTo` (Kartenschlüssel, Gast-Cookie oder `mine`) blendet „Andere Unterkunft wählen“ aus, `/guide` führt zur eigenen Unterkunft. Das Backoffice sieht den Wechsel immer. |
+| „Wichtige Hinweise“ (Gasgrill NADA/MIR, Sonnenschirm MIR, Markise LJUBAV) — „wo einbauen?“ | Inhalt, kein Code: Einträge im Abschnitt **Hausregeln**, je mit „Gilt für“ die genannten Unterkünfte, in de/en/hr/sk. Neue Symbole in der Auswahl: Sonnenschirm (`ti-umbrella`), Wind/Markise (`ti-wind`), Wichtiger Hinweis (`ti-alert-triangle`). |
+| „Hier bitte möglichst Familie xxx“ | Der Name ist seit 0.6 frei — der Link „Ovcarik“ war von Hand angelegt und heißt jetzt „Familie Ovcarik“. Kein Code. |

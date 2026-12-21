@@ -71,6 +71,14 @@ public static partial class GuideStrings
         ("guestguide.lang.complete", "Vollständig", "Complete"),
         ("guestguide.lang.textsMissing", "Noch {0} offen", "{0} still open"),
         ("guestguide.lang.siteLanguagesHint", "Weitere Sprachen fügen Sie in den Einstellungen der Website hinzu.", "Further languages are added in the website's settings."),
-        ("guestguide.lang.siteLanguages", "Sprachen der Website", "Website languages")
+        ("guestguide.lang.siteLanguages", "Sprachen der Website", "Website languages"),
+
+        // 0.7: mail to the host when a guest tells the arrival time; the further rule icons
+        ("guestguide.set.notify", "E-Mail bei Angaben eines Gastes", "E-mail when a guest tells something"),
+        ("guestguide.set.notifyHelp", "Teilt ein Gast im persönlichen Link seine Ankunftszeit mit oder ändert sie, geht sofort eine E-Mail an diese Adresse (mehrere mit Komma trennen). Den Text ändern Sie unter Mailvorlagen. Leer = keine E-Mail.",
+            "When a guest tells or changes the arrival time in the personal link, an e-mail goes to this address at once (separate several with commas). Change the text under mail templates. Empty = no e-mail."),
+        ("guestguide.icon.warning", "Wichtiger Hinweis", "Important notice"),
+        ("guestguide.icon.umbrella", "Sonnenschirm", "Parasol"),
+        ("guestguide.icon.wind", "Wind / Markise", "Wind / awning")
     ];
 }

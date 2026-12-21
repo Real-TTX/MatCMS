@@ -13,16 +13,19 @@ public static partial class GuideOps
     public static readonly PluginOperationSpec GuestList = new("guest.list",
         "Alle persönlichen Gästelinks: id, name (so wird der Gast begrüßt, z. B. „Anna“ oder „Familie Muster“; first_name = derselbe Wert unter altem Namen), unit (slug und name), arrival, departure (JJJJ-MM-TT), locale (Sprache des Gastes), arrival_time " +
         "(vom Gast mitgeteilte Ankunftszeit, leer = noch nicht), source (booking = aus einer Direktbuchung, leer = von Hand), state (coming|here|left|ended|revoked), " +
-        "opened_first und opened_last (wann der Gast den Link zuerst und zuletzt geöffnet hat, UTC; leer = noch nie).",
+        "opened_first und opened_last (wann der Gast den Link zuerst und zuletzt geöffnet hat, UTC; leer = noch nie), access, wifi_name, wifi_pass (eigener Türcode/Zugang " +
+        "und eigenes WLAN dieses Gastes; leer = die Angaben der Unterkunft).",
         "{}", Writes: false, PersonalData: true);
     public static readonly PluginOperationSpec GuestRead = new("guest.read", "Ein Gästelink (id) mit allen Angaben (wie guest.list). Der Link selbst ist nicht lesbar – nur sein Fingerabdruck ist gespeichert.",
         """{"id":3}""", Writes: false, PersonalData: true);
     public static readonly PluginOperationSpec GuestCreate = new("guest.create",
         "Legt einen persönlichen Gästelink an (für Gäste eines Portals wie Booking.com oder Airbnb): name (Pflicht: so wird der Gast begrüßt, z. B. „Anna“ oder „Familie Muster“, höchstens 60 Zeichen; first_name wird ebenso verstanden), unit (id oder slug der Unterkunft), " +
-        "arrival und departure (JJJJ-MM-TT), locale (Sprache des Gastes, ohne = Standardsprache). Die Antwort enthält url – den Link gibt es NUR in dieser Antwort.",
+        "arrival und departure (JJJJ-MM-TT), locale (Sprache des Gastes, ohne = Standardsprache), optional access, wifi_name, wifi_pass (eigener Türcode/Zugang und eigenes WLAN " +
+        "für diesen Aufenthalt; sie gehen den Angaben der Unterkunft vor und zeigen sich nur ab dem Tag vor der Anreise). Die Antwort enthält url – den Link gibt es NUR in dieser Antwort.",
         """{"name":"Familie Muster","unit":"mir","arrival":"2027-07-03","departure":"2027-07-10","locale":"en"}""", PersonalData: true);
     public static readonly PluginOperationSpec GuestUpdate = new("guest.update",
-        "Ändert einen Gästelink (id): name (oder first_name), unit, arrival, departure, locale – nur die genannten. Der Link bleibt derselbe. Ein hier gesetzter Name " +
+        "Ändert einen Gästelink (id): name (oder first_name), unit, arrival, departure, locale, access, wifi_name, wifi_pass (\"\" = wieder die der Unterkunft) – nur die genannten. " +
+        "Der Link bleibt derselbe. Ein hier gesetzter Name " +
         "bleibt auch bei einer Direktbuchung (deren nächste Mail überschreibt ihn nicht).", """{"id":3,"departure":"2027-07-11"}""", PersonalData: true);
     public static readonly PluginOperationSpec GuestRevoke = new("guest.revoke",
         "Sperrt einen Gästelink (id): er öffnet nicht mehr (Rückgängig gibt ihn wieder frei). Einen neuen Link erzeugt das Backoffice.", """{"id":3}""", PersonalData: true);
@@ -51,7 +54,8 @@ public static partial class GuideOps
         ["unit"] = units.GetValueOrDefault(g.UnitId) is { } u ? new JsonObject { ["id"] = u.Id, ["slug"] = u.Slug, ["name"] = u.Name } : null,
         ["arrival"] = GuideGuests.DayText(g.Arrival), ["departure"] = GuideGuests.DayText(g.Departure), ["locale"] = g.Locale, ["arrival_time"] = g.ArrivalTime,
         ["source"] = g.FromBooking ? "booking" : "", ["state"] = StateOf(g, today, days), ["valid_until"] = GuideGuests.DayText(GuideGuests.Plus(g.Departure, days)),
-        ["opened_first"] = Moment(g.OpenedFirst), ["opened_last"] = Moment(g.OpenedLast)
+        ["opened_first"] = Moment(g.OpenedFirst), ["opened_last"] = Moment(g.OpenedLast),
+        ["access"] = g.Access, ["wifi_name"] = g.WifiName, ["wifi_pass"] = g.WifiPass
     };
 
     private static string Moment(DateTime? utc) =>
@@ -64,7 +68,7 @@ public static partial class GuideOps
     private static async Task<(Dictionary<string, string> Values, string? Problem)> GuestValuesAsync(IPluginContext ctx, JsonObject a, CancellationToken ct)
     {
         var values = new Dictionary<string, string>();
-        foreach (var f in new[] { "first_name", "arrival", "departure", "locale" })
+        foreach (var f in new[] { "first_name", "arrival", "departure", "locale" }.Concat(GuideGuests.SecretFields))
             if (a.ContainsKey(f)) values[f] = Str(a, f);
         if (a.ContainsKey("name")) values["first_name"] = Str(a, "name");   // the newer word wins when both are sent
         if (a.ContainsKey("unit") || a.ContainsKey("unit_id"))
@@ -109,7 +113,7 @@ public static partial class GuideOps
     private static JsonObject GuestState(GuestLink g) => new()
     {
         ["id"] = g.Id, ["first_name"] = g.Name, ["unit_id"] = I(g.UnitId), ["arrival"] = GuideGuests.DayText(g.Arrival), ["departure"] = GuideGuests.DayText(g.Departure),
-        ["locale"] = g.Locale, ["revoked"] = g.Revoked, ["name_set"] = g.NameSet
+        ["locale"] = g.Locale, ["revoked"] = g.Revoked, ["name_set"] = g.NameSet, ["access"] = g.Access, ["wifi_name"] = g.WifiName, ["wifi_pass"] = g.WifiPass
     };
 
     private static async Task<JsonObject> GuestUpdateAsync(IPluginContext ctx, JsonObject a, CancellationToken ct)
@@ -143,7 +147,7 @@ public static partial class GuideOps
     {
         if (await GuideGuests.GetAsync(ctx.Data, Long(a, "id"), ct) is not { } g) return Failed("Diesen Gästelink gibt es nicht mehr.");
         var values = new Dictionary<string, string>();
-        foreach (var f in new[] { "first_name", "unit_id", "arrival", "departure", "locale" }) if (a.ContainsKey(f)) values[f] = Str(a, f);
+        foreach (var f in new[] { "first_name", "unit_id", "arrival", "departure", "locale" }.Concat(GuideGuests.SecretFields)) if (a.ContainsKey(f)) values[f] = Str(a, f);
         // whose name it was goes back too (an undo journalled before 0.6 has none: then the restored name counts as the host's)
         bool? nameSet = a["name_set"] is JsonValue n && n.TryGetValue<bool>(out var ns) ? ns : null;
         var saved = await GuideGuests.SaveAsync(ctx, g.Id, values, ct, nameSet: nameSet);

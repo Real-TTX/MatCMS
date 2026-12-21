@@ -481,3 +481,20 @@ Auslöser: Andrea (Villa Šogi) per WhatsApp mit Screenshots eines Gästelinks, 
 | „Ist das so gewollt?“ (oben „Andere Unterkunft wählen“, Gast kam über seinen Link) | Wer den persönlichen Link öffnet, bekommt das Cookie **`mine`** (Slug der Unterkunft, kein Geheimnis, bis zum Abreisetag) und `last`; `GuidePublic.BoundTo` (Kartenschlüssel, Gast-Cookie oder `mine`) blendet „Andere Unterkunft wählen“ aus, `/guide` führt zur eigenen Unterkunft. Das Backoffice sieht den Wechsel immer. |
 | „Wichtige Hinweise“ (Gasgrill NADA/MIR, Sonnenschirm MIR, Markise LJUBAV) — „wo einbauen?“ | Inhalt, kein Code: Einträge im Abschnitt **Hausregeln**, je mit „Gilt für“ die genannten Unterkünfte, in de/en/hr/sk. Neue Symbole in der Auswahl: Sonnenschirm (`ti-umbrella`), Wind/Markise (`ti-wind`), Wichtiger Hinweis (`ti-alert-triangle`). |
 | „Hier bitte möglichst Familie xxx“ | Der Name ist seit 0.6 frei — der Link „Ovcarik“ war von Hand angelegt und heißt jetzt „Familie Ovcarik“. Kein Code. |
+
+## 22. 0.8 — Eigener Zugang pro Gästelink (21.12.2026)
+
+Wunsch von Matthias: „Ich möchte die Möglichkeit haben, beim personalisierten Zugang auch einen Türcode zu hinterlegen usw.“ — ein Türcode, der nur für
+einen Aufenthalt gilt (ein Code pro Gast), und gegebenenfalls ein eigenes WLAN.
+
+- Ein Gästelink hat drei weitere Felder: **`access`** (Türcode, Schlüsselbox, wie der Gast hineinkommt), **`wifi_name`**, **`wifi_pass`** (Tabelle
+  `guests`, leer = nichts Eigenes). Backoffice: „Eigener Zugang für diesen Gast“ im Formular des Links (auch bei einer Direktbuchung — das sind
+  Angaben des Gastgebers, nicht der Buchung), die leeren Felder zeigen als Platzhalter, was die Unterkunft hat. Die Liste sagt nur „Eigener Zugang“,
+  nie den Code.
+- **Feld für Feld** (`GuideGuests.ForGuest`): ein ausgefülltes Feld des Links ersetzt das der Unterkunft, ein leeres lässt es stehen — nur für die
+  Unterkunft des Links. `GuideView.LoadAsync(ctx, ct, link)` legt es über die Unterkünfte der Seite: die Seite des Links (`link`) und — über das
+  Gast-Cookie, also nur im Fenster — Unterkunfts- und Abschnittsseiten. Wer sonst die Unterkunft öffnet (Karte, „offen“), sieht die der Unterkunft.
+- **Nur im Fenster** (Vortag der Anreise bis Abreisetag), auch wo die Unterkunft ihre Angaben allen zeigt (`secret_mode` = open) oder der Besucher
+  den Kartenschlüssel hat: hat der Link eigene Angaben, ist die Seite des Links vor dem Fenster gesperrt (`unlocked` nur mit `open`).
+- Operationen: `guest.create`/`guest.update` nehmen `access`, `wifi_name`, `wifi_pass` (`""` = wieder die der Unterkunft), `guest.list`/`read`
+  nennen sie — alle `PersonalData`; Rückgängig stellt sie wieder her. Die Karten-PDFs der Unterkunft bleiben, wie sie sind (sie gehören keinem Gast).

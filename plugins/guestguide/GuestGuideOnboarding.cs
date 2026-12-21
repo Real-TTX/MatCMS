@@ -21,7 +21,7 @@ public static partial class GuidePublic
         if (token == GuideGuests.PreviewToken && ctx.User.IsAdmin) return await PreviewAsync(ctx, ct);
         var (g, problem) = await GuestOfAsync(ctx, token, ct);
         if (g is null) return problem!;
-        var view = await GuideView.LoadAsync(ctx, ct);
+        var view = await GuideView.LoadAsync(ctx, ct, g);
         if (!view.Languages.Contains(ctx.Locale)) return PluginResult.Redirect(GuideGuests.LocalPath(ctx, token, GuideView.DefaultLocale(ctx))).WithHeader("Referrer-Policy", "no-referrer");
         var unit = view.Units.FirstOrDefault(u => u.Id == g.UnitId);
         if (unit is null) return Gone(ctx);                                                   // the unit was switched off
@@ -44,7 +44,9 @@ public static partial class GuidePublic
         // the host's list shows whether the guest opened the link — a look of the host (signed in to the back office) is not the guest's
         if (!ctx.User.IsAdmin && GuideGuests.ByPerson(ctx.Request)) await GuideGuests.MarkOpenedAsync(ctx.Data, g, ct);
         var open = GuideGuests.SecretsOpen(g, today);
-        var page = await DrawGuestAsync(ctx, view, unit, g, today, self, GuideGuests.Segment + "/" + token, GuideAccess.Unlocked(ctx, unit, open ? g : null), null, ct);
+        // 0.8: a door code of the guest's own is this stay's — it shows only in the window, even where the unit's would show to everybody (open, card)
+        var unlocked = (open || !g.HasOwnSecrets || ctx.User.IsAdmin) && GuideAccess.Unlocked(ctx, unit, open ? g : null);
+        var page = await DrawGuestAsync(ctx, view, unit, g, today, self, GuideGuests.Segment + "/" + token, unlocked, null, ct);
         // in the window the whole guide knows the guest (Wi-Fi on the unit's page too) — up to the end of the day of departure, never longer
         if (open) page = page.WithCookie(GuideGuests.Cookie, token, TimeSpan.FromDays(Math.Clamp(g.Departure.DayNumber - today.DayNumber + 1, 1, 30)));
         // 0.7: the guest has a unit of their own — the guide's pages open it and offer no "choose another unit" (Andrea: "ist das so gewollt?"). Only the

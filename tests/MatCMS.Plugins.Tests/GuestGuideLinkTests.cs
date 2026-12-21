@@ -412,6 +412,93 @@ public class GuestGuideLinkTests : IClassFixture<GuestGuideApp>
         var home = await guest.GetAsync("/guide");                                                   // /guide leads the guest to their unit
         Assert.Equal("/guide/" + slug, home.Headers.Location?.ToString());
     }
+
+    // ---- 0.8: a door code and Wi-Fi of the guest's own ----------------------------------------------------------------
+
+    [Fact]
+    public void A_guests_own_secrets_stand_in_for_the_units_field_by_field()
+    {
+        var unit = new Unit(7, "mir", "Mir", "", "", "Netz-Mir", "Haus2027", "Code 1111", "", "", "", "", "key", "", true, "", 0, true);
+        var g = new GuestLink(1, "Anna", 7, new DateOnly(2027, 7, 3), new DateOnly(2027, 7, 10), "de", "", "", "", false, null, false);
+        Assert.Same(unit, GuideGuests.ForGuest(unit, g));                                            // nothing of their own: the unit as it is
+        Assert.Same(unit, GuideGuests.ForGuest(unit, null));
+        var own = GuideGuests.ForGuest(unit, g with { Access = "Code 4711" });
+        Assert.Equal(("Code 4711", "Netz-Mir", "Haus2027"), (own.Access, own.WifiName, own.WifiPass));   // only the filled-in field changes
+        var wifi = GuideGuests.ForGuest(unit, g with { WifiPass = "Gast-Anna" });
+        Assert.Equal(("Code 1111", "Gast-Anna"), (wifi.Access, wifi.WifiPass));
+        Assert.Same(unit, GuideGuests.ForGuest(unit, g with { UnitId = 8, Access = "Code 4711" }));   // another unit's guest changes nothing here
+    }
+
+    [Fact]
+    public async Task A_links_own_door_code_shows_in_place_of_the_units_and_only_in_the_window()
+    {
+        var unit = await UnitAsync("Nada", "Haus2027!", "Türcode 1111");
+        var slug = _f.Db(db => db.Database.SqlQueryRaw<string>("SELECT slug AS Value FROM p_guestguide_units WHERE id = {0}", unit).AsEnumerable().Single());
+
+        // the window is open (arrival tomorrow): the guest's own code and password, not the unit's — on the link's page and on the unit's pages
+        var (id, token, _) = await LinkAsync(unit, "Familie Horvat", 1, 4);
+        var saved = await _f.PostAsync("/admin/p/guestguide/guests/" + id, new Dictionary<string, string>
+        {
+            ["action"] = "save", ["first_name"] = "Familie Horvat", ["locale"] = "de", ["access"] = "Türcode 4711", ["wifi_name"] = "", ["wifi_pass"] = "Horvat-WLAN"
+        });
+        Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
+        var guest = _f.App.Browser();
+        var page = Decode(await guest.GetStringAsync("/guide/g/" + token));
+        Assert.Contains("Türcode 4711", page);
+        Assert.Contains("Horvat-WLAN", page);
+        Assert.Contains("Netz-Nada", page);                                                          // the empty Wi-Fi name keeps the unit's
+        Assert.DoesNotContain("Türcode 1111", page);
+        Assert.DoesNotContain("Haus2027!", page);
+        // the cookie carries it to the unit's pages: the Wi-Fi on the unit's page, the way in under "Ankommen"
+        var unitPage = Decode(await guest.GetStringAsync("/guide/" + slug));
+        Assert.Contains("Horvat-WLAN", unitPage);
+        Assert.DoesNotContain("Haus2027!", unitPage);
+        var arrival = Decode(await guest.GetStringAsync("/guide/" + slug + "/arrival"));
+        Assert.Contains("Türcode 4711", arrival);
+        Assert.DoesNotContain("Türcode 1111", arrival);
+        foreach (var path in new[] { "/guide/" + slug, "/guide/" + slug + "/arrival" })          // nobody else ever sees the guest's own
+        {
+            var other = Decode(await _f.App.Browser().GetStringAsync(path));
+            Assert.DoesNotContain("Türcode 4711", other);
+            Assert.DoesNotContain("Horvat-WLAN", other);
+        }
+
+        // the list says the link has its own access — never the code itself
+        var list = Decode(await _f.Admin.GetStringAsync("/admin/p/guestguide/guests"));
+        Assert.True(list.Contains("Eigener Zugang") || list.Contains("Own access"), "no hint in the list");
+        Assert.DoesNotContain("Türcode 4711", list);
+
+        // long before the window: nothing of it, even on a unit whose secrets are open to everybody
+        await _f.PostAsync("/admin/p/guestguide/units/" + unit, new Dictionary<string, string>
+        {
+            ["action"] = "save", ["lang"] = "de", ["name"] = "Nada", ["check_in"] = "15:00", ["check_out"] = "10:00", ["wifi_name"] = "Netz-Nada", ["wifi_pass"] = "Haus2027!",
+            ["access"] = "Türcode 1111", ["secret_mode"] = "open", ["wifi_qr"] = "true", ["active"] = "true", ["slug"] = slug
+        });
+        var (later, laterToken, _) = await LinkAsync(unit, "Ben", 20, 4);
+        await _f.OpAsync("guest.update", new JsonObject { ["id"] = later, ["access"] = "Türcode 9090" });
+        var early = Decode(await _f.App.Browser().GetStringAsync("/guide/g/" + laterToken));
+        Assert.DoesNotContain("Türcode 9090", early);
+        Assert.DoesNotContain("Türcode 1111", early);                                                 // the page is locked as a whole until the window
+    }
+
+    [Fact]
+    public async Task The_operations_carry_the_own_access_and_undo_it()
+    {
+        var unit = await UnitAsync("Ruza", "", "Code 1111");
+        var created = await _f.OpAsync("guest.create", new JsonObject
+        {
+            ["name"] = "Familie Kovac", ["unit"] = unit.ToString(CultureInfo.InvariantCulture), ["arrival"] = Day(3), ["departure"] = Day(6), ["access"] = "Code 5555", ["wifi_pass"] = "Kovac!"
+        });
+        Assert.Equal("applied", created["status"]!.GetValue<string>());
+        var id = created["data"]!["id"]!.GetValue<long>();
+        Assert.Equal("Code 5555", created["data"]!["access"]!.GetValue<string>());
+        var change = await _f.OpAsync("guest.update", new JsonObject { ["id"] = id, ["access"] = "" });   // "" = the unit's again
+        var read = await _f.OpAsync("guest.read", new JsonObject { ["id"] = id });
+        Assert.Equal("", read["data"]!["access"]!.GetValue<string>());
+        Assert.Equal("Kovac!", read["data"]!["wifi_pass"]!.GetValue<string>());                       // not named, not changed
+        await _f.UndoAsync(change);
+        Assert.Equal("Code 5555", (await _f.OpAsync("guest.read", new JsonObject { ["id"] = id }))["data"]!["access"]!.GetValue<string>());
+    }
 }
 
 /// <summary>Wrong links count like wrong card keys: after ten in an hour nothing from that address opens, not even a right link (own app — the counter is the plugin's).</summary>

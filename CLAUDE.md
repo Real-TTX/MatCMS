@@ -368,6 +368,9 @@ members (`AddAdminMenu`, `AddBlock`, …) stay for the plugins already written a
   the arrival time; empty = no mail, never the booking plugin's address by default); the door code (`access`) stands in the onboarding step "Vor Ort"
   next to the Wi-Fi (the key handover shows it only while that step is off); a visitor of a personal link gets cookie `mine` (the unit's slug, no
   secret) and is offered no "Andere Unterkunft wählen" (`GuidePublic.BoundTo`: card key, guest cookie or `mine`); rule icons umbrella, wind, warning.
+  0.8 (docs §22): a guest link may carry its OWN `access`/`wifi_name`/`wifi_pass` (a door code per stay); `GuideGuests.ForGuest` lays a filled field over
+  the unit's, field by field, for that unit only — through `GuideView.LoadAsync(ctx, ct, link)` (the link's page) or the guest cookie (window only).
+  With own values the link's page shows secrets only in the window, even for an `open` unit or a card key. Admin list says "Eigener Zugang", never the code.
 - **The media library for plugins** (API 2.3, `IPluginSite.ReadMediaAsync/FindMediaAsync/AddMediaAsync`, implemented in `PluginSiteFacade`): read a stored
   `/uploads/{name}` file, find a byte-identical one, add one. ONE set of upload rules (`Services/MediaUpload.cs`: types, sizes, SafeSvg, random name, row,
   warmed thumbs) for the admin's `/admin/api/upload` and plugins — a plugin can never bring what an upload could not. `AddMediaAsync` reuses an identical

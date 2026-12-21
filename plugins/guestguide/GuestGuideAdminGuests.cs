@@ -61,7 +61,10 @@ public static partial class GuideAdmin
         var rows = shown.Select(g => Ui.RowFor(g.Name + " " + (units.GetValueOrDefault(g.UnitId)?.Name ?? "") + " " + GuideGuests.Shown(g.Arrival, AdminLang),
             // the name is the way to the link; a direct booking's link says where it came from right under it
             g.FromBooking ? Ui.Stack(Ui.Link(g.Name, GuestUrl(g.Id)), Ui.Muted(ctx.T("guestguide.admin.guestFromBooking"))) : Ui.Link(g.Name, GuestUrl(g.Id)),
-            Ui.Text(units.GetValueOrDefault(g.UnitId)?.Name ?? "—") with { Inline = true },
+            // 0.8: a link with a door code of its own says so (never the code itself — a list is read over a shoulder)
+            g.HasOwnSecrets
+                ? Ui.Stack(Ui.Text(units.GetValueOrDefault(g.UnitId)?.Name ?? "—"), Ui.Muted(ctx.T("guestguide.admin.guestOwnSecrets")))
+                : Ui.Text(units.GetValueOrDefault(g.UnitId)?.Name ?? "—") with { Inline = true },
             Ui.Stack(Ui.Text(GuideGuests.Shown(g.Arrival, AdminLang) + " – " + GuideGuests.Shown(g.Departure, AdminLang)), GuestState(ctx, g, today, days)),
             Ui.Stack(OpenedBadge(ctx, g, since),
                 g.ArrivalTime.Length > 0 ? Ui.Muted(ctx.T("guestguide.admin.guestArrivalAt", g.ArrivalTime)) : null),
@@ -138,6 +141,10 @@ public static partial class GuideAdmin
 
     private enum ShareKind { Created, Renewed, Again }
 
+    /// <summary>An empty own field's placeholder: "Wie die Unterkunft: 4711" — or "Wie die Unterkunft (leer)" when the unit has none either.</summary>
+    private static string OwnPlaceholder(IPluginContext ctx, string? unitValue) =>
+        unitValue is { Length: > 0 } v ? ctx.T("guestguide.guest.ownAsUnit", Line(v, 60)) : ctx.T("guestguide.guest.ownAsUnitEmpty");
+
     public static async Task<PluginResult> GuestAsync(IPluginContext ctx, CancellationToken ct)
     {
         var id = Id(ctx);
@@ -155,7 +162,9 @@ public static partial class GuideAdmin
                 case "save":
                 {
                     // a direct booking's link follows its booking (dates and unit come from there): only the name and the language are the host's
-                    var values = Posted(ctx, fromBooking ? new[] { "first_name", "locale" } : new[] { "first_name", "unit_id", "arrival", "departure", "locale" });
+                    // 0.8: the guest's own door code and Wi-Fi are the host's in both cases
+                    var values = Posted(ctx, (fromBooking ? new[] { "first_name", "locale" } : new[] { "first_name", "unit_id", "arrival", "departure", "locale" })
+                        .Concat(GuideGuests.SecretFields).ToArray());
                     if (guest is null)
                     {
                         // the same form sent again (a reload of the answer, the browser's "send again?"): no second link — the one it made gets a fresh token
@@ -211,6 +220,8 @@ public static partial class GuideAdmin
                 (guest is null ? new[] { Ui.Option("", ctx.T("guestguide.admin.guestChooseUnit")) } : Array.Empty<UiOption>()).Concat(units.Select(u => Ui.Option(I(u.Id), u.Name))).ToArray())
                 with { Required = true, Disabled = fromBooking, Help = bookingHelp };
         var nights = guest is null ? 0 : guest.Departure.DayNumber - guest.Arrival.DayNumber;
+        // the unit's own values as the empty fields' placeholder — what the guest gets while nothing is filled in
+        var guestUnit = guest is null ? (units.Count == 1 ? units[0] : null) : units.FirstOrDefault(u => u.Id == guest.UnitId);
         var form = Ui.Form(
             error is null ? null : Ui.Alert(error, UiTone.Error),
             guest is null ? Ui.Hidden("once", V("once", GuideGuests.NewOnce())) : null,
@@ -224,6 +235,14 @@ public static partial class GuideAdmin
                 ? (UiNode)(Ui.Select("locale", ctx.T("guestguide.field.guestLocale"), V("locale", guest?.Locale ?? def), langs.Select(l => Ui.Option(l, GuideLanguages.Name(l))).ToArray())
                     with { Help = guest is null ? ctx.T("guestguide.field.guestLocaleHelp") : ctx.T("guestguide.field.guestLocaleHelpEdit") })
                 : Ui.Hidden("locale", def),
+            // 0.8 (Andrea, Villa Šogi): a door code per stay — what is filled in here stands in for the unit's, empty = the unit's
+            Ui.Heading(ctx.T("guestguide.guest.ownSecrets"), 3),
+            Ui.Muted(ctx.T("guestguide.guest.ownSecretsHelp")),
+            Ui.TextArea("access", ctx.T("guestguide.field.access"), V("access", guest?.Access ?? ""), 2)
+                with { Placeholder = OwnPlaceholder(ctx, guestUnit?.Access), Help = ctx.T("guestguide.guest.ownAccessHelp") },
+            Ui.Grid(200,
+                Ui.Input("wifi_name", ctx.T("guestguide.field.wifiName"), V("wifi_name", guest?.WifiName ?? "")) with { MaxLength = GuideGuests.WifiMax, Placeholder = OwnPlaceholder(ctx, guestUnit?.WifiName) },
+                Ui.Input("wifi_pass", ctx.T("guestguide.field.wifiPass"), V("wifi_pass", guest?.WifiPass ?? "")) with { MaxLength = GuideGuests.WifiMax, Placeholder = OwnPlaceholder(ctx, guestUnit?.WifiPass) }),
             Ui.FormActions(
                 Ui.Submit(guest is null ? ctx.T("guestguide.admin.createGuest") : ctx.T("guestguide.admin.save"), name: "action", value: "save", icon: guest is null ? "ti-link" : null),
                 Ui.Button(ctx.T("guestguide.admin.guestCancel"), Section + "/guests", UiButtonKind.Ghost)),

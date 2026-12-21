@@ -49,6 +49,9 @@ public sealed class GuestGuidePlugin : IPlugin
         b.Settings.Add(new SettingSpec(GuidePrint.GuestUrlKey, "guestguide.set.guestUrl") { Group = GroupCards, Help = "guestguide.set.guestUrlHelp" });
         b.Settings.Add(new SettingSpec(GuidePrint.CardColorKey, "guestguide.set.cardColor", SettingKind.Color) { Default = "#0f766e", Help = "guestguide.set.cardColorHelp" });
         b.Settings.Add(new SettingSpec(GuideGuests.DaysKey, "guestguide.set.linkDays", SettingKind.Number) { Default = "14", Min = 1, Max = 365, Help = "guestguide.set.linkDaysHelp" });
+        // 0.7: the host hears by mail what a guest told through the link (empty = no mail — never "the bookings' address" by silent default)
+        b.Settings.Add(new SettingSpec(GuideNotify.NotifyKey, "guestguide.set.notify") { Help = "guestguide.set.notifyHelp" });
+        b.MailTemplate(GuideNotify.ArrivalSpec);
         GuidePublic.Register(b);
         GuideAdmin.Register(b);
         GuideOps.Register(b);

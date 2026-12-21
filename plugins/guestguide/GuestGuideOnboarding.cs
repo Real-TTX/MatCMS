@@ -34,6 +34,8 @@ public static partial class GuidePublic
             {
                 if (GuideGuests.Time(ctx.Request.F("time")) is not { } time) return PluginResult.Redirect(self + "?t=bad");
                 await GuideGuests.SetArrivalTimeAsync(ctx.Data, g.Id, time, ct);
+                // 0.7: the host hears of it by mail (only when the time changed; a mail that fails is logged, the guest's answer stands)
+                await GuideNotify.ArrivalTimeAsync(ctx, g, unit, g.ArrivalTime, time, ct);
                 return PluginResult.Redirect(self + "?t=ok");
             }
             return PluginResult.Redirect(self);
@@ -45,6 +47,13 @@ public static partial class GuidePublic
         var page = await DrawGuestAsync(ctx, view, unit, g, today, self, GuideGuests.Segment + "/" + token, GuideAccess.Unlocked(ctx, unit, open ? g : null), null, ct);
         // in the window the whole guide knows the guest (Wi-Fi on the unit's page too) — up to the end of the day of departure, never longer
         if (open) page = page.WithCookie(GuideGuests.Cookie, token, TimeSpan.FromDays(Math.Clamp(g.Departure.DayNumber - today.DayNumber + 1, 1, 30)));
+        // 0.7: the guest has a unit of their own — the guide's pages open it and offer no "choose another unit" (Andrea: "ist das so gewollt?"). Only the
+        // unit's address key, never a secret: also before the window, up to the end of the stay
+        if (!ctx.User.IsAdmin && view.Units.Count > 1)
+        {
+            var age = TimeSpan.FromDays(Math.Clamp(g.Departure.DayNumber - today.DayNumber + 1, 1, 400));
+            page = page.WithCookie(GuidePublic.MineCookie, unit.Slug, age).WithCookie(GuidePublic.LastCookie, unit.Slug, age);
+        }
         return page;
     }
 
@@ -216,21 +225,27 @@ public static partial class GuidePublic
             if (sb.Length > 0) built[GuideChoices.StepCheckin] = ("ti-id-badge-2", ctx.T("guestguide.guest.step.checkin"), sb.ToString(), done);
         }
 
-        // 4. the keys: where and when (never secret), the code or key box only in the window
-        if (unit.ObKeys.Trim().Length > 0 || unit.Access.Trim().Length > 0)
+        // the code or key box, only in the window — 0.7: it stands under "on site" next to the Wi-Fi, where a guest at the door looks for it (Andrea, Villa
+        // Šogi: "hier den Türcode hinzu"); the key handover shows it only while "on site" is switched off, so the page never says it twice
+        var accessHtml = unit.Access.Trim().Length == 0 ? "" :
+            "<div class=\"gg-secret-in\"><small><i class=\"ti ti-key\" aria-hidden=\"true\"></i> " + H(ctx.T("guestguide.pub.access")) + "</small>" +
+            (unlocked ? "<div class=\"gg-text\">" + Render(unit.Access) + "</div>" : lockedText) + "</div>";
+        var accessOnSite = wanted.Contains(GuideChoices.StepStay);
+
+        // 4. the keys: where and when (never secret), the code only when "on site" does not show it
+        if (unit.ObKeys.Trim().Length > 0 || accessHtml.Length > 0 && !accessOnSite)
         {
             var sb = new StringBuilder();
             if (unit.ObKeys.Trim().Length > 0) sb.Append("<div class=\"gg-text\">").Append(Render(unit.ObKeys)).Append("</div>");
-            if (unit.Access.Trim().Length > 0)
-                sb.Append("<div class=\"gg-secret-in\"><small>").Append(H(ctx.T("guestguide.pub.access"))).Append("</small>")
-                  .Append(unlocked ? "<div class=\"gg-text\">" + Render(unit.Access) + "</div>" : lockedText).Append("</div>");
+            if (!accessOnSite) sb.Append(accessHtml);
             built[GuideChoices.StepKeys] = ("ti-key", ctx.T("guestguide.guest.step.keys"), sb.ToString(), today > g.Arrival);
         }
 
-        // 5. on site: Wi-Fi, the house rules, and the whole guide below
+        // 5. on site: Wi-Fi and the way in, the house rules, and the whole guide below
         {
             var sb = new StringBuilder();
             if (unit.WifiName.Length > 0 || unit.WifiPass.Length > 0) sb.Append(WifiCard(ctx, unit, unlocked, compact: false, locked: lockedText));
+            sb.Append(accessHtml);
             if (view.Visible(unit).FirstOrDefault(s => s.Kind == SectionKind.Rules) is { } rules)
                 sb.Append("<h3>").Append(H(TitleOf(ctx, rules))).Append("</h3>").Append(SectionContent(ctx, view, rules, unit, unlocked));
             var tiles = view.Visible(unit).Where(s => s.Kind is not (SectionKind.Rules or SectionKind.Closing)).ToList();

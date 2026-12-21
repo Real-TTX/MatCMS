@@ -46,6 +46,14 @@ In der deutschen Oberfläche heißt es „Gästemappe“. Entwurf und Entscheidu
 - **Name des Gastgebers** im Abschnitt Hilfe & Notfall (`host_name`): Schnellleiste „Ihr Kontakt · Andrea“, Knöpfe „Andrea anrufen“, „Nachricht an Andrea“.
 - Der Karten-Link eines Ortes ohne eigenen Link sucht nach **Name + Adresse** (Google öffnet das Lokal selbst, mit Bewertungen).
 
+**Neu in 0.7 — Wünsche aus dem Betrieb** (`docs/guestguide-plugin.md` §21)
+
+- **E-Mail an den Gastgeber**, sobald ein Gast im persönlichen Link seine Ankunftszeit mitteilt oder ändert (Einstellung „E-Mail bei Angaben eines
+  Gastes“, Text unter Mailvorlagen). Leer = keine E-Mail.
+- Der **Türcode** (Zugang) steht im Gästelink unter „Vor Ort“ direkt beim WLAN.
+- Wer mit seinem persönlichen Link kommt, bekommt kein „Andere Unterkunft wählen“ mehr — die Mappe öffnet seine Unterkunft.
+- Hausregeln: weitere Symbole (Sonnenschirm, Wind/Markise, Wichtiger Hinweis).
+
 **Neu in 0.6 — Backoffice rund gemacht** (`docs/guestguide-plugin.md` §20)
 
 - Gästelinks mit „Name“ statt „Vorname“ („Familie Schmoldt“), Reitern nach Status, „geöffnet“, Kopieren-Knöpfen, Vorschau „So sieht es der Gast“.

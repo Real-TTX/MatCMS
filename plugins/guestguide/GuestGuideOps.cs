@@ -547,7 +547,8 @@ public static class GuideIcons
         ("ti-smoking-no", "guestguide.icon.noSmoking"), ("ti-paw-off", "guestguide.icon.noPets"), ("ti-paw", "guestguide.icon.pets"), ("ti-volume-off", "guestguide.icon.quiet"),
         ("ti-confetti-off", "guestguide.icon.noParty"), ("ti-users", "guestguide.icon.visitors"), ("ti-swimming", "guestguide.icon.pool"), ("ti-recycle", "guestguide.icon.waste"),
         ("ti-bulb", "guestguide.icon.energy"), ("ti-air-conditioning", "guestguide.icon.aircon"), ("ti-shoe", "guestguide.icon.shoes"), ("ti-bath", "guestguide.icon.towels"),
-        ("ti-grill", "guestguide.icon.grill"), ("ti-flame-off", "guestguide.icon.noFire"), ("ti-key", "guestguide.icon.key"), ("ti-clock", "guestguide.icon.time"),
+        ("ti-grill", "guestguide.icon.grill"), ("ti-umbrella", "guestguide.icon.umbrella"), ("ti-wind", "guestguide.icon.wind"),
+        ("ti-alert-triangle", "guestguide.icon.warning"), ("ti-flame-off", "guestguide.icon.noFire"), ("ti-key", "guestguide.icon.key"), ("ti-clock", "guestguide.icon.time"),
         ("ti-baby-carriage", "guestguide.icon.children"), ("ti-parking", "guestguide.icon.parking"), ("ti-info-circle", "guestguide.icon.info")
     };
 

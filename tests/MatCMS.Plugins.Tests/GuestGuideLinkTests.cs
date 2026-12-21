@@ -308,6 +308,110 @@ public class GuestGuideLinkTests : IClassFixture<GuestGuideApp>
         Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync(link)).StatusCode);
         Assert.DoesNotContain("Gästemappe öffnen", Decode(await guest.GetStringAsync("/buchung/gast/" + key)));
     }
+
+    // ---- 0.7 ------------------------------------------------------------------------------------------------------------
+
+    private void SetSetting(string key, string? value) => _f.Db(db =>
+    {
+        var row = db.Plugins.Single(p => p.Key == "guestguide");
+        var config = string.IsNullOrWhiteSpace(row.ConfigJson) ? new JsonObject() : JsonNode.Parse(row.ConfigJson) as JsonObject ?? new JsonObject();
+        if (value is null) config.Remove(key); else config[key] = value;
+        row.ConfigJson = config.ToJsonString();
+        return db.SaveChanges();
+    });
+
+    private void SetSite(string key, string? value) => _f.Db(db =>
+    {
+        var row = db.SiteSettings.SingleOrDefault(s => s.Key == key);
+        if (value is null) { if (row is not null) db.SiteSettings.Remove(row); }
+        else if (row is null) db.SiteSettings.Add(new Models.SiteSetting { Key = key, Value = value });
+        else row.Value = value;
+        return db.SaveChanges();
+    });
+
+    [Fact]
+    public void The_notify_setting_takes_only_addresses()
+    {
+        Assert.Equal(new[] { "andrea@example.org", "neno@example.org" }, GuideNotify.Addresses(" andrea@example.org; neno@example.org,andrea@example.org  nonsense @x "));
+        Assert.Empty(GuideNotify.Addresses(""));
+        Assert.Empty(GuideNotify.Addresses(null));
+    }
+
+    [Fact]
+    public async Task Telling_the_arrival_time_mails_the_host_once_per_change()
+    {
+        var unit = await UnitAsync("Nada", "", "");
+        var (_, token, _) = await LinkAsync(unit, "Familie Ovcarik", 4, 4);
+        using var smtp = new MatPlatformSiteTests.FakeSmtp();
+        SetSite(Services.SettingKeys.SmtpHost, "127.0.0.1");
+        SetSite(Services.SettingKeys.SmtpPort, smtp.Port.ToString(CultureInfo.InvariantCulture));
+        SetSite(Services.SettingKeys.SmtpFromEmail, "mappe@example.org");
+        try
+        {
+            var guest = _f.App.Browser();
+            async Task Tell(string time)
+            {
+                var form = await guest.GetStringAsync("/guide/g/" + token);
+                var post = await guest.PostAsync("/guide/g/" + token, new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["__RequestVerificationToken"] = AppFactory.Token(form)!, ["action"] = "arrival", ["time"] = time
+                }));
+                Assert.EndsWith("?t=ok", post.Headers.Location!.ToString());
+            }
+            // no address set: the guest's answer is taken, no mail
+            await Tell("11:00");
+            Assert.Empty(smtp.Messages);
+
+            SetSetting(GuideNotify.NotifyKey, "andrea@example.org");
+            await Tell("11:15");
+            var mail = Assert.Single(smtp.Messages);
+            Assert.Equal(new[] { "andrea@example.org" }, mail.Recipients.Select(r => r.Trim('<', '>')));
+            var text = mail.Data.Replace("=\r\n", "");
+            Assert.Contains("Familie Ovcarik", text);
+            Assert.Contains("11:15", text);
+            Assert.Contains("Vorher: 11:00", text);
+            Assert.Contains("/admin/p/guestguide/guests/", text);
+
+            await Tell("11:15");                                                                     // the same time again: nothing new to tell
+            Assert.Single(smtp.Messages);
+        }
+        finally
+        {
+            SetSetting(GuideNotify.NotifyKey, null);
+            SetSite(Services.SettingKeys.SmtpHost, null);
+            SetSite(Services.SettingKeys.SmtpPort, null);
+            SetSite(Services.SettingKeys.SmtpFromEmail, null);
+        }
+    }
+
+    [Fact]
+    public async Task The_door_code_stands_on_site_next_to_the_wifi_once()
+    {
+        var unit = await UnitAsync("Mir", "Wind2027!", "Türcode 4466");
+        var (_, token, _) = await LinkAsync(unit, "Anna", 1, 4);
+        var page = Decode(await _f.App.Browser().GetStringAsync("/guide/g/" + token));
+        Assert.Single(Regex.Matches(page, "Türcode 4466"));                                         // shown once …
+        var onSite = page.IndexOf("Vor Ort", StringComparison.Ordinal);
+        Assert.True(onSite > 0 && page.IndexOf("Türcode 4466", StringComparison.Ordinal) > onSite);  // … under "on site"
+        Assert.True(page.IndexOf("Türcode 4466", StringComparison.Ordinal) > page.IndexOf("Wind2027!", StringComparison.Ordinal));   // after the Wi-Fi
+        Assert.Contains("Café Mira", page);                                                          // the key handover keeps its place and time
+    }
+
+    [Fact]
+    public async Task A_guest_with_a_link_is_not_offered_another_unit()
+    {
+        var mine = await UnitAsync("Ljubav", "", "");
+        await UnitAsync("Sreca", "", "");
+        var slug = _f.Db(db => db.Database.SqlQueryRaw<string>("SELECT slug AS Value FROM p_guestguide_units WHERE id = {0}", mine).AsEnumerable().Single());
+        var (_, token, _) = await LinkAsync(mine, "Ben", 20, 4);                                     // long before the window: no secrets, still their unit
+        var guest = _f.App.Browser();
+        var res = await guest.GetAsync("/guide/g/" + token);
+        Assert.Contains(res.Headers.GetValues("Set-Cookie"), c => c.StartsWith("guestguide.mine=" + slug, StringComparison.Ordinal));
+        Assert.DoesNotContain("Andere Unterkunft wählen", Decode(await guest.GetStringAsync("/guide/" + slug)));
+        Assert.Contains("Andere Unterkunft wählen", Decode(await _f.App.Browser().GetStringAsync("/guide/" + slug)));   // a visitor without a link may choose
+        var home = await guest.GetAsync("/guide");                                                   // /guide leads the guest to their unit
+        Assert.Equal("/guide/" + slug, home.Headers.Location?.ToString());
+    }
 }
 
 /// <summary>Wrong links count like wrong card keys: after ten in an hour nothing from that address opens, not even a right link (own app — the counter is the plugin's).</summary>

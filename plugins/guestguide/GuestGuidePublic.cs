@@ -16,6 +16,15 @@ public static partial class GuidePublic
     public const string NoUnit = "info";
     /// <summary>The unit the guest chose last ("show all"): /guide opens it directly.</summary>
     public const string LastCookie = "last";
+    /// <summary>0.7: the unit of the visitor's personal link (its address key, no secret) — that visitor is offered no other unit.</summary>
+    public const string MineCookie = "mine";
+
+    /// <summary>
+    /// Whether this visitor belongs to <paramref name="unit"/>: they came with its card (key cookie), with a personal link for it (in or before the window),
+    /// so "choose another unit" would only lead them astray. The back office always gets the switch.
+    /// </summary>
+    public static bool BoundTo(IPluginContext ctx, Unit unit, GuestLink? guest) =>
+        !ctx.User.IsAdmin && (GuideAccess.HasKey(ctx, unit) || guest?.UnitId == unit.Id || ctx.Request.Cookie(MineCookie) == unit.Slug);
     private static readonly KeyValuePair<string, string>[] NoIndex = { new("robots", "noindex, nofollow") };
 
     public static void Register(IPluginBuilder b)
@@ -221,7 +230,7 @@ public static partial class GuidePublic
         var part = ctx.RenderPart("home", new Dictionary<string, string>
         {
             ["lang_html"] = TopBar(ctx,
-                unit is not null && !atRoot && view.Units.Count > 1 && !GuideAccess.OwnOnly(ctx)
+                unit is not null && !atRoot && view.Units.Count > 1 && !GuideAccess.OwnOnly(ctx) && !BoundTo(ctx, unit, view.Guest)
                     ? "<a class=\"gg-back\" href=\"" + H(Url(ctx) + "?choose=1") + "\"><i class=\"ti ti-arrows-exchange\" aria-hidden=\"true\"></i> " + H(ctx.T("guestguide.pub.switchUnit")) + "</a>"
                     : "",
                 Languages(ctx, view.Languages, unit is null || (single && atRoot) ? null : unit.Slug, null)),

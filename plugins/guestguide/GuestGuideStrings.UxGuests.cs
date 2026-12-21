@@ -82,5 +82,13 @@ public static partial class GuideStrings
         ("guestguide.admin.stepShow", "Einblenden", "Show"),
         ("guestguide.admin.editStepTexts", "Texte eintragen", "Enter the texts"),
         ("guestguide.admin.editStepSections", "Abschnitte bearbeiten", "Edit the sections"),
+        // 0.8: the guest's own door code and Wi-Fi
+        ("guestguide.guest.ownSecrets", "Eigener Zugang für diesen Gast", "This guest's own access"),
+        ("guestguide.guest.ownSecretsHelp", "Optional. Was Sie hier eintragen, sieht dieser Gast statt der Angaben der Unterkunft – zum Beispiel einen Türcode nur für diesen Aufenthalt. Leer = wie bei der Unterkunft. Sichtbar wird es erst ab dem Tag vor der Anreise.",
+            "Optional. What you enter here is what this guest sees instead of the unit's – a door code for this stay only, for example. Empty = as for the unit. It shows from the day before arrival."),
+        ("guestguide.guest.ownAccessHelp", "Türcode, Schlüsselbox-Code oder wie der Gast hineinkommt.", "Door code, key box code or how the guest gets in."),
+        ("guestguide.guest.ownAsUnit", "Wie die Unterkunft: {0}", "As the unit: {0}"),
+        ("guestguide.guest.ownAsUnitEmpty", "Wie die Unterkunft (dort leer)", "As the unit (empty there)"),
+        ("guestguide.admin.guestOwnSecrets", "Eigener Zugang", "Own access"),
     ];
 }

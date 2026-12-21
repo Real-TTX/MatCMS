@@ -13,8 +13,12 @@ namespace MatCMS.Plugin.GuestGuide;
 /// corrected name still comes through.
 /// </summary>
 public sealed record GuestLink(long Id, string Name, long UnitId, DateOnly Arrival, DateOnly Departure, string Locale, string ArrivalTime, string Source,
-    string Ref, bool Checkin, DateTime? Created, bool Revoked, DateTime? OpenedFirst = null, DateTime? OpenedLast = null, bool NameSet = false)
+    string Ref, bool Checkin, DateTime? Created, bool Revoked, DateTime? OpenedFirst = null, DateTime? OpenedLast = null, bool NameSet = false,
+    string Access = "", string WifiName = "", string WifiPass = "")
 {
+    /// <summary>0.8: this guest has a way in or a Wi-Fi of their own (a door code per stay) — it stands in for the unit's.</summary>
+    public bool HasOwnSecrets => Access.Length > 0 || WifiName.Length > 0 || WifiPass.Length > 0;
+
     /// <summary>Came from another plugin (a direct booking), not typed in the back office.</summary>
     public bool FromBooking => Ref.Length > 0;
 }
@@ -48,7 +52,9 @@ public static class GuideGuests
             .Bool("checkin", def: "0").Timestamp("created").Bool("revoked", def: "0").Index("ref").Index("unit_id")
             // 0.6: the hash of the new-link form's one-time value (a reload of the answer must not make a second link), when the GUEST opened the link,
             // whether the host wrote the name
-            .Text("once").Timestamp("opened_first").Timestamp("opened_last").Bool("name_set", def: "0"));
+            .Text("once").Timestamp("opened_first").Timestamp("opened_last").Bool("name_set", def: "0")
+            // 0.8: the guest's own way in and Wi-Fi (a door code per stay) — empty = the unit's. Secrets like the unit's: shown only in the window
+            .Text("access").Text("wifi_name").Text("wifi_pass"));
         b.Table(TKeys, t => t.Int("guest_id", required: true, def: "0").Text("hash", required: true, def: "").Timestamp("created").UniqueIndex("hash").Index("guest_id"));
     }
 
@@ -150,7 +156,25 @@ public static class GuideGuests
     public static GuestLink Of(DataRow r) => new(r.Id, r.Text("first_name"), r.Int("unit_id"), Day(r.Text("arrival")) ?? DateOnly.MinValue,
         Day(r.Text("departure")) ?? DateOnly.MinValue, r.Text("locale"), r.Text("arrival_time"), r.Text("source"), r.Text("ref"),
         !r.IsNull("checkin") && r.Bool("checkin"), r.Timestamp("created"), !r.IsNull("revoked") && r.Bool("revoked"),
-        r.Timestamp("opened_first"), r.Timestamp("opened_last"), !r.IsNull("name_set") && r.Bool("name_set"));
+        r.Timestamp("opened_first"), r.Timestamp("opened_last"), !r.IsNull("name_set") && r.Bool("name_set"),
+        r.Text("access"), r.Text("wifi_name"), r.Text("wifi_pass"));
+
+    /// <summary>The guest's own secret fields (0.8), in the names <see cref="SaveAsync"/> takes.</summary>
+    public static readonly string[] SecretFields = { "access", "wifi_name", "wifi_pass" };
+    public const int AccessMax = 2000, WifiMax = 100;
+
+    /// <summary>
+    /// The unit as THIS guest sees it (0.8): a field the host filled in on the guest's link stands in for the unit's, an empty one leaves the unit's.
+    /// Only for the guest's own unit — another unit, or no guest, is the unit as it is. Whether the secrets SHOW is still the window's and the key's
+    /// business (<see cref="GuideAccess.Unlocked"/>); this only says WHICH secrets.
+    /// </summary>
+    public static Unit ForGuest(Unit unit, GuestLink? g) =>
+        g is null || g.UnitId != unit.Id || !g.HasOwnSecrets ? unit : unit with
+        {
+            Access = g.Access.Length > 0 ? g.Access : unit.Access,
+            WifiName = g.WifiName.Length > 0 ? g.WifiName : unit.WifiName,
+            WifiPass = g.WifiPass.Length > 0 ? g.WifiPass : unit.WifiPass
+        };
 
     public static async Task<IReadOnlyList<GuestLink>> AllAsync(IPluginData data, CancellationToken ct = default) =>
         (await data.Table(TGuests).QueryAsync(DataQuery.Everything, ct)).Select(Of).OrderBy(g => g.Arrival).ThenBy(g => g.Id).ToList();
@@ -272,6 +296,9 @@ public static class GuideGuests
         {
             ["first_name"] = name, ["unit_id"] = unitId, ["arrival"] = DayText(arrival.Value), ["departure"] = DayText(departure.Value), ["locale"] = locale
         };
+        // 0.8: the guest's own way in and Wi-Fi — only the named ones change, "" clears (the unit's apply again)
+        foreach (var f in SecretFields)
+            if (values.TryGetValue(f, out var sv)) row[f] = f == "access" ? Clip(sv, AccessMax) : Line(sv, WifiMax);
         if (checkin is not null) row["checkin"] = checkin.Value ? 1L : 0L;
         if (nameSet is { } set) row["name_set"] = set ? 1L : 0L;
         else if (values.ContainsKey("first_name") && (existing is null || existing.Name != name)) row["name_set"] = 1L;

@@ -21,20 +21,25 @@ public sealed class GuideView
     /// <summary>The languages the guide is offered in (Gästemappe → Sprachen): the site's, or the ones chosen of them.</summary>
     public IReadOnlyList<string> Languages { get; init; } = Array.Empty<string>();
 
-    public static async Task<GuideView> LoadAsync(IPluginContext ctx, CancellationToken ct)
+    /// <param name="link">The personal link the page is drawn for (<c>/guide/g/{token}</c>) — its own door code and Wi-Fi (0.8) stand in for its unit's.
+    /// Without one, the cookie's guest's do (only in their window, like <see cref="Guest"/>).</param>
+    public static async Task<GuideView> LoadAsync(IPluginContext ctx, CancellationToken ct, GuestLink? link = null)
     {
         var store = new GuideStore(ctx.Data);
         var locale = ctx.Locale;
         var def = DefaultLocale(ctx);
         var texts = locale == def ? GuideTexts.None : await store.TextsAsync(locale, ct);
+        var guest = await GuestAsync(ctx, ct);
+        var own = link ?? guest;
         return new GuideView
         {
             Locale = locale,
-            // the times a guest sees: the house's, the unit's own or none (GuideChoices) — from here on every page reads Unit.CheckIn/CheckOut as shown
-            Units = (await store.UnitsAsync(ct)).Where(u => u.Active).Select(u => GuideChoices.WithTimes(ctx, texts.For(u, locale))).ToList(),
+            // the times a guest sees: the house's, the unit's own or none (GuideChoices) — from here on every page reads Unit.CheckIn/CheckOut as shown;
+            // 0.8: and the guest's own way in and Wi-Fi in place of the unit's, so every page that shows them (unit page, sections, steps) shows the guest's
+            Units = (await store.UnitsAsync(ct)).Where(u => u.Active).Select(u => GuideGuests.ForGuest(GuideChoices.WithTimes(ctx, texts.For(u, locale)), own)).ToList(),
             Sections = (await store.SectionsAsync(ct)).Where(s => s.Active).Select(s => texts.For(s, locale)).ToList(),
             Entries = (await store.AllEntriesAsync(ct)).Where(e => e.Active).Select(e => texts.For(e, locale)).ToList(),
-            Guest = await GuestAsync(ctx, ct),
+            Guest = guest,
             Languages = await GuideChoices.LanguagesAsync(ctx, ct)
         };
     }

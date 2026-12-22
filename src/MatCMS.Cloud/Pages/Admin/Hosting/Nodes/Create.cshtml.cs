@@ -1,3 +1,4 @@
+using MatCMS.Cloud.Services;
 using MatCMS.Cloud.Services.Nodes;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -9,7 +10,8 @@ namespace MatCMS.Cloud.Pages.Admin.Hosting.Nodes;
 public class CreateModel : PageModel
 {
     private readonly NodeService _nodes;
-    public CreateModel(NodeService nodes) => _nodes = nodes;
+    private readonly Localizer _t;
+    public CreateModel(NodeService nodes, Localizer t) { _nodes = nodes; _t = t; }
 
     public void OnGet() { }
 
@@ -24,7 +26,7 @@ public class CreateModel : PageModel
         TempData["NodeCommand"] = _nodes.AgentCommand(node, token!);
         TempData["NodeCompose"] = _nodes.AgentCompose(node, token!);
         TempData["NodeComposeAgent"] = _nodes.AgentComposeAgentOnly(node, token!);
-        TempData["Flash"] = $"Node „{node.Name}“ angelegt — jetzt den Agent auf dem Host starten.";
+        TempData["Flash"] = _t["nodes.msg.created", node.Name];
         return RedirectToPage("Details", new { id = node.Id });
     }
 }

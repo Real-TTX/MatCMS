@@ -18,11 +18,13 @@ public class IndexModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly AuthService _auth;
+    private readonly Localizer _t;
 
-    public IndexModel(AppDbContext db, AuthService auth)
+    public IndexModel(AppDbContext db, AuthService auth, Localizer t)
     {
         _db = db;
         _auth = auth;
+        _t = t;
     }
 
     public User Account { get; private set; } = default!;
@@ -55,18 +57,18 @@ public class IndexModel : PageModel
         // Passwords are never trimmed — leading/trailing spaces are legitimate characters.
         var next = NewPassword ?? "";
         if (!_auth.VerifyPassword(user, CurrentPassword ?? ""))
-            TempData["FlashError"] = "Das aktuelle Passwort ist falsch.";
+            TempData["FlashError"] = _t["account.errCurrentPassword"];
         else if (next.Length < 8)
-            TempData["FlashError"] = "Das neue Passwort muss mindestens 8 Zeichen haben.";
+            TempData["FlashError"] = _t["account.errPasswordShort"];
         else if (next != (ConfirmPassword ?? ""))
-            TempData["FlashError"] = "Die Passwort-Bestätigung stimmt nicht überein.";
+            TempData["FlashError"] = _t["account.errPasswordConfirm"];
         else if (_auth.VerifyPassword(user, next))
-            TempData["FlashError"] = "Das neue Passwort muss sich vom aktuellen unterscheiden.";
+            TempData["FlashError"] = _t["account.errPasswordSame"];
         else
         {
             user.PasswordHash = _auth.HashPassword(next);
             await _db.SaveChangesAsync();
-            TempData["Flash"] = "Passwort geändert.";
+            TempData["Flash"] = _t["account.passwordChanged"];
         }
         return RedirectToPage();
     }
@@ -80,7 +82,7 @@ public class IndexModel : PageModel
         user.Theme = theme is "dark" or "system" ? theme : null;
         user.AdminBar = adminBar is "on" or "off" ? adminBar : null;
         await _db.SaveChangesAsync();
-        TempData["Flash"] = "Einstellung gespeichert.";
+        TempData["Flash"] = _t["account.appearanceSaved"];
         return RedirectToPage();
     }
 

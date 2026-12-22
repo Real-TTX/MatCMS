@@ -13,6 +13,7 @@ public class IndexModel : PageModel
     private readonly ReleaseWatcher _releases;
     private readonly CloudContext _cloud;
     private readonly OperatorScope _scope;
+    private readonly Localizer _t;
 
     /// <summary>Ob die Cloud selbst Instanzen anlegen darf — entscheidet, ob der Knopf dafür
     /// überhaupt erscheint. Ein Operator darf ohnehin keine anlegen.</summary>
@@ -21,12 +22,13 @@ public class IndexModel : PageModel
     /// <summary>An Operator only manages assigned instances — no create/delete/fleet actions.</summary>
     public bool IsAdmin => _scope.IsAdmin;
 
-    public IndexModel(AppDbContext db, ReleaseWatcher releases, CloudContext cloud, OperatorScope scope)
+    public IndexModel(AppDbContext db, ReleaseWatcher releases, CloudContext cloud, OperatorScope scope, Localizer t)
     {
         _db = db;
         _releases = releases;
         _cloud = cloud;
         _scope = scope;
+        _t = t;
     }
 
     public List<Instance> Items { get; private set; } = new();
@@ -84,7 +86,7 @@ public class IndexModel : PageModel
 
         _db.Instances.Remove(instance);
         await _db.SaveChangesAsync();
-        TempData["Flash"] = $"Instanz \"{instance.Name}\" entfernt.";
+        TempData["Flash"] = _t["instances.msg.removed", instance.Name];
         return RedirectToPage();
     }
 }

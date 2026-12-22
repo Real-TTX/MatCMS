@@ -18,12 +18,14 @@ public class IndexModel : PageModel
     private readonly AppDbContext _db;
     private readonly MediaEditor _editor;
     private readonly IServiceProvider _services;
+    private readonly Localizer _t;
 
-    public IndexModel(AppDbContext db, MediaEditor editor, IServiceProvider services)
+    public IndexModel(AppDbContext db, MediaEditor editor, IServiceProvider services, Localizer t)
     {
         _db = db;
         _editor = editor;
         _services = services;
+        _t = t;
     }
 
     public List<MatCMS.Models.Media> Items { get; private set; } = new();
@@ -56,7 +58,7 @@ public class IndexModel : PageModel
             m.Tags = MatCMS.Content.TagUtil.Normalize(tags);
             m.Alt = string.IsNullOrWhiteSpace(alt) ? null : alt.Trim();
             await _db.SaveChangesAsync();
-            TempData["Flash"] = "Medium gespeichert.";
+            TempData["Flash"] = _t["media.saved"];
         }
         return RedirectToPage(new { tag = ActiveTag });
     }
@@ -65,7 +67,7 @@ public class IndexModel : PageModel
     public async Task<IActionResult> OnPostFocalAsync(int id, int? focalX, int? focalY)
     {
         var m = await _db.Media.FindAsync(id);
-        if (m is null) return new JsonResult(new { ok = false, error = "Medium nicht gefunden." });
+        if (m is null) return new JsonResult(new { ok = false, error = _t["media.errNotFound"] });
         m.FocalX = focalX is null || focalY is null ? null : Math.Clamp(focalX.Value, 0, 100);
         m.FocalY = focalX is null || focalY is null ? null : Math.Clamp(focalY.Value, 0, 100);
         await _db.SaveChangesAsync();
@@ -75,7 +77,7 @@ public class IndexModel : PageModel
     /// <summary>The edited picture from the editor (Cropper.js result): in place ("Übernehmen") or as a copy.</summary>
     public async Task<IActionResult> OnPostEditAsync(int id, string? mode, string? edit, IFormFile? file)
     {
-        if (file is null) return new JsonResult(new { ok = false, error = "Kein Bild erhalten." });
+        if (file is null) return new JsonResult(new { ok = false, error = _t["media.errNoImage"] });
         await using var stream = file.OpenReadStream();
         var (m, error) = await _editor.SaveEditAsync(id, stream, asCopy: mode == "copy", edit, HttpContext.RequestAborted);
         return new JsonResult(new { ok = m is not null, error, media = m is null ? null : Dto(m) });
@@ -89,7 +91,7 @@ public class IndexModel : PageModel
 
     public async Task<IActionResult> OnPostReplaceAsync(int id, IFormFile? file)
     {
-        if (file is null) return new JsonResult(new { ok = false, error = "Keine Datei erhalten." });
+        if (file is null) return new JsonResult(new { ok = false, error = _t["media.errNoFile"] });
         var (m, error) = await _editor.ReplaceAsync(id, file, HttpContext.RequestAborted);
         return new JsonResult(new { ok = m is not null, error, media = m is null ? null : Dto(m) });
     }
@@ -124,7 +126,7 @@ public class IndexModel : PageModel
             _editor.DeleteFiles(m);
             _db.Media.Remove(m);
             await _db.SaveChangesAsync();
-            TempData["Flash"] = "Medium gelöscht.";
+            TempData["Flash"] = _t["media.deleted"];
         }
         return RedirectToPage(new { tag = ActiveTag });
     }

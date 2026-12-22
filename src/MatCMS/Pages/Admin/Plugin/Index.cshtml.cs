@@ -10,10 +10,12 @@ public class IndexModel : PageModel
 {
     private readonly PluginRegistry _registry;
     private readonly IAntiforgery _antiforgery;
-    public IndexModel(PluginRegistry registry, IAntiforgery antiforgery)
+    private readonly Localizer _t;
+    public IndexModel(PluginRegistry registry, IAntiforgery antiforgery, Localizer t)
     {
         _registry = registry;
         _antiforgery = antiforgery;
+        _t = t;
     }
 
     public string Key { get; private set; } = "";
@@ -79,6 +81,6 @@ public class IndexModel : PageModel
             Antiforgery = csrf
         };
         try { Html = handler(pr); }
-        catch (Exception ex) { Html = "<div class=\"alert alert-error\">Plugin-Fehler: " + System.Net.WebUtility.HtmlEncode(ex.Message) + "</div>"; }
+        catch (Exception ex) { Html = "<div class=\"alert alert-error\">" + _t["plugins.pageError", System.Net.WebUtility.HtmlEncode(ex.Message)] + "</div>"; }
     }
 }

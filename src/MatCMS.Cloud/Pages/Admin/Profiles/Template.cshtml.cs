@@ -17,11 +17,13 @@ public class TemplateModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly ProfileService _profiles;
+    private readonly Localizer _t;
 
-    public TemplateModel(AppDbContext db, ProfileService profiles)
+    public TemplateModel(AppDbContext db, ProfileService profiles, Localizer t)
     {
         _db = db;
         _profiles = profiles;
+        _t = t;
     }
 
     public Profile Owner { get; private set; } = new();
@@ -84,7 +86,7 @@ public class TemplateModel : PageModel
     {
         if (string.IsNullOrWhiteSpace(name))
         {
-            TempData["FlashError"] = "Der Name ist erforderlich.";
+            TempData["FlashError"] = _t["profiles.errNameRequired"];
             return RedirectToPage(new { profileId, id });
         }
 
@@ -93,14 +95,14 @@ public class TemplateModel : PageModel
         foreach (var (label, json) in new[]
         {
             // Parts are no longer a raw JSON field — the file editor posts them one by one.
-            ("Menü-Zuordnung", menuMapJson), ("Parameter", parametersJson)
+            (_t["profiles.tplMenuMapName"], menuMapJson), (_t["profiles.tplTabParams"], parametersJson)
         })
         {
             if (string.IsNullOrWhiteSpace(json)) continue;
             try { using var _ = JsonDocument.Parse(json); }
             catch
             {
-                TempData["FlashError"] = $"{label}: kein gültiges JSON.";
+                TempData["FlashError"] = _t["profiles.errJsonField", label];
                 return RedirectToPage(new { profileId, id });
             }
         }
@@ -120,7 +122,7 @@ public class TemplateModel : PageModel
         else if (row.Name != trimmed
                  && await _db.ProfileTemplates.AnyAsync(t => t.ProfileId == profileId && t.Name == trimmed && t.Id != row.Id))
         {
-            TempData["FlashError"] = $"Der Name \"{trimmed}\" wird bereits verwendet.";
+            TempData["FlashError"] = _t["profiles.errTemplateName", trimmed];
             return RedirectToPage(new { profileId, id });
         }
 
@@ -162,7 +164,7 @@ public class TemplateModel : PageModel
 
         await _db.SaveChangesAsync();
         await _profiles.TouchAsync(profileId);
-        TempData["Flash"] = $"Template \"{row.Name}\" gespeichert.";
+        TempData["Flash"] = _t["profiles.templateSaved", row.Name];
         return RedirectToPage(new { profileId, id = row.Id });
     }
 
@@ -174,7 +176,7 @@ public class TemplateModel : PageModel
             _db.ProfileTemplates.Remove(row);
             await _db.SaveChangesAsync();
             await _profiles.TouchAsync(profileId);
-            TempData["Flash"] = "Template aus dem Profil entfernt. Auf den Instanzen bleibt es bestehen.";
+            TempData["Flash"] = _t["profiles.templateRemoved"];
         }
         return RedirectToPage("Edit", new { id = profileId, tab = "templates" });
     }

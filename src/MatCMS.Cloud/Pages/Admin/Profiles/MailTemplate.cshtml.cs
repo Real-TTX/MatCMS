@@ -12,10 +12,11 @@ public class MailTemplateModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly ProfileService _profiles;
+    private readonly Localizer _t;
 
-    public MailTemplateModel(AppDbContext db, ProfileService profiles)
+    public MailTemplateModel(AppDbContext db, ProfileService profiles, Localizer t)
     {
-        _db = db; _profiles = profiles;
+        _db = db; _profiles = profiles; _t = t;
     }
 
     public Profile Owner { get; private set; } = new();
@@ -44,7 +45,7 @@ public class MailTemplateModel : PageModel
         var s = (subject ?? "").Trim();
         if (k.Length == 0 || s.Length == 0)
         {
-            TempData["FlashError"] = "Schlüssel und Betreff sind erforderlich.";
+            TempData["FlashError"] = _t["mailtpl.errKeySubject"];
             return RedirectToPage(new { profileId, id });
         }
 
@@ -55,7 +56,7 @@ public class MailTemplateModel : PageModel
         {
             if (await _db.ProfileMailTemplates.AnyAsync(m => m.ProfileId == profileId && m.Key == k))
             {
-                TempData["FlashError"] = $"Dieses Profil hat für „{k}“ bereits eine eigene Vorlage.";
+                TempData["FlashError"] = _t["mailtpl.errProfileHasKey", k];
                 return RedirectToPage(new { profileId, id });
             }
             row = new ProfileMailTemplate { ProfileId = profileId };
@@ -72,7 +73,7 @@ public class MailTemplateModel : PageModel
 
         await _db.SaveChangesAsync();
         await _profiles.TouchAsync(profileId);
-        TempData["Flash"] = $"„{row.Name}“ gespeichert.";
+        TempData["Flash"] = _t["mailtpl.saved", row.Name];
         return RedirectToPage(new { profileId, id = row.Id });
     }
 
@@ -87,7 +88,7 @@ public class MailTemplateModel : PageModel
 
         // Removing it here stops future rollouts; the sites that already got it keep their wording,
         // like every other payload.
-        TempData["Flash"] = $"„{row.Name}“ aus dem Profil entfernt.";
+        TempData["Flash"] = _t["mailtpl.removedFromProfile", row.Name];
         return RedirectToPage("Edit", new { id = profileId, tab = "mailtemplates" });
     }
 

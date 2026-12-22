@@ -10,7 +10,8 @@ namespace MatCMS.Pages.Admin.Menus;
 public class CreateMenuModel : PageModel
 {
     private readonly AppDbContext _db;
-    public CreateMenuModel(AppDbContext db) => _db = db;
+    private readonly MatCMS.Services.Localizer _t;
+    public CreateMenuModel(AppDbContext db, MatCMS.Services.Localizer t) { _db = db; _t = t; }
 
     [BindProperty] public string? Name { get; set; }
     public string? Error { get; private set; }
@@ -22,7 +23,7 @@ public class CreateMenuModel : PageModel
         var name = (Name ?? "").Trim();
         if (string.IsNullOrWhiteSpace(name))
         {
-            Error = "Bitte einen Namen angeben.";
+            Error = _t["menus.errName"];
             return Page();
         }
 
@@ -35,7 +36,7 @@ public class CreateMenuModel : PageModel
         var max = await _db.Menus.Select(m => (int?)m.SortOrder).MaxAsync() ?? -1;
         _db.Menus.Add(new Menu { Key = key, Name = name, SortOrder = max + 1, BuiltIn = false });
         await _db.SaveChangesAsync();
-        TempData["Flash"] = "Menü angelegt.";
+        TempData["Flash"] = _t["menus.menuCreated"];
         return RedirectToPage("Index");
     }
 

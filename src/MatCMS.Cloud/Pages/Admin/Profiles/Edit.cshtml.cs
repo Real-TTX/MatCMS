@@ -23,13 +23,15 @@ public class EditModel : PageModel
     private readonly ProfileService _profiles;
     private readonly AuthService _auth;
     private readonly BackupStore _backups;
+    private readonly Localizer _t;
 
-    public EditModel(AppDbContext db, ProfileService profiles, AuthService auth, BackupStore backups)
+    public EditModel(AppDbContext db, ProfileService profiles, AuthService auth, BackupStore backups, Localizer t)
     {
         _db = db;
         _profiles = profiles;
         _auth = auth;
         _backups = backups;
+        _t = t;
     }
 
     public Profile Item { get; private set; } = new();
@@ -320,7 +322,7 @@ public class EditModel : PageModel
         var wanted = (ids ?? []).Distinct().ToList();
         if (wanted.Count == 0)
         {
-            TempData["FlashError"] = "Nichts ausgewählt.";
+            TempData["FlashError"] = _t["profiles.errNoneSelected"];
             return RedirectToPage(new { id, tab = kind });
         }
 
@@ -344,7 +346,7 @@ public class EditModel : PageModel
             await _db.SaveChangesAsync();
             await _profiles.TouchAsync(id);
         }
-        TempData["Flash"] = $"{added} aus dem Store übernommen.";
+        TempData["Flash"] = _t["profiles.addedFromStore", added];
         return RedirectToPage(new { id, tab = kind });
     }
 
@@ -378,7 +380,7 @@ public class EditModel : PageModel
 
         await _db.SaveChangesAsync();
         await _profiles.TouchAsync(id);
-        TempData["Flash"] = "Aus dem Profil entfernt.";
+        TempData["Flash"] = _t["profiles.removedFromProfile"];
         return RedirectToPage(new { id, tab = kind });
     }
 
@@ -461,12 +463,12 @@ public class EditModel : PageModel
         if (parentId is not null && await _profiles.SetParentAsync(id, int.TryParse(parentId, out var pid) ? pid : null) is { } problem)
         {
             await _profiles.TouchAsync(id);
-            TempData["FlashError"] = "Gespeichert, aber „Erbt von“ nicht: " + problem;
+            TempData["FlashError"] = _t["profiles.savedWithoutParent", problem];
             return RedirectToPage(new { id });
         }
 
         await _profiles.TouchAsync(id);
-        TempData["Flash"] = "Profil gespeichert.";
+        TempData["Flash"] = _t["profiles.saved"];
         return RedirectToPage(new { id });
     }
 
@@ -476,7 +478,7 @@ public class EditModel : PageModel
         if (profile is null) return RedirectToPage("Index");
 
         var code = await _profiles.RotateJoinCodeAsync(profile);
-        TempData["Flash"] = $"Neuer Join-Code: {code}";
+        TempData["Flash"] = _t["profiles.codeRotated", code];
         return RedirectToPage(new { id, tab = "general" });
     }
 
@@ -520,7 +522,7 @@ public class EditModel : PageModel
 
         await _db.SaveChangesAsync();
         await _profiles.TouchAsync(id);
-        TempData["Flash"] = "Backup-Einstellungen gespeichert.";
+        TempData["Flash"] = _t["profiles.backupSaved"];
         return RedirectToPage(new { id, tab = "backup" });
     }
 
@@ -535,7 +537,7 @@ public class EditModel : PageModel
         profile.SyncBackup = false;
         await _db.SaveChangesAsync();
         await _profiles.TouchAsync(id);
-        TempData["Flash"] = "Backup-Einstellungen werden von diesem Profil nicht mehr ausgerollt.";
+        TempData["Flash"] = _t["profiles.backupRemoved"];
         return RedirectToPage(new { id, tab = "settings" });
     }
 
@@ -581,7 +583,7 @@ public class EditModel : PageModel
 
         await _db.SaveChangesAsync();
         await _profiles.TouchAsync(id);
-        TempData["Flash"] = enabled ? "KI ist für dieses Profil aktiv." : "KI ist für dieses Profil deaktiviert.";
+        TempData["Flash"] = enabled ? _t["profiles.aiOn"] : _t["profiles.aiOff"];
         return RedirectToPage(new { id, tab = "ai" });
     }
 
@@ -605,7 +607,7 @@ public class EditModel : PageModel
     public async Task<IActionResult> OnPostAddRecommendedAsync(int id)
     {
         var added = await _profiles.AddRecommendedAsync(id);
-        TempData["Flash"] = added == 0 ? "Alle empfohlenen Einstellungen sind bereits vorhanden." : $"{added} empfohlene Einstellung(en) ergänzt.";
+        TempData["Flash"] = added == 0 ? _t["profiles.recommendedComplete"] : _t["profiles.recommendedAdded", added];
         return RedirectToPage(new { id, tab = "settings" });
     }
 
@@ -634,7 +636,7 @@ public class EditModel : PageModel
             await _profiles.TouchAsync(id);
             // Deliberately not propagated: users are add-only on the instance, so removing one here
             // stops future rollouts but never deletes the account on a running site.
-            TempData["Flash"] = "Benutzer aus dem Profil entfernt. Bereits ausgerollte Konten bleiben auf den Instanzen bestehen.";
+            TempData["Flash"] = _t["profiles.userRemoved"];
         }
         return RedirectToPage(new { id, tab = "users" });
     }
@@ -654,7 +656,7 @@ public class EditModel : PageModel
     {
         if (string.IsNullOrWhiteSpace(templateJson))
         {
-            TempData["FlashError"] = "Bitte das Template-JSON einfügen.";
+            TempData["FlashError"] = _t["import.errTemplateMissing"];
             return RedirectToPage(new { id, tab = "templates" });
         }
 
@@ -667,7 +669,7 @@ public class EditModel : PageModel
             var name = JsonImport.Text(root, "Name").Trim();
             if (name.Length == 0)
             {
-                TempData["FlashError"] = "Im JSON fehlt der Name.";
+                TempData["FlashError"] = _t["import.errNoName"];
                 return RedirectToPage(new { id, tab = "templates" });
             }
 
@@ -700,7 +702,7 @@ public class EditModel : PageModel
         }
         catch (Exception ex)
         {
-            TempData["FlashError"] = $"Das JSON konnte nicht gelesen werden: {ex.Message}";
+            TempData["FlashError"] = _t["import.errUnreadable", ex.Message];
             return RedirectToPage(new { id, tab = "templates" });
         }
 
@@ -719,7 +721,7 @@ public class EditModel : PageModel
 
         await _db.SaveChangesAsync();
         await _profiles.TouchAsync(id);
-        TempData["Flash"] = $"Template \"{parsed.Name}\" importiert.";
+        TempData["Flash"] = _t["import.templateDone", parsed.Name];
         return RedirectToPage(new { id, tab = "templates" });
     }
 
@@ -734,7 +736,7 @@ public class EditModel : PageModel
         using var doc = JsonImport.TryParse(componentJson);
         if (doc is null)
         {
-            TempData["FlashError"] = "Bitte gültiges Komponenten-JSON einfügen.";
+            TempData["FlashError"] = _t["import.errComponentJson"];
             return RedirectToPage(new { id, tab = "components" });
         }
 
@@ -743,7 +745,7 @@ public class EditModel : PageModel
         var name = JsonImport.Text(root, "Name").Trim();
         if (type.Length == 0 || name.Length == 0)
         {
-            TempData["FlashError"] = "Im JSON fehlen Typ oder Name.";
+            TempData["FlashError"] = _t["import.errComponentFields"];
             return RedirectToPage(new { id, tab = "components" });
         }
 
@@ -761,7 +763,7 @@ public class EditModel : PageModel
 
         await _db.SaveChangesAsync();
         await _profiles.TouchAsync(id);
-        TempData["Flash"] = $"Komponente \"{row.Name}\" importiert.";
+        TempData["Flash"] = _t["import.componentDone", row.Name];
         return RedirectToPage(new { id, tab = "components" });
     }
 
@@ -775,7 +777,7 @@ public class EditModel : PageModel
         using var doc = JsonImport.TryParse(userJson);
         if (doc is null)
         {
-            TempData["FlashError"] = "Bitte gültiges Benutzer-JSON einfügen.";
+            TempData["FlashError"] = _t["import.errUserJson"];
             return RedirectToPage(new { id, tab = "users" });
         }
 
@@ -784,7 +786,7 @@ public class EditModel : PageModel
         var hash = JsonImport.Text(root, "PasswordHash").Trim();
         if (username.Length == 0 || hash.Length == 0)
         {
-            TempData["FlashError"] = "Im JSON fehlen Benutzername oder Passwort-Hash.";
+            TempData["FlashError"] = _t["import.errUserFields"];
             return RedirectToPage(new { id, tab = "users" });
         }
 
@@ -801,7 +803,7 @@ public class EditModel : PageModel
 
         await _db.SaveChangesAsync();
         await _profiles.TouchAsync(id);
-        TempData["Flash"] = $"Benutzer \"{row.Username}\" importiert.";
+        TempData["Flash"] = _t["import.userDone", row.Username];
         return RedirectToPage(new { id, tab = "users" });
     }
 
@@ -813,7 +815,7 @@ public class EditModel : PageModel
         using var doc = JsonImport.TryParse(mailJson);
         if (doc is null)
         {
-            TempData["FlashError"] = "Bitte gültiges Vorlagen-JSON einfügen.";
+            TempData["FlashError"] = _t["import.errMailJson"];
             return RedirectToPage(new { id, tab = "mailtemplates" });
         }
 
@@ -822,7 +824,7 @@ public class EditModel : PageModel
         var subject = JsonImport.Text(root, "Subject").Trim();
         if (key.Length == 0 || subject.Length == 0)
         {
-            TempData["FlashError"] = "Im JSON fehlen Schlüssel oder Betreff.";
+            TempData["FlashError"] = _t["import.errMailFields"];
             return RedirectToPage(new { id, tab = "mailtemplates" });
         }
 
@@ -843,7 +845,7 @@ public class EditModel : PageModel
 
         await _db.SaveChangesAsync();
         await _profiles.TouchAsync(id);
-        TempData["Flash"] = $"Vorlage \"{row.Name}\" importiert.";
+        TempData["Flash"] = _t["import.mailDone", row.Name];
         return RedirectToPage(new { id, tab = "mailtemplates" });
     }
 }

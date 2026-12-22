@@ -18,7 +18,8 @@ public class InstanceModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly InstanceService _instances;
-    public InstanceModel(AppDbContext db, InstanceService instances) { _db = db; _instances = instances; }
+    private readonly Localizer _t;
+    public InstanceModel(AppDbContext db, InstanceService instances, Localizer t) { _db = db; _instances = instances; _t = t; }
 
     public record RMedia(int Id, string? Url, string? FileName, long SizeBytes);
     public record RComp(string? Type, string? Name);
@@ -76,7 +77,7 @@ public class InstanceModel : PageModel
         var inst = await _db.Instances.FirstOrDefaultAsync(i => i.PublicId == publicId);
         if (inst is null) return NotFound();
         await _instances.EnqueueContentOpAsync(inst, "cleanup.analyze", "{}", overwrite: false, reason: "Cleanup-Analyse (Cloud)");
-        TempData["Flash"] = "Analyse angefragt – Ergebnis beim nächsten Kontakt.";
+        TempData["Flash"] = _t["cleanup.msg.analyzeOne"];
         return RedirectToPage(new { publicId });
     }
 
@@ -92,7 +93,7 @@ public class InstanceModel : PageModel
         SelPlugins = Plugins.Where(p => p.Key != null && pKeys.Contains(p.Key)).ToList();
         if (SelMedia.Count == 0 && SelComps.Count == 0 && SelPlugins.Count == 0)
         {
-            TempData["FlashError"] = "Nichts ausgewählt.";
+            TempData["FlashError"] = _t["cleanup.msg.nothingSelected"];
             return RedirectToPage(new { publicId });
         }
         Confirming = true;
@@ -111,7 +112,7 @@ public class InstanceModel : PageModel
             pluginKeys = pluginKeys ?? [],
         });
         await _instances.EnqueueContentOpAsync(inst, "cleanup.apply", payload, overwrite: true, reason: "Aufräumen (Cloud)");
-        TempData["Flash"] = "Aufräumen eingereiht – wird beim nächsten Kontakt der Instanz angewendet.";
+        TempData["Flash"] = _t["cleanup.msg.queued"];
         return RedirectToPage("Index");
     }
 }

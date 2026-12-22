@@ -15,7 +15,7 @@ function usedKeys(dir) {
             if (e.isDirectory()) walk(p);
             else if (e.name.endsWith('.cshtml') || e.name.endsWith('.cs')) {
                 const s = fs.readFileSync(p, 'utf8');
-                for (const m of s.matchAll(/@?T\["([^"]+)"\]/g)) used.add(m[1]);
+                for (const m of s.matchAll(/(?<![A-Za-z0-9])_?[Tt]\["([^"]+)"\s*[\],]/g)) used.add(m[1]);
             }
         }
     })(dir);

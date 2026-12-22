@@ -23,14 +23,16 @@ public class Login2faModel : PageModel
     private readonly TwoFactorService _twoFactor;
     private readonly IDataProtectionProvider _dp;
     private readonly ILogger<Login2faModel> _log;
+    private readonly Localizer _t;
 
-    public Login2faModel(AppDbContext db, AuthService auth, TwoFactorService twoFactor, IDataProtectionProvider dp, ILogger<Login2faModel> log)
+    public Login2faModel(AppDbContext db, AuthService auth, TwoFactorService twoFactor, IDataProtectionProvider dp, ILogger<Login2faModel> log, Localizer t)
     {
         _db = db;
         _auth = auth;
         _twoFactor = twoFactor;
         _dp = dp;
         _log = log;
+        _t = t;
     }
 
     [BindProperty] public string Code { get; set; } = "";
@@ -71,7 +73,7 @@ public class Login2faModel : PageModel
                 TwoFactorLoginCookie.Delete(HttpContext);
                 return Redirect("/login?twofa=locked");
             }
-            Error = "Der Code ist falsch oder abgelaufen.";
+            Error = _t["login.2fa.errCode"];
             return Page();
         }
 

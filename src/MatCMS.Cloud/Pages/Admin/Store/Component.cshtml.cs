@@ -16,11 +16,13 @@ public class ComponentModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly ProfileService _profiles;
+    private readonly Localizer _t;
 
-    public ComponentModel(AppDbContext db, ProfileService profiles)
+    public ComponentModel(AppDbContext db, ProfileService profiles, Localizer t)
     {
         _db = db;
         _profiles = profiles;
+        _t = t;
     }
 
     public StoreComponent Item { get; private set; } = new();
@@ -46,7 +48,7 @@ public class ComponentModel : PageModel
     {
         if (string.IsNullOrWhiteSpace(type) || string.IsNullOrWhiteSpace(name))
         {
-            TempData["FlashError"] = "Typ und Name sind erforderlich.";
+            TempData["FlashError"] = _t["components.errTypeName"];
             return RedirectToPage(new { id });
         }
 
@@ -55,7 +57,7 @@ public class ComponentModel : PageModel
         try { using var _ = JsonDocument.Parse(fields); }
         catch
         {
-            TempData["FlashError"] = "Die Feld-Definition ist kein gültiges JSON.";
+            TempData["FlashError"] = _t["components.errFields"];
             return RedirectToPage(new { id });
         }
 
@@ -74,7 +76,7 @@ public class ComponentModel : PageModel
         else if (row.Type != slug
                  && await _db.StoreComponents.AnyAsync(t => t.Type == slug && t.Id != row.Id))
         {
-            TempData["FlashError"] = $"Der Typ \"{slug}\" wird bereits verwendet.";
+            TempData["FlashError"] = _t["store.errComponentType", slug];
             return RedirectToPage(new { id });
         }
 
@@ -88,7 +90,7 @@ public class ComponentModel : PageModel
 
         await _db.SaveChangesAsync();
         await TouchUsersAsync(row.Id);
-        TempData["Flash"] = $"Komponente \"{row.Name}\" im Store gespeichert.";
+        TempData["Flash"] = _t["store.componentSaved", row.Name];
         return RedirectToPage(new { id = row.Id });
     }
 
@@ -102,7 +104,7 @@ public class ComponentModel : PageModel
             _db.StoreComponents.Remove(row);
             await _db.SaveChangesAsync();
             foreach (var profileId in affected) await _profiles.TouchAsync(profileId);
-            TempData["Flash"] = "Komponente aus dem Store entfernt. Auf den Instanzen bleibt sie bestehen.";
+            TempData["Flash"] = _t["store.componentRemoved"];
         }
         return RedirectToPage("Index");
     }

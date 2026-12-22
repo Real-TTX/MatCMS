@@ -13,11 +13,13 @@ public class IndexModel : PageModel
     private readonly AppDbContext _db;
     private readonly CloudCatalogService _catalog;
     private readonly MatcmsStoreClient _matcms;
-    public IndexModel(AppDbContext db, CloudCatalogService catalog, MatcmsStoreClient matcms)
+    private readonly Localizer _t;
+    public IndexModel(AppDbContext db, CloudCatalogService catalog, MatcmsStoreClient matcms, Localizer t)
     {
         _db = db;
         _catalog = catalog;
         _matcms = matcms;
+        _t = t;
     }
 
     /// <summary>Whether this site may install from the MatCMS Store, and the store's components while its tab is open (<c>?browse=matcms</c>).</summary>
@@ -125,7 +127,7 @@ public class IndexModel : PageModel
         {
             _db.Components.Remove(c);
             await _db.SaveChangesAsync();
-            TempData["Flash"] = "Komponente gelöscht.";
+            TempData["Flash"] = _t["components.deleted"];
         }
         return RedirectToPage();
     }
@@ -141,7 +143,7 @@ public class IndexModel : PageModel
         using var doc = JsonImport.TryParse(componentJson);
         if (doc is null)
         {
-            TempData["FlashError"] = "Bitte gültiges Komponenten-JSON einfügen.";
+            TempData["FlashError"] = _t["components.errJson"];
             return RedirectToPage();
         }
 
@@ -151,7 +153,7 @@ public class IndexModel : PageModel
             TempData["FlashError"] = error;
             return RedirectToPage();
         }
-        TempData["Flash"] = $"Komponente \"{row.Name}\" importiert.";
+        TempData["Flash"] = _t["components.imported", row.Name];
         return RedirectToPage();
     }
 }

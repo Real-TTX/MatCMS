@@ -14,10 +14,11 @@ public class ProxyModel : PageModel
 {
     private readonly CloudContext _cloud;
     private readonly ProxyService _proxy;
+    private readonly Localizer _t;
 
-    public ProxyModel(CloudContext cloud, ProxyService proxy)
+    public ProxyModel(CloudContext cloud, ProxyService proxy, Localizer t)
     {
-        _cloud = cloud; _proxy = proxy;
+        _cloud = cloud; _proxy = proxy; _t = t;
     }
 
     public string Get(string key) => _cloud.Get(key) ?? "";
@@ -47,8 +48,8 @@ public class ProxyModel : PageModel
             : new ProxyService.EdgeConfigInput(enabled, false, provider, matcadUrl ?? "", matcadToken, clearMatcadToken, caddyAdminUrl ?? "", caddyServer ?? ""));
         // Every Caddy host trusts the edge while it is on (the visitor's IP survives the second proxy), and stops when off.
         var trustErrors = await _proxy.ApplyTrustEverywhereAsync(HttpContext.RequestAborted);
-        var msg = enabled ? "Edge-Proxy eingeschaltet — neu veröffentlichte Kundendomains laufen über ihn." : "Edge-Proxy ausgeschaltet.";
-        if (trustErrors.Count > 0) { TempData["FlashError"] = msg + " Vertrauenswürdiger Proxy nicht überall gesetzt: " + string.Join(" · ", trustErrors); return RedirectToPage(); }
+        var msg = _t[enabled ? "edge.msg.on" : "edge.msg.off"];
+        if (trustErrors.Count > 0) { TempData["FlashError"] = _t["edge.msg.trustFailed", msg, string.Join(" · ", trustErrors)]; return RedirectToPage(); }
         TempData["Flash"] = msg;
         return RedirectToPage();
     }
@@ -57,7 +58,7 @@ public class ProxyModel : PageModel
     public async Task<IActionResult> OnPostEdgeMoveAsync()
     {
         var r = await _proxy.MoveCustomerDomainsToCurrentWayAsync(HttpContext.RequestAborted);
-        TempData[r.Failed == 0 ? "Flash" : "FlashError"] = $"{r.Created} Domain(s) umgestellt." + (r.Failed > 0 ? $" {r.Failed} fehlgeschlagen: " + string.Join(" · ", r.Errors) : "");
+        TempData[r.Failed == 0 ? "Flash" : "FlashError"] = r.Failed > 0 ? _t["edge.msg.movedFailed", r.Created, r.Failed, string.Join(" · ", r.Errors)] : _t["edge.msg.moved", r.Created];
         return RedirectToPage();
     }
 

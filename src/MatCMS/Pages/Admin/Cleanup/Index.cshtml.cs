@@ -14,7 +14,8 @@ namespace MatCMS.Pages.Admin.Cleanup;
 public class IndexModel : PageModel
 {
     private readonly CleanupService _cleanup;
-    public IndexModel(CleanupService cleanup) => _cleanup = cleanup;
+    private readonly Localizer _t;
+    public IndexModel(CleanupService cleanup, Localizer t) { _cleanup = cleanup; _t = t; }
 
     public CleanupService.Report Report { get; private set; } = new([], 0, [], []);
 
@@ -48,7 +49,7 @@ public class IndexModel : PageModel
 
         if (SelMedia.Count == 0 && SelComponents.Count == 0 && SelPlugins.Count == 0 && SelFiles.Count == 0)
         {
-            TempData["FlashError"] = "Nichts ausgewählt.";
+            TempData["FlashError"] = _t["cleanup.errNoneSelected"];
             return RedirectToPage();
         }
         Report = report;
@@ -62,7 +63,7 @@ public class IndexModel : PageModel
         var (media, comps, plugins) = await _cleanup.DeleteAsync(
             mediaIds ?? [], componentTypes ?? [], pluginKeys ?? [], HttpContext.RequestAborted);
         var files = await _cleanup.DeleteStrayFilesAsync(strayFiles ?? [], HttpContext.RequestAborted);
-        TempData["Flash"] = $"Aufgeräumt: {media} Medien, {files} verwaiste Dateien, {comps} Komponenten, {plugins} Plugins gelöscht.";
+        TempData["Flash"] = _t["cleanup.done", media, files, comps, plugins];
         return RedirectToPage();
     }
 }

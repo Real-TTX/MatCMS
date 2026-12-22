@@ -16,10 +16,11 @@ public class IndexModel : PageModel
     private readonly OwnAi _ownAi;
     private readonly SiteChatGptAccounts _chatgpt;
     private readonly IAiTransport _ai;
+    private readonly Localizer _t;
     public CloudState CloudState { get; }
 
     public IndexModel(AppDbContext db, EmailService email, CloudService cloud, CloudSyncService sync, CloudState cloudState,
-        OwnAi ownAi, SiteChatGptAccounts chatgpt, IAiTransport ai)
+        OwnAi ownAi, SiteChatGptAccounts chatgpt, IAiTransport ai, Localizer t)
     {
         _db = db;
         _email = email;
@@ -29,6 +30,7 @@ public class IndexModel : PageModel
         _ownAi = ownAi;
         _chatgpt = chatgpt;
         _ai = ai;
+        _t = t;
     }
 
     /// <summary>The site's own AI connection (KI tab). The key is never rendered back — only whether one is stored.</summary>
@@ -176,7 +178,7 @@ public class IndexModel : PageModel
         {
             var result = await _cloud.PreviewAsync(HttpContext.RequestAborted);
             if (result.Ok) Preview = result.Report;
-            else TempData["FlashError"] = $"Vorschau nicht möglich: {result.Error}";
+            else TempData["FlashError"] = _t["settings.cloudPreviewFailed", result.Error ?? ""];
         }
     }
 
@@ -190,7 +192,7 @@ public class IndexModel : PageModel
         var set = await _ownAi.ProfilesAsync(HttpContext.RequestAborted);
         var target = set.Profiles.FirstOrDefault(p => p.Id == id);
         await _ownAi.SaveProfilesAsync(set with { ActiveId = target?.Id ?? "" }, HttpContext.RequestAborted);
-        TempData["Flash"] = target is null ? "KI läuft jetzt über die Cloud." : $"KI-Profil „{target.Name}“ ist aktiv.";
+        TempData["Flash"] = target is null ? _t["settings.ai.nowViaCloud"] : _t["settings.ai.nowActive", target.Name];
         return RedirectToPage(new { tab = "ai" });
     }
 
@@ -200,12 +202,12 @@ public class IndexModel : PageModel
         var set = await _ownAi.ProfilesAsync(HttpContext.RequestAborted);
         if (id is null || id == set.ActiveId || set.Profiles.RemoveAll(p => p.Id == id) == 0)
         {
-            TempData["FlashError"] = "Das aktive Profil kann nicht gelöscht werden.";
+            TempData["FlashError"] = _t["settings.ai.errDeleteActive"];
             return RedirectToPage(new { tab = "ai" });
         }
         await _ownAi.SaveProfilesAsync(set, HttpContext.RequestAborted);
         await _ownAi.ForgetSignInAsync(id, HttpContext.RequestAborted);
-        TempData["Flash"] = "KI-Profil gelöscht.";
+        TempData["Flash"] = _t["settings.ai.deleted"];
         return RedirectToPage(new { tab = "ai" });
     }
 
@@ -218,7 +220,7 @@ public class IndexModel : PageModel
         if (row is null) _db.SiteSettings.Add(new SiteSetting { Key = SettingKeys.AiSiteContext, Value = value });
         else row.Value = value;
         await _db.SaveChangesAsync();
-        TempData["Flash"] = "„Über diese Website“ gespeichert.";
+        TempData["Flash"] = _t["settings.ai.contextSaved"];
         return RedirectToPage(new { tab = "ai" });
     }
 
@@ -248,13 +250,13 @@ public class IndexModel : PageModel
         var (ok, error) = await _cloud.RegisterAsync(cloudUrl, joinCode, HttpContext.RequestAborted);
         if (!ok)
         {
-            TempData["FlashError"] = $"Verbindung fehlgeschlagen: {error}";
+            TempData["FlashError"] = _t["settings.cloudConnectFailed", error ?? ""];
             return RedirectToPage(new { tab = "cloud" });
         }
 
         TempData["Flash"] = CloudState.IsPending
-            ? "Verbunden. Die Instanz wartet nun auf die Freigabe in der Cloud."
-            : "Mit der Cloud verbunden.";
+            ? _t["settings.cloudJoinedPending"]
+            : _t["settings.cloudJoined"];
         return RedirectToPage(new { tab = "cloud" });
     }
 
@@ -263,7 +265,7 @@ public class IndexModel : PageModel
     {
         if (string.IsNullOrWhiteSpace(cloudUrl) || string.IsNullOrWhiteSpace(cloudInstanceId))
         {
-            TempData["FlashError"] = "Cloud-URL und Instanz-ID sind erforderlich.";
+            TempData["FlashError"] = _t["settings.cloudManualMissing"];
             return RedirectToPage(new { tab = "cloud" });
         }
 
@@ -271,9 +273,9 @@ public class IndexModel : PageModel
         await _cloud.SendHeartbeatAsync(HttpContext.RequestAborted);
 
         if (CloudState.Connected)
-            TempData["Flash"] = "Mit der Cloud verbunden.";
+            TempData["Flash"] = _t["settings.cloudJoined"];
         else
-            TempData["FlashError"] = $"Verbindung fehlgeschlagen: {CloudState.LastError}";
+            TempData["FlashError"] = _t["settings.cloudConnectFailed", CloudState.LastError ?? ""];
         return RedirectToPage(new { tab = "cloud" });
     }
 
@@ -294,7 +296,7 @@ public class IndexModel : PageModel
 
         if (!result.Ok)
         {
-            TempData["FlashError"] = $"Konnte nicht angewendet werden: {result.Error}";
+            TempData["FlashError"] = _t["settings.cloudApplyFailed", result.Error ?? ""];
             return RedirectToPage(new { tab = "cloud" });
         }
 
@@ -305,8 +307,7 @@ public class IndexModel : PageModel
         var done = result.Report.Count(r =>
             r.Outcome is "installed" or "updated" && chosen.Contains($"{r.Kind}:{r.Id}"));
 
-        TempData["Flash"] = $"{done} von {picked.Length} ausgewählten Objekten übernommen. "
-            + "Der Rest des Profils folgt beim nächsten Abgleich.";
+        TempData["Flash"] = _t["settings.cloudAppliedSelection", done, picked.Length];
         return RedirectToPage(new { tab = "cloud" });
     }
 
@@ -317,10 +318,10 @@ public class IndexModel : PageModel
         var result = await _cloud.PullAndApplyAsync(ct: HttpContext.RequestAborted);
         if (result.Ok)
             TempData["Flash"] = result.Applied.Count == 0
-                ? $"Konfiguration angewendet (Revision {result.Revision})."
-                : $"Konfiguration angewendet (Revision {result.Revision}): {string.Join(", ", result.Applied)}.";
+                ? _t["settings.cloudConfigApplied", result.Revision]
+                : _t["settings.cloudConfigAppliedItems", result.Revision, string.Join(", ", result.Applied)];
         else
-            TempData["FlashError"] = $"Konfiguration konnte nicht angewendet werden: {result.Error}";
+            TempData["FlashError"] = _t["settings.cloudConfigFailed", result.Error ?? ""];
         return RedirectToPage(new { tab = "cloud" });
     }
 
@@ -328,16 +329,16 @@ public class IndexModel : PageModel
     {
         await _cloud.SendHeartbeatAsync(HttpContext.RequestAborted);
         if (CloudState.Connected)
-            TempData["Flash"] = "Heartbeat erfolgreich gesendet.";
+            TempData["Flash"] = _t["settings.cloudTestOk"];
         else
-            TempData["FlashError"] = $"Heartbeat fehlgeschlagen: {CloudState.LastError}";
+            TempData["FlashError"] = _t["settings.cloudTestFailed", CloudState.LastError ?? ""];
         return RedirectToPage(new { tab = "cloud" });
     }
 
     public async Task<IActionResult> OnPostCloudDisconnectAsync()
     {
         await _cloud.DisconnectAsync(HttpContext.RequestAborted);
-        TempData["Flash"] = "Verbindung zur Cloud getrennt.";
+        TempData["Flash"] = _t["settings.cloudDisconnected"];
         return RedirectToPage(new { tab = "cloud" });
     }
 
@@ -367,8 +368,8 @@ public class IndexModel : PageModel
         Localizer.SetDefaultAtRoot(DefaultAtRoot ? "1" : "0");
 
         TempData["Flash"] = newDefault != Localizer.DefaultCulture
-            ? "Sprachen gespeichert. Die neue Standardsprache wird nach einem Neustart des Servers aktiv."
-            : "Sprachen gespeichert.";
+            ? _t["settings.langSavedRestart"]
+            : _t["settings.langSaved"];
         return RedirectToPage(new { tab = "languages" });
     }
 
@@ -387,21 +388,21 @@ public class IndexModel : PageModel
         Values[SettingKeys.AdminBar] = adminBar ? "1" : "0";
         Values[SettingKeys.MembersSelfRegistration] = memberSignup ? "1" : "0";
         await SaveKeysAsync(await GeneralKeysAsync());
-        TempData["Flash"] = "Einstellungen gespeichert.";
+        TempData["Flash"] = _t["plugins.settings.saved"];
         return RedirectToPage();
     }
 
     public async Task<IActionResult> OnPostSmtpAsync()
     {
         await SaveKeysAsync(UsesMatSmtp ? SmtpKeysBesideMatSmtp : SettingKeys.Smtp);
-        TempData["Flash"] = "SMTP-Einstellungen gespeichert.";
+        TempData["Flash"] = _t["settings.smtpSaved"];
         return RedirectToPage(new { tab = "smtp" });
     }
 
     public async Task<IActionResult> OnPostErrorsAsync()
     {
         await SaveKeysAsync(SettingKeys.Errors);
-        TempData["Flash"] = "Fehlerhandling gespeichert.";
+        TempData["Flash"] = _t["settings.errorsSaved"];
         return RedirectToPage(new { tab = "errors" });
     }
 
@@ -411,8 +412,8 @@ public class IndexModel : PageModel
     {
         await SaveKeysAsync(SettingKeys.Security);
         TempData["Flash"] = Values.TryGetValue(SettingKeys.Require2fa, out var on) && on == "1"
-            ? "Zwei-Faktor-Pflicht ist AKTIV — Admins ohne 2FA werden zur Einrichtung geführt."
-            : "Sicherheitseinstellungen gespeichert.";
+            ? _t["settings.require2faOn"]
+            : _t["settings.securitySaved"];
         return RedirectToPage(new { tab = "security" });
     }
 
@@ -426,14 +427,14 @@ public class IndexModel : PageModel
         Values[SettingKeys.StatsEnabled] = statsOn ? "1" : "0";
         Values[SettingKeys.StatsRetentionDays] = Math.Clamp(statsDays, 7, 3650).ToString();
         await SaveKeysAsync(SettingKeys.Logs);
-        TempData["Flash"] = "Protokoll & Statistik gespeichert.";
+        TempData["Flash"] = _t["settings.logsSaved"];
         return RedirectToPage(new { tab = "logs" });
     }
 
     public async Task<IActionResult> OnPostCodeAsync()
     {
         await SaveKeysAsync(SettingKeys.Code);
-        TempData["Flash"] = "Code / Tracking gespeichert.";
+        TempData["Flash"] = _t["settings.codeSaved"];
         return RedirectToPage(new { tab = "code" });
     }
 
@@ -449,7 +450,7 @@ public class IndexModel : PageModel
     public async Task<IActionResult> OnPostTranslateAsync()
     {
         await SaveKeysAsync(SettingKeys.Translate);
-        TempData["Flash"] = "Übersetzungsdienst gespeichert.";
+        TempData["Flash"] = _t["settings.translate.saved"];
         return RedirectToPage(new { tab = "languages" });
     }
 
@@ -486,8 +487,8 @@ public class IndexModel : PageModel
         }
         await HttpContext.RequestServices.GetRequiredService<MaintenanceNotice>().RecordAsync(User);
         TempData["Flash"] = Values.TryGetValue(SettingKeys.MaintenanceEnabled, out var on) && on == "1"
-            ? "Wartungsmodus ist AKTIV — Besucher sehen die Wartungsseite."
-            : "Wartungsmodus gespeichert (aus).";
+            ? _t["settings.maint.savedOn"]
+            : _t["settings.maint.savedOff"];
         return RedirectToPage(new { tab = "maintenance" });
     }
 
@@ -503,7 +504,7 @@ public class IndexModel : PageModel
             var me = await _db.Users.AsNoTracking().Where(u => u.Id == uid).Select(u => u.Email).FirstOrDefaultAsync();
             var target = own.Length > 0 ? own : !string.IsNullOrWhiteSpace(me) ? me! : used.FromEmail;
             var (sent, failure) = await _email.SendTestAsync(used, target);
-            TempData[sent ? "Flash" : "FlashError"] = sent ? $"Test-E-Mail an {target} gesendet." : $"Test fehlgeschlagen: {failure}";
+            TempData[sent ? "Flash" : "FlashError"] = sent ? _t["settings.smtpTestSent", target] : _t["settings.smtpTestFailed", failure ?? ""];
             return RedirectToPage(new { tab = "smtp" });
         }
 
@@ -517,13 +518,13 @@ public class IndexModel : PageModel
 
         var to = !string.IsNullOrWhiteSpace(cfg.FromEmail) ? cfg.FromEmail : cfg.User;
         if (string.IsNullOrWhiteSpace(to))
-            TempData["FlashError"] = "Bitte zuerst eine Absender-Adresse eintragen.";
+            TempData["FlashError"] = _t["settings.smtpTestNoSender"];
         else
         {
             var (ok, error) = await _email.SendTestAsync(cfg, to);
             TempData[ok ? "Flash" : "FlashError"] = ok
-                ? $"Test-E-Mail an {to} gesendet."
-                : $"Test fehlgeschlagen: {error}";
+                ? _t["settings.smtpTestSent", to]
+                : _t["settings.smtpTestFailed", error ?? ""];
         }
         return RedirectToPage(new { tab = "smtp" });
     }
@@ -552,7 +553,7 @@ public class IndexModel : PageModel
         await Put(SettingKeys.SocialInstagramToken, instagramToken, removeInstagram);
         await Put(SettingKeys.SocialFacebookToken, facebookToken, removeFacebook);
         await _db.SaveChangesAsync();
-        TempData["Flash"] = "Social-Media-Zugang gespeichert.";
+        TempData["Flash"] = _t["settings.social.saved"];
         return RedirectToPage(new { tab = "social" });
     }
 

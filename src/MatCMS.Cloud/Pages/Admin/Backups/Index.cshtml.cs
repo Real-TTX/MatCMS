@@ -14,10 +14,11 @@ public class IndexModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly BackupStore _store;
+    private readonly Localizer _t;
 
-    public IndexModel(AppDbContext db, BackupStore store)
+    public IndexModel(AppDbContext db, BackupStore store, Localizer t)
     {
-        _db = db; _store = store;
+        _db = db; _store = store; _t = t;
     }
 
     public List<CloudBackup> Items { get; private set; } = new();
@@ -160,7 +161,7 @@ public class IndexModel : PageModel
         if (row is null) return RedirectToPage(new { instance });
 
         await _store.DeleteAsync(row);
-        TempData["Flash"] = $"„{row.FileName}“ gelöscht.";
+        TempData["Flash"] = _t["backups.msg.deleted", row.FileName];
         return RedirectToPage(new { instance });
     }
 
@@ -170,7 +171,7 @@ public class IndexModel : PageModel
         if (row is null) return RedirectToPage(new { instance });
 
         await _store.RequestRestoreAsync(row);
-        TempData["Flash"] = $"„{row.FileName}“ wird beim nächsten Kontakt der Instanz zurückgespielt.";
+        TempData["Flash"] = _t["backups.msg.restoring", row.FileName];
         return RedirectToPage(new { instance });
     }
 
@@ -180,7 +181,7 @@ public class IndexModel : PageModel
         if (row is null) return RedirectToPage(new { instance });
 
         await _store.CancelRestoreAsync(row);
-        TempData["Flash"] = "Anforderung zurückgenommen.";
+        TempData["Flash"] = _t["backups.msg.withdrawn"];
         return RedirectToPage(new { instance });
     }
 
@@ -193,7 +194,7 @@ public class IndexModel : PageModel
         if (row is null) return RedirectToPage(new { tab = "archive" });
 
         await _store.DeleteArchivedAsync(row);
-        TempData["Flash"] = $"„{row.FileName}“ aus dem Archiv gelöscht.";
+        TempData["Flash"] = _t["backups.msg.archiveDeleted", row.FileName];
         return RedirectToPage(new { tab = "archive" });
     }
 
@@ -214,7 +215,7 @@ public class IndexModel : PageModel
     public async Task<IActionResult> OnPostCleanOrphansAsync(int? instance)
     {
         var count = await _store.CleanOrphansAsync();
-        TempData["Flash"] = count == 0 ? "Nichts aufzuräumen." : $"{count} verwaiste Einträge entfernt.";
+        TempData["Flash"] = count == 0 ? _t["backups.msg.nothingToClean"] : _t["backups.msg.orphansRemoved", count];
         return RedirectToPage(new { instance });
     }
 

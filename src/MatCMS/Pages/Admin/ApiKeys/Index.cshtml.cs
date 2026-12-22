@@ -15,7 +15,8 @@ public class IndexModel : PageModel
 {
     private readonly SiteApiKeyService _keys;
     private readonly PluginRegistry _registry;
-    public IndexModel(SiteApiKeyService keys, PluginRegistry registry) { _keys = keys; _registry = registry; }
+    private readonly Localizer _t;
+    public IndexModel(SiteApiKeyService keys, PluginRegistry registry, Localizer t) { _keys = keys; _registry = registry; _t = t; }
 
     public List<SiteApiKey> Items { get; private set; } = new();
     public IReadOnlyList<PluginRegistry.ApiRouteEntry> Routes => _registry.ApiRoutes;
@@ -31,13 +32,13 @@ public class IndexModel : PageModel
 
     public async Task<IActionResult> OnPostRevokeAsync(int id)
     {
-        if (await _keys.RevokeAsync(id, HttpContext.RequestAborted)) TempData["Flash"] = "Schlüssel widerrufen – er gilt ab sofort nicht mehr.";
+        if (await _keys.RevokeAsync(id, HttpContext.RequestAborted)) TempData["Flash"] = _t["apikeys.revokedDone"];
         return RedirectToPage();
     }
 
     public async Task<IActionResult> OnPostDeleteAsync(int id)
     {
-        if (await _keys.DeleteAsync(id, HttpContext.RequestAborted)) TempData["Flash"] = "Schlüssel gelöscht.";
+        if (await _keys.DeleteAsync(id, HttpContext.RequestAborted)) TempData["Flash"] = _t["apikeys.deleted"];
         return RedirectToPage();
     }
 

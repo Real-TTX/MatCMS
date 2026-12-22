@@ -17,7 +17,8 @@ public class EditModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly MatCMS.Services.PluginRegistry _plugins;
-    public EditModel(AppDbContext db, MatCMS.Services.PluginRegistry plugins) { _db = db; _plugins = plugins; }
+    private readonly MatCMS.Services.Localizer _t;
+    public EditModel(AppDbContext db, MatCMS.Services.PluginRegistry plugins, MatCMS.Services.Localizer t) { _db = db; _plugins = plugins; _t = t; }
 
     /// <summary>The template parts loaded plugins declared — each is one more file of the template (the shop's product page, its product card …).</summary>
     public IReadOnlyList<MatCMS.Services.PluginRegistry.TemplatePartEntry> PluginParts => _plugins.TemplateParts;
@@ -118,7 +119,7 @@ public class EditModel : PageModel
         if (t is null) return RedirectToPage("Index");
         if (file is null || file.Length == 0)
         {
-            TempData["FlashError"] = "Keine Datei ausgewählt.";
+            TempData["FlashError"] = _t["templates.fileNone"];
             return RedirectToPage(new { id, tab = "files" });
         }
 
@@ -126,7 +127,7 @@ public class EditModel : PageModel
         // Only the safe file-name shape the {{asset:…}} token accepts, so a file can always be referenced.
         if (name.Length == 0 || !System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z0-9._-]+$"))
         {
-            TempData["FlashError"] = "Ungültiger Dateiname. Erlaubt: Buchstaben, Ziffern, . _ -";
+            TempData["FlashError"] = _t["templates.fileBadName"];
             return RedirectToPage(new { id, tab = "files" });
         }
 
@@ -148,7 +149,7 @@ public class EditModel : PageModel
             });
         }
         await _db.SaveChangesAsync();
-        TempData["Flash"] = $"Datei „{name}“ gespeichert.";
+        TempData["Flash"] = _t["templates.fileSaved", name];
         return RedirectToPage(new { id, tab = "files" });
     }
 
@@ -159,7 +160,7 @@ public class EditModel : PageModel
         {
             _db.TemplateAssets.Remove(asset);
             await _db.SaveChangesAsync();
-            TempData["Flash"] = "Datei gelöscht.";
+            TempData["Flash"] = _t["templates.fileDeleted"];
         }
         return RedirectToPage(new { id, tab = "files" });
     }
@@ -201,7 +202,7 @@ public class EditModel : PageModel
         {
             IsActive = t.IsActive;
             SchemaVersion = t.SchemaVersion;
-            Error = "Der Name ist erforderlich.";
+            Error = _t["templates.errName"];
             await LoadMenuMappingAsync(LayoutHtml, MenuMap);
             return Page();
         }
@@ -227,7 +228,7 @@ public class EditModel : PageModel
         var tooLong = new List<string>();
         void Check(string file, string value, int max)
         {
-            if (value.Length > max) tooLong.Add($"„{file}“: {value.Length} Zeichen, erlaubt sind {max}");
+            if (value.Length > max) tooLong.Add(_t["templates.tooLongFile", file, value.Length, max]);
         }
         Check("styles.css", css, TemplateFonts.MaxInlineCode);
         Check("script.js", js, TemplateFonts.MaxInlineCode);
@@ -240,9 +241,7 @@ public class EditModel : PageModel
         {
             IsActive = t.IsActive;
             SchemaVersion = t.SchemaVersion;
-            Error = "Nicht gespeichert, weil zu lang — " + string.Join("; ", tooLong)
-                  + ". Diese Dateien werden in jede Seite der Website eingebettet, darum die Grenze. "
-                  + "Der eingegebene Inhalt steht unverändert im Editor und ist nicht abgeschnitten.";
+            Error = _t["templates.tooLong", string.Join("; ", tooLong)];
             await LoadMenuMappingAsync(LayoutHtml, MenuMap);
             return Page();
         }
@@ -295,7 +294,7 @@ public class EditModel : PageModel
 
         await _db.SaveChangesAsync();
 
-        TempData["Flash"] = "Template gespeichert.";
+        TempData["Flash"] = _t["templates.saved"];
         return RedirectToPage("Index");
     }
 

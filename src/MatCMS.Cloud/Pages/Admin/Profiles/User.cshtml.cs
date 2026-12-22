@@ -13,12 +13,14 @@ public class UserModel : PageModel
     private readonly AppDbContext _db;
     private readonly ProfileService _profiles;
     private readonly AuthService _auth;
+    private readonly Localizer _t;
 
-    public UserModel(AppDbContext db, ProfileService profiles, AuthService auth)
+    public UserModel(AppDbContext db, ProfileService profiles, AuthService auth, Localizer t)
     {
         _db = db;
         _profiles = profiles;
         _auth = auth;
+        _t = t;
     }
 
     public Profile Owner { get; private set; } = new();
@@ -44,7 +46,7 @@ public class UserModel : PageModel
     {
         if (string.IsNullOrWhiteSpace(username))
         {
-            TempData["FlashError"] = "Benutzername ist erforderlich.";
+            TempData["FlashError"] = _t["users.errUsername"];
             return RedirectToPage(new { profileId, id });
         }
 
@@ -57,7 +59,7 @@ public class UserModel : PageModel
         // an empty field means "keep the current one" — the hash is never rendered back into the form.
         if (row is null && string.IsNullOrWhiteSpace(password))
         {
-            TempData["FlashError"] = "Für ein neues Konto ist ein Passwort erforderlich.";
+            TempData["FlashError"] = _t["profiles.errUserPassword"];
             return RedirectToPage(new { profileId, id });
         }
 
@@ -71,7 +73,7 @@ public class UserModel : PageModel
         else if (row.Username != name
                  && await _db.ProfileUsers.AnyAsync(t => t.ProfileId == profileId && t.Username == name && t.Id != row.Id))
         {
-            TempData["FlashError"] = $"Der Benutzername \"{name}\" wird bereits verwendet.";
+            TempData["FlashError"] = _t["profiles.errUsernameTaken", name];
             return RedirectToPage(new { profileId, id });
         }
 
@@ -84,7 +86,7 @@ public class UserModel : PageModel
 
         await _db.SaveChangesAsync();
         await _profiles.TouchAsync(profileId);
-        TempData["Flash"] = $"Benutzer \"{row.Username}\" gespeichert.";
+        TempData["Flash"] = _t["profiles.userSaved", row.Username];
         return RedirectToPage(new { profileId, id = row.Id });
     }
 
@@ -98,7 +100,7 @@ public class UserModel : PageModel
             await _profiles.TouchAsync(profileId);
             // Deliberately not propagated: users are add-only on the instance, so removing one here
             // stops future rollouts but never deletes the account on a running site.
-            TempData["Flash"] = "Benutzer aus dem Profil entfernt. Bereits ausgerollte Konten bleiben auf den Instanzen bestehen.";
+            TempData["Flash"] = _t["profiles.userRemoved"];
         }
         return RedirectToPage("Edit", new { id = profileId, tab = "users" });
     }

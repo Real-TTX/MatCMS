@@ -17,10 +17,11 @@ public class IndexModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly EmailService _email;
+    private readonly Localizer _t;
 
-    public IndexModel(AppDbContext db, EmailService email)
+    public IndexModel(AppDbContext db, EmailService email, Localizer t)
     {
-        _db = db; _email = email;
+        _db = db; _email = email; _t = t;
     }
 
     public List<SpooledMail> Items { get; private set; } = new();
@@ -94,8 +95,8 @@ public class IndexModel : PageModel
         await _db.SaveChangesAsync();
 
         TempData["Flash"] = rows.Count == 0
-            ? "Nichts erneut zu versuchen."
-            : $"{rows.Count} Nachricht(en) zurück in die Warteschlange.";
+            ? _t["spool.msg.nothing"]
+            : _t["spool.msg.requeued", rows.Count];
         return RedirectToPage(new { instance, status });
     }
 
@@ -107,7 +108,7 @@ public class IndexModel : PageModel
         _db.SpooledMails.RemoveRange(rows);
         await _db.SaveChangesAsync();
 
-        TempData["Flash"] = $"{rows.Count} abgeschlossene Nachricht(en) entfernt.";
+        TempData["Flash"] = _t["spool.msg.cleared", rows.Count];
         return RedirectToPage(new { instance, status });
     }
 }

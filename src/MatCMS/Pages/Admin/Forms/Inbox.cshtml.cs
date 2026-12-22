@@ -11,7 +11,8 @@ namespace MatCMS.Pages.Admin.Forms;
 public class InboxModel : PageModel
 {
     private readonly AppDbContext _db;
-    public InboxModel(AppDbContext db) => _db = db;
+    private readonly MatCMS.Services.Localizer _t;
+    public InboxModel(AppDbContext db, MatCMS.Services.Localizer t) { _db = db; _t = t; }
 
     public const int Show = 500;
     public record Row(int Id, int FormId, string FormName, DateTime CreatedAt, bool IsRead, string Summary);
@@ -34,7 +35,7 @@ public class InboxModel : PageModel
     public async Task<IActionResult> OnPostMarkAllReadAsync()
     {
         await _db.FormSubmissions.Where(s => !s.IsRead).ExecuteUpdateAsync(x => x.SetProperty(s => s.IsRead, true));
-        TempData["Flash"] = "Alle Eingänge als gelesen markiert.";
+        TempData["Flash"] = _t["inbox.allRead"];
         return RedirectToPage();
     }
 }

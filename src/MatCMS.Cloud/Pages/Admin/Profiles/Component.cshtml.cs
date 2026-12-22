@@ -16,11 +16,13 @@ public class ComponentModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly ProfileService _profiles;
+    private readonly Localizer _t;
 
-    public ComponentModel(AppDbContext db, ProfileService profiles)
+    public ComponentModel(AppDbContext db, ProfileService profiles, Localizer t)
     {
         _db = db;
         _profiles = profiles;
+        _t = t;
     }
 
     public Profile Owner { get; private set; } = new();
@@ -62,7 +64,7 @@ public class ComponentModel : PageModel
     {
         if (string.IsNullOrWhiteSpace(type) || string.IsNullOrWhiteSpace(name))
         {
-            TempData["FlashError"] = "Typ und Name sind erforderlich.";
+            TempData["FlashError"] = _t["components.errTypeName"];
             return RedirectToPage(new { profileId, id });
         }
 
@@ -71,7 +73,7 @@ public class ComponentModel : PageModel
         try { using var _ = JsonDocument.Parse(fields); }
         catch
         {
-            TempData["FlashError"] = "Die Feld-Definition ist kein gültiges JSON.";
+            TempData["FlashError"] = _t["components.errFields"];
             return RedirectToPage(new { profileId, id });
         }
 
@@ -90,7 +92,7 @@ public class ComponentModel : PageModel
         else if (row.Type != slug
                  && await _db.ProfileComponents.AnyAsync(c => c.ProfileId == profileId && c.Type == slug && c.Id != row.Id))
         {
-            TempData["FlashError"] = $"Der Typ \"{slug}\" wird in diesem Profil bereits verwendet.";
+            TempData["FlashError"] = _t["profiles.errComponentType", slug];
             return RedirectToPage(new { profileId, id });
         }
 
@@ -103,7 +105,7 @@ public class ComponentModel : PageModel
 
         await _db.SaveChangesAsync();
         await _profiles.TouchAsync(profileId);
-        TempData["Flash"] = $"Komponente \"{row.Name}\" gespeichert.";
+        TempData["Flash"] = _t["components.saved", row.Name];
         return RedirectToPage(new { profileId, id = row.Id });
     }
 
@@ -115,7 +117,7 @@ public class ComponentModel : PageModel
             _db.ProfileComponents.Remove(row);
             await _db.SaveChangesAsync();
             await _profiles.TouchAsync(profileId);
-            TempData["Flash"] = "Komponente aus dem Profil entfernt. Auf den Instanzen bleibt sie bestehen.";
+            TempData["Flash"] = _t["profiles.componentRemoved"];
         }
         return RedirectToPage("Edit", new { id = profileId, tab = "components" });
     }

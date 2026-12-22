@@ -24,12 +24,14 @@ public class PluginModel : PageModel
     private readonly AppDbContext _db;
     private readonly Services.ProfileService _profiles;
     private readonly Services.StoreService _store;
+    private readonly Services.Localizer _t;
 
-    public PluginModel(AppDbContext db, Services.ProfileService profiles, Services.StoreService store)
+    public PluginModel(AppDbContext db, Services.ProfileService profiles, Services.StoreService store, Services.Localizer t)
     {
         _db = db;
         _profiles = profiles;
         _store = store;
+        _t = t;
     }
 
     /// <summary>The plugin's pictures for the sites' store dialog, cover first.</summary>
@@ -68,12 +70,12 @@ public class PluginModel : PageModel
     {
         if (bundle is null || bundle.Length == 0)
         {
-            TempData["FlashError"] = "Bitte eine Plugin-ZIP auswählen.";
+            TempData["FlashError"] = _t["profiles.errPluginZip"];
             return RedirectToPage(new { id });
         }
         if (bundle.Length > 90L * 1024 * 1024)
         {
-            TempData["FlashError"] = "Die Datei ist zu groß (max. 90 MB).";
+            TempData["FlashError"] = _t["profiles.errPluginSize"];
             return RedirectToPage(new { id });
         }
 
@@ -84,7 +86,7 @@ public class PluginModel : PageModel
         var meta = StoreBundle.ReadMeta(bytes);
         if (meta is null)
         {
-            TempData["FlashError"] = "Das ist kein gültiges MatCMS-Plugin-Paket (plugin.json fehlt oder ist fehlerhaft).";
+            TempData["FlashError"] = _t["profiles.errPluginBundle"];
             return RedirectToPage(new { id });
         }
 
@@ -104,7 +106,7 @@ public class PluginModel : PageModel
 
         await _db.SaveChangesAsync();
         await TouchUsersAsync(row.Id);
-        TempData["Flash"] = $"Plugin \"{meta.Name}\" (Version {meta.Version}) im Store gespeichert.";
+        TempData["Flash"] = _t["store.pluginUploaded", meta.Name, meta.Version];
         return RedirectToPage(new { id = row.Id });
     }
 
@@ -115,20 +117,20 @@ public class PluginModel : PageModel
 
         if (string.IsNullOrWhiteSpace(name))
         {
-            TempData["FlashError"] = "Der Name ist erforderlich.";
+            TempData["FlashError"] = _t["profiles.errNameRequired"];
             return RedirectToPage(new { id });
         }
 
         // Taken over from the MatCMS Store: repacking would change the bytes the signature is about (the sites check it).
         if (row.Origin == Services.MatcmsStoreService.Origin)
         {
-            TempData["FlashError"] = "Dieses Plugin kommt aus dem MatCMS Store und wird hier nicht bearbeitet – eine neue Version kommt über „Übernehmen“ im Reiter MatCMS Store.";
+            TempData["FlashError"] = _t["store.matcms.errReadOnly"];
             return RedirectToPage(new { id });
         }
         var repacked = StoreBundle.Repack(row.Bundle, row.Key, name.Trim(), description?.Trim() ?? "", version?.Trim() ?? "", code ?? "");
         if (repacked is null)
         {
-            TempData["FlashError"] = "Das Plugin-Paket konnte nicht neu gepackt werden.";
+            TempData["FlashError"] = _t["profiles.errPluginRepack"];
             return RedirectToPage(new { id });
         }
 
@@ -140,7 +142,7 @@ public class PluginModel : PageModel
 
         await _db.SaveChangesAsync();
         await TouchUsersAsync(id);
-        TempData["Flash"] = $"Plugin \"{row.Name}\" gespeichert.";
+        TempData["Flash"] = _t["profiles.pluginSaved", row.Name];
         return RedirectToPage(new { id });
     }
 
@@ -154,7 +156,7 @@ public class PluginModel : PageModel
             await _db.SaveChangesAsync();
             // The selections cascade away with it, so every profile that used it changes — bump them.
             foreach (var profileId in affected.Distinct()) await _profiles.TouchAsync(profileId);
-            TempData["Flash"] = "Plugin aus dem Store entfernt. Auf den Instanzen bleibt es bestehen.";
+            TempData["Flash"] = _t["store.pluginRemoved"];
         }
         return RedirectToPage("Index");
     }
@@ -169,18 +171,18 @@ public class PluginModel : PageModel
     public async Task<IActionResult> OnPostImageAddAsync(int id, List<IFormFile>? images, string? caption)
     {
         if (await KeyOfAsync(id) is not { } key) return RedirectToPage("Index");
-        if (images is null || images.Count == 0) { TempData["FlashError"] = "Bitte ein Bild auswählen."; return BackToImages(id); }
+        if (images is null || images.Count == 0) { TempData["FlashError"] = _t["store.errImage"]; return BackToImages(id); }
         var added = 0;
         var errors = new List<string>();
         foreach (var file in images)
         {
-            if (file.Length > Services.StoreService.MaxPluginImageBytes) { errors.Add($"{file.FileName}: zu groß (max. {Services.StoreService.MaxPluginImageBytes / 1024 / 1024} MB)."); continue; }
+            if (file.Length > Services.StoreService.MaxPluginImageBytes) { errors.Add(_t["store.errImageSize", file.FileName, Services.StoreService.MaxPluginImageBytes / 1024 / 1024]); continue; }
             using var ms = new MemoryStream();
             await file.CopyToAsync(ms);
             var (newId, error) = await _store.AddPluginImageAsync(key, ms.ToArray(), images.Count == 1 ? caption : null);
             if (newId is null) errors.Add($"{file.FileName}: {error}"); else added++;
         }
-        if (added > 0) TempData["Flash"] = added == 1 ? "Bild hinzugefügt." : $"{added} Bilder hinzugefügt.";
+        if (added > 0) TempData["Flash"] = added == 1 ? _t["store.imageAdded"] : _t["store.imagesAdded", added];
         if (errors.Count > 0) TempData["FlashError"] = string.Join(" ", errors);
         return BackToImages(id);
     }
@@ -189,14 +191,14 @@ public class PluginModel : PageModel
     {
         if (await KeyOfAsync(id) is not { } key) return RedirectToPage("Index");
         await _store.SetPluginPublisherAsync(key, publisher, publisherUrl);
-        TempData["Flash"] = string.IsNullOrWhiteSpace(publisher) ? "Herausgeber entfernt." : "Herausgeber gespeichert.";
+        TempData["Flash"] = string.IsNullOrWhiteSpace(publisher) ? _t["store.publisherRemoved"] : _t["store.publisherSaved"];
         return Redirect(Url.Page("Plugin", new { id }) + "#herausgeber");
     }
 
     public async Task<IActionResult> OnPostImageCaptionAsync(int id, int imageId, string? caption)
     {
         if (await KeyOfAsync(id) is not { } key) return RedirectToPage("Index");
-        if (await _store.SetPluginImageCaptionAsync(key, imageId, caption)) TempData["Flash"] = "Bildunterschrift gespeichert.";
+        if (await _store.SetPluginImageCaptionAsync(key, imageId, caption)) TempData["Flash"] = _t["store.imageCaptionSaved"];
         return BackToImages(id);
     }
 
@@ -210,7 +212,7 @@ public class PluginModel : PageModel
     public async Task<IActionResult> OnPostImageDeleteAsync(int id, int imageId)
     {
         if (await KeyOfAsync(id) is not { } key) return RedirectToPage("Index");
-        if (await _store.DeletePluginImageAsync(key, imageId)) TempData["Flash"] = "Bild entfernt.";
+        if (await _store.DeletePluginImageAsync(key, imageId)) TempData["Flash"] = _t["store.imageRemoved"];
         return BackToImages(id);
     }
 

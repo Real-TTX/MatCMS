@@ -10,7 +10,8 @@ public class EditMenuModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly MatCMS.Services.SiteContext _site;
-    public EditMenuModel(AppDbContext db, MatCMS.Services.SiteContext site) { _db = db; _site = site; }
+    private readonly MatCMS.Services.Localizer _t;
+    public EditMenuModel(AppDbContext db, MatCMS.Services.SiteContext site, MatCMS.Services.Localizer t) { _db = db; _site = site; _t = t; }
 
     public Menu Current { get; private set; } = default!;
     public List<MenuItem> Items { get; private set; } = new();
@@ -63,14 +64,14 @@ public class EditMenuModel : PageModel
         var name = (Name ?? "").Trim();
         if (string.IsNullOrWhiteSpace(name))
         {
-            Error = "Bitte einen Namen angeben.";
+            Error = _t["menus.errName"];
             await BuildLocalesAsync(m.Key, locale);
             await LoadItemsAsync(m.Key, SelectedLocale);
             return Page();
         }
         m.Name = name;
         await _db.SaveChangesAsync();
-        TempData["Flash"] = "Menü gespeichert.";
+        TempData["Flash"] = _t["menus.menuSaved"];
         return RedirectToPage(new { id, locale });
     }
 
@@ -80,14 +81,14 @@ public class EditMenuModel : PageModel
         if (m is null) return RedirectToPage("Index");
         if (m.BuiltIn)
         {
-            TempData["FlashError"] = "Dieses Menü kann nicht gelöscht werden.";
+            TempData["FlashError"] = _t["menus.errBuiltIn"];
             return RedirectToPage(new { id });
         }
         var items = await _db.MenuItems.Where(x => x.Menu == m.Key).ToListAsync();
         _db.MenuItems.RemoveRange(items);
         _db.Menus.Remove(m);
         await _db.SaveChangesAsync();
-        TempData["Flash"] = "Menü gelöscht.";
+        TempData["Flash"] = _t["menus.menuDeleted"];
         return RedirectToPage("Index");
     }
 
@@ -98,7 +99,7 @@ public class EditMenuModel : PageModel
         {
             _db.MenuItems.Remove(item);
             await _db.SaveChangesAsync();
-            TempData["Flash"] = "Menüpunkt gelöscht.";
+            TempData["Flash"] = _t["menus.itemDeleted"];
         }
         return RedirectToPage(new { id, locale });
     }

@@ -23,11 +23,13 @@ public class DetailsModel : PageModel, IAsyncPageFilter
     private readonly BackupStore _backups;
     private readonly OperatorScope _scope;
     private readonly MatCMS.Cloud.Services.Proxy.ProxyService _proxy;
+    private readonly Localizer _t;
 
     public DetailsModel(AppDbContext db, InstanceService instances, ReleaseWatcher releases, HostingActionsService hosting, BackupStore backups, OperatorScope scope,
         MatCMS.Cloud.Services.Proxy.ProxyService proxy, MatCMS.Cloud.Services.Nodes.MigrationService migrations, DockerHostService docker,
-        StatsService stats, MatCMS.Cloud.Services.Nodes.HostLabels hostLabels)
+        StatsService stats, MatCMS.Cloud.Services.Nodes.HostLabels hostLabels, Localizer t)
     {
+        _t = t;
         _stats = stats;
         _hostLabels = hostLabels;
         _db = db;
@@ -66,13 +68,13 @@ public class DetailsModel : PageModel, IAsyncPageFilter
         if (Item.NodeId is not null)
         {
             var ok = await _docker.IsReachableAsync(HttpContext.RequestAborted);
-            MoveTargets.Add(("local", _hostLabels.Text(null, null) + (ok ? "" : " — Docker nicht erreichbar"), ok));
+            MoveTargets.Add(("local", ok ? _hostLabels.Text(null, null) : _t["migrate.targetNoDocker", _hostLabels.Text(null, null)], ok));
         }
         var now = DateTime.UtcNow;
         foreach (var n in await _db.Nodes.AsNoTracking().Where(n => !n.Revoked && n.Id != Item.NodeId).OrderBy(n => n.Name).ToListAsync())
         {
             var on = n.IsOnline(now);
-            MoveTargets.Add((n.Id.ToString(), n.Name + (on ? "" : " — nicht verbunden"), on));
+            MoveTargets.Add((n.Id.ToString(), on ? n.Name : _t["migrate.targetOffline", n.Name], on));
         }
     }
 
@@ -85,10 +87,10 @@ public class DetailsModel : PageModel, IAsyncPageFilter
         if (target != "local")
         {
             node = int.TryParse(target, out var nid) ? await _db.Nodes.FindAsync(nid) : null;
-            if (node is null) { TempData["FlashError"] = "Bitte ein Ziel wählen."; return RedirectToPage(new { id, tab = "hosting" }); }
+            if (node is null) { TempData["FlashError"] = _t["migrate.msg.chooseTarget"]; return RedirectToPage(new { id, tab = "hosting" }); }
         }
         var (m, err) = await _migrations.StartAsync(item, node, removeSource, "ui:" + User.Identity?.Name, HttpContext.RequestAborted);
-        TempData[m is null ? "FlashError" : "Flash"] = err ?? $"Umzug nach „{m!.ToName}“ gestartet — die Website ist dabei kurz offline.";
+        TempData[m is null ? "FlashError" : "Flash"] = err ?? _t["migrate.msg.started", m!.ToName];
         return RedirectToPage(new { id, tab = "hosting" });
     }
 
@@ -312,14 +314,14 @@ public class DetailsModel : PageModel, IAsyncPageFilter
 
         if (item.Status != InstanceStatus.Approved)
         {
-            TempData["FlashError"] = "Eine nicht freigegebene Instanz wird nicht um ein Backup gebeten.";
+            TempData["FlashError"] = _t["instances.msg.backupNotApproved"];
             return RedirectToPage(new { id });
         }
         // A request that is already outstanding is left alone. Bumping it would make the instance
         // start over, and the work already under way would answer an id nobody waits for any more.
         if (item.BackupRequestId > 0 && item.BackupRequestError is null && item.RemovalPending)
         {
-            TempData["FlashError"] = "Für diese Instanz läuft bereits eine Anforderung.";
+            TempData["FlashError"] = _t["instances.msg.backupRunning"];
             return RedirectToPage(new { id });
         }
 
@@ -327,7 +329,7 @@ public class DetailsModel : PageModel, IAsyncPageFilter
         _instances.Log(item, InstanceEventKind.BackupRequested,
             "Backup in der Cloud angefordert — die Instanz holt es beim nächsten Kontakt.");
         await _db.SaveChangesAsync();
-        TempData["Flash"] = "Backup angefordert. Es trifft beim nächsten Kontakt der Instanz ein.";
+        TempData["Flash"] = _t["instances.msg.backupRequested"];
         return RedirectToPage(new { id });
     }
 
@@ -347,7 +349,7 @@ public class DetailsModel : PageModel, IAsyncPageFilter
 
         if (file is null || file.Length == 0)
         {
-            TempData["FlashError"] = "Keine Datei ausgewählt.";
+            TempData["FlashError"] = _t["instances.msg.noFile"];
             return RedirectToPage(new { id, tab = "backup" });
         }
 
@@ -359,7 +361,7 @@ public class DetailsModel : PageModel, IAsyncPageFilter
 
         if (!result.Ok || result.Backup is null)
         {
-            TempData["FlashError"] = result.Error ?? "Upload fehlgeschlagen.";
+            TempData["FlashError"] = result.Error ?? _t["instances.msg.uploadFailed"];
             return RedirectToPage(new { id, tab = "backup" });
         }
 
@@ -374,12 +376,12 @@ public class DetailsModel : PageModel, IAsyncPageFilter
             // picked up once the instance is approved, so we set it and say so rather than refuse.
             await _backups.RequestRestoreAsync(result.Backup);
             TempData["Flash"] = item.Status == InstanceStatus.Approved
-                ? $"„{result.Backup.FileName}“ hochgeladen und wird beim nächsten Kontakt der Instanz zurückgespielt."
-                : $"„{result.Backup.FileName}“ hochgeladen und zum Einspielen vorgemerkt — es wird erst nach Freigabe der Instanz zurückgespielt.";
+                ? _t["instances.msg.uploadRestoring", result.Backup.FileName]
+                : _t["instances.msg.uploadRestoreLater", result.Backup.FileName];
         }
         else
         {
-            TempData["Flash"] = $"„{result.Backup.FileName}“ hochgeladen. Zum Einspielen „Zurückspielen“ in der Liste wählen.";
+            TempData["Flash"] = _t["instances.msg.uploaded", result.Backup.FileName];
         }
         return RedirectToPage(new { id, tab = "backup" });
     }
@@ -393,7 +395,7 @@ public class DetailsModel : PageModel, IAsyncPageFilter
         if (row is null) return RedirectToPage(new { id, tab = "backup" });
 
         await _backups.RequestRestoreAsync(row);
-        TempData["Flash"] = $"„{row.FileName}“ wird beim nächsten Kontakt der Instanz zurückgespielt.";
+        TempData["Flash"] = _t["backups.msg.restoring", row.FileName];
         return RedirectToPage(new { id, tab = "backup" });
     }
 
@@ -403,7 +405,7 @@ public class DetailsModel : PageModel, IAsyncPageFilter
         if (row is null) return RedirectToPage(new { id, tab = "backup" });
 
         await _backups.CancelRestoreAsync(row);
-        TempData["Flash"] = "Anforderung zurückgenommen.";
+        TempData["Flash"] = _t["backups.msg.withdrawn"];
         return RedirectToPage(new { id, tab = "backup" });
     }
 
@@ -413,7 +415,7 @@ public class DetailsModel : PageModel, IAsyncPageFilter
         if (row is null) return RedirectToPage(new { id, tab = "backup" });
 
         await _backups.DeleteAsync(row);
-        TempData["Flash"] = $"„{row.FileName}“ gelöscht.";
+        TempData["Flash"] = _t["backups.msg.deleted", row.FileName];
         return RedirectToPage(new { id, tab = "backup" });
     }
 
@@ -423,7 +425,7 @@ public class DetailsModel : PageModel, IAsyncPageFilter
         if (item is null) return RedirectToPage("Index");
 
         await _instances.SetStatusAsync(item, InstanceStatus.Approved);
-        TempData["Flash"] = "Instanz freigegeben.";
+        TempData["Flash"] = _t["instances.msg.approved"];
         return RedirectToPage(new { id });
     }
 
@@ -433,7 +435,7 @@ public class DetailsModel : PageModel, IAsyncPageFilter
         if (item is null) return RedirectToPage("Index");
 
         await _instances.SetStatusAsync(item, InstanceStatus.Rejected);
-        TempData["Flash"] = "Instanz abgelehnt.";
+        TempData["Flash"] = _t["instances.msg.rejected"];
         return RedirectToPage(new { id });
     }
 
@@ -462,7 +464,7 @@ public class DetailsModel : PageModel, IAsyncPageFilter
             await _db.SaveChangesAsync();
         }
 
-        TempData["Flash"] = "Profil zugewiesen.";
+        TempData["Flash"] = _t["instances.msg.profileAssigned"];
         return RedirectToPage(new { id });
     }
 
@@ -472,8 +474,8 @@ public class DetailsModel : PageModel, IAsyncPageFilter
         var item = await _db.Instances.FindAsync(id);
         if (item is null) return RedirectToPage("Index");
         await ops.SetNativePluginsAsync(item, nativePlugins);
-        TempData["Flash"] = (item.NativePlugins switch { "allow" => "Native Plugins erlaubt", "deny" => "Native Plugins verboten", _ => "Native Plugins wie im Profil" })
-            + (item.ProfileId is null ? " — die Instanz hat noch kein Profil und bekommt den Wert erst mit einem." : " — die Instanz übernimmt das beim nächsten Kontakt.");
+        TempData["Flash"] = _t[item.ProfileId is null ? "instances.msg.appliesNoProfile" : "instances.msg.appliesNextContact",
+            item.NativePlugins switch { "allow" => _t["instances.msg.nativePluginsAllow"], "deny" => _t["instances.msg.nativePluginsDeny"], _ => _t["instances.msg.nativePluginsProfile"] }];
         return Redirect(Url.Page("Details", new { id }) + "?tab=config");
     }
 
@@ -483,8 +485,8 @@ public class DetailsModel : PageModel, IAsyncPageFilter
         var item = await _db.Instances.FindAsync(id);
         if (item is null) return RedirectToPage("Index");
         await ops.SetMatcmsStoreAsync(item, matcmsStore);
-        TempData["Flash"] = (item.MatcmsStore switch { "allow" => "MatCMS Store erlaubt", "deny" => "MatCMS Store verboten", _ => "MatCMS Store wie im Profil" })
-            + (item.ProfileId is null ? " — die Instanz hat noch kein Profil und bekommt den Wert erst mit einem." : " — die Instanz übernimmt das beim nächsten Kontakt.");
+        TempData["Flash"] = _t[item.ProfileId is null ? "instances.msg.appliesNoProfile" : "instances.msg.appliesNextContact",
+            item.MatcmsStore switch { "allow" => _t["instances.msg.matcmsStoreAllow"], "deny" => _t["instances.msg.matcmsStoreDeny"], _ => _t["instances.msg.matcmsStoreProfile"] }];
         return Redirect(Url.Page("Details", new { id }) + "?tab=config");
     }
 
@@ -494,8 +496,8 @@ public class DetailsModel : PageModel, IAsyncPageFilter
         var item = await _db.Instances.FindAsync(id);
         if (item is null) return RedirectToPage("Index");
         await ops.SetSiteMcpAsync(item, siteMcp);
-        TempData["Flash"] = (item.SiteMcp switch { "allow" => "MCP-Server eingeschaltet", "deny" => "MCP-Server ausgeschaltet", _ => "MCP-Server wie im Profil" })
-            + (item.ProfileId is null ? " — die Instanz hat noch kein Profil und bekommt den Wert erst mit einem." : " — die Instanz übernimmt das beim nächsten Kontakt.");
+        TempData["Flash"] = _t[item.ProfileId is null ? "instances.msg.appliesNoProfile" : "instances.msg.appliesNextContact",
+            item.SiteMcp switch { "allow" => _t["instances.msg.siteMcpAllow"], "deny" => _t["instances.msg.siteMcpDeny"], _ => _t["instances.msg.siteMcpProfile"] }];
         return Redirect(Url.Page("Details", new { id }) + "?tab=config#site-mcp");
     }
 
@@ -512,7 +514,7 @@ public class DetailsModel : PageModel, IAsyncPageFilter
         else
         {
             TempData["SiteKey"] = made.Key;
-            TempData["Flash"] = "Schlüssel angelegt — die Website übernimmt ihn beim nächsten Kontakt.";
+            TempData["Flash"] = _t["instances.msg.siteKeyCreated"];
         }
         return Redirect(Url.Page("Details", new { id }) + "?tab=config#site-mcp");
     }
@@ -521,8 +523,8 @@ public class DetailsModel : PageModel, IAsyncPageFilter
     {
         var item = await _db.Instances.FindAsync(id);
         if (item is null) return RedirectToPage("Index");
-        TempData[await keys.RevokeAsync(item, keyId, HttpContext.RequestAborted) ? "Flash" : "FlashError"] =
-            "Schlüssel widerrufen — die Website übernimmt das beim nächsten Kontakt.";
+        if (await keys.RevokeAsync(item, keyId, HttpContext.RequestAborted)) TempData["Flash"] = _t["instances.msg.siteKeyRevoked"];
+        else TempData["FlashError"] = _t["instances.msg.siteKeyGone"];
         return Redirect(Url.Page("Details", new { id }) + "?tab=config#site-mcp");
     }
 
@@ -532,7 +534,7 @@ public class DetailsModel : PageModel, IAsyncPageFilter
         var item = await _db.Instances.FindAsync(id);
         if (item is null) return RedirectToPage("Index");
         var r = await ops.SetMailSenderAsync(item, mailFromName);
-        if (r.Ok) TempData["Flash"] = item.MailFromName is null ? "Absendername wie im Profil." : $"Absendername „{item.MailFromName}“ gespeichert.";
+        if (r.Ok) TempData["Flash"] = item.MailFromName is null ? _t["instances.msg.senderProfile"] : _t["instances.msg.senderSaved", item.MailFromName];
         else TempData["FlashError"] = r.Error;
         return Redirect(Url.Page("Details", new { id }) + "?tab=config");
     }
@@ -546,7 +548,7 @@ public class DetailsModel : PageModel, IAsyncPageFilter
         item.ResyncRequestedAt = DateTime.UtcNow;
         item.LastSyncError = null;
         await _db.SaveChangesAsync();
-        TempData["Flash"] = "Neu-Synchronisierung angefordert — die Instanz wendet das Profil beim nächsten Kontakt erneut an.";
+        TempData["Flash"] = _t["instances.msg.resync"];
         return RedirectToPage(new { id });
     }
 
@@ -567,7 +569,7 @@ public class DetailsModel : PageModel, IAsyncPageFilter
         item.Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
         await _db.SaveChangesAsync();
 
-        TempData["Flash"] = "Gespeichert.";
+        TempData["Flash"] = _t["common.saved"];
         return RedirectToPage(new { id });
     }
 
@@ -578,7 +580,7 @@ public class DetailsModel : PageModel, IAsyncPageFilter
 
         NewToken = await _instances.RotateTokenAsync(item);
         await LoadAsync(id);
-        TempData["FlashError"] = "Der alte Token gilt nicht mehr — die Instanz meldet sich erst wieder, wenn der neue eingetragen ist.";
+        TempData["FlashError"] = _t["instances.msg.tokenRotated"];
         return Page();
     }
 
@@ -672,9 +674,9 @@ public class DetailsModel : PageModel, IAsyncPageFilter
         var s = await _proxy.StatusAsync(item, checkProvider: true, HttpContext.RequestAborted);
         var msg = s.RouteExists switch
         {
-            true => $"Route für „{s.Domain}“ ist beim Proxy vorhanden.",
-            false => $"Route für „{s.Domain}“ fehlt beim Proxy — bitte erneut veröffentlichen.",
-            _ => s.RouteId is null ? "Kein Proxy-Routing (nur vermerkt) — nichts zu prüfen." : "Der Proxy konnte nicht befragt werden.",
+            true => _t["hosting.msg.routeExists", s.Domain ?? ""],
+            false => _t["hosting.msg.routeMissing", s.Domain ?? ""],
+            _ => s.RouteId is null ? _t["hosting.msg.routeNone"] : _t["hosting.msg.routeUnknown"],
         };
         return Flash(new HostingActionsService.ActionResult(s.RouteExists != false, msg), id);
     }
@@ -686,7 +688,7 @@ public class DetailsModel : PageModel, IAsyncPageFilter
         var item = await _db.Instances.AsNoTracking().FirstOrDefaultAsync(i => i.Id == id);
         if (item is null) return NotFound();
         var (ok, text) = await _hosting.LogsAsync(item, tail, HttpContext.RequestAborted);
-        return Content(ok ? (text.Length == 0 ? "(keine Ausgabe)" : text) : "Fehler: " + text, "text/plain; charset=utf-8");
+        return Content(ok ? (text.Length == 0 ? _t["hosting.msg.logsEmpty"] : text) : _t["hosting.msg.logsError", text], "text/plain; charset=utf-8");
     }
 
     // Das frühere OnPostDelete ist absichtlich weg. Es löschte nur die Zeile — der Container lief
@@ -713,8 +715,8 @@ public class DetailsModel : PageModel, IAsyncPageFilter
         await _db.SaveChangesAsync();
 
         TempData["Flash"] = rows.Count == 0
-            ? "Nichts erneut zu versuchen."
-            : $"{rows.Count} Nachricht(en) zurück in die Warteschlange.";
+            ? _t["spool.msg.nothing"]
+            : _t["spool.msg.requeued", rows.Count];
         return RedirectToPage(new { id, tab = "mail" });
     }
 

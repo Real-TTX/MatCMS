@@ -9,7 +9,8 @@ namespace MatCMS.Pages.Admin.Forms;
 public class IndexModel : PageModel
 {
     private readonly AppDbContext _db;
-    public IndexModel(AppDbContext db) => _db = db;
+    private readonly MatCMS.Services.Localizer _t;
+    public IndexModel(AppDbContext db, MatCMS.Services.Localizer t) { _db = db; _t = t; }
 
     public record Row(Form Form, int Total, int Unread);
 
@@ -37,7 +38,7 @@ public class IndexModel : PageModel
         {
             _db.Forms.Remove(form); // cascades to submissions
             await _db.SaveChangesAsync();
-            TempData["Flash"] = $"Formular „{form.Name}“ gelöscht.";
+            TempData["Flash"] = _t["forms.deleted", form.Name];
         }
         return RedirectToPage();
     }

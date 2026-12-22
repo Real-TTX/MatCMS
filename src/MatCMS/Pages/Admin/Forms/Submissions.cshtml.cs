@@ -10,7 +10,8 @@ namespace MatCMS.Pages.Admin.Forms;
 public class SubmissionsModel : PageModel
 {
     private readonly AppDbContext _db;
-    public SubmissionsModel(AppDbContext db) => _db = db;
+    private readonly MatCMS.Services.Localizer _t;
+    public SubmissionsModel(AppDbContext db, MatCMS.Services.Localizer t) { _db = db; _t = t; }
 
     public Form Current { get; private set; } = default!;
     public List<Row> Items { get; private set; } = new();
@@ -51,7 +52,7 @@ public class SubmissionsModel : PageModel
         {
             _db.FormSubmissions.Remove(s);
             await _db.SaveChangesAsync();
-            TempData["Flash"] = "Eintrag gelöscht.";
+            TempData["Flash"] = _t["forms.submissionDeleted"];
         }
         return RedirectToPage(new { id });
     }

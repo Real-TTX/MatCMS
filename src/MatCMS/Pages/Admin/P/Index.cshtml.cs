@@ -79,7 +79,7 @@ public class IndexModel : PageModel
         catch (Exception ex)
         {
             _registry.AddLog(section.Owner, $"{Request.Method} /{path}: {ex.Message}");
-            Html = "<div class=\"alert alert-error\">Plugin-Fehler: " + System.Net.WebUtility.HtmlEncode(ex.Message) + "</div>";
+            Html = "<div class=\"alert alert-error\">" + _t["plugins.pageError", System.Net.WebUtility.HtmlEncode(ex.Message)] + "</div>";
             result = PluginResult.Page(Html);
         }
 

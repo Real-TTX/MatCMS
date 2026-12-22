@@ -26,14 +26,16 @@ public class LoginModel : PageModel
     private readonly MatPlatformSettings _platform;
     private readonly AppDbContext _db;
     private readonly ILogger<LoginModel> _log;
+    private readonly Localizer _t;
 
-    public LoginModel(AuthService auth, IDataProtectionProvider dp, MatPlatformSettings platform, AppDbContext db, ILogger<LoginModel> log)
+    public LoginModel(AuthService auth, IDataProtectionProvider dp, MatPlatformSettings platform, AppDbContext db, ILogger<LoginModel> log, Localizer t)
     {
         _auth = auth;
         _dp = dp;
         _platform = platform;
         _db = db;
         _log = log;
+        _t = t;
     }
 
     [BindProperty] public string Username { get; set; } = "";
@@ -61,10 +63,10 @@ public class LoginModel : PageModel
             return Redirect(SafeReturn(returnUrl));
         ReturnUrl = returnUrl;
         Prepare();
-        if (twofa == "locked") Error = "Zu viele falsche Codes. Bitte melde dich erneut an.";
-        if (twofa == "expired") Error = "Die Anmeldung ist abgelaufen. Bitte melde dich erneut an.";
-        if (Flag("ssoError")) Error = "Die Anmeldung über MatIdentity ist fehlgeschlagen. Du kannst dich hier mit deinem Cloud-Konto anmelden.";
-        if (Flag("denied")) Error = "MatIdentity hat dich angemeldet, aber die Cloud hat das Konto abgelehnt.";
+        if (twofa == "locked") Error = _t["login.2fa.locked"];
+        if (twofa == "expired") Error = _t["login.2fa.expired"];
+        if (Flag("ssoError")) Error = _t["login.identityFailed"];
+        if (Flag("denied")) Error = _t["login.identityDenied"];
 
         // Auto login: straight on to MatIdentity, no local form in the way.
         if (IdentityEnabled && !Flag("local") && !Flag("signedOut") && !Flag("ssoError") && !Flag("denied") && twofa is null)
@@ -78,7 +80,7 @@ public class LoginModel : PageModel
             {
                 // MatIdentity cannot be reached (its configuration cannot be read): the local form is the way in.
                 _log.LogWarning(ex, "MatIdentity is not reachable, showing the local sign-in");
-                Error = "MatIdentity ist gerade nicht erreichbar. Du kannst dich hier mit deinem Cloud-Konto anmelden.";
+                Error = _t["login.identityDown"];
             }
         }
 
@@ -92,14 +94,14 @@ public class LoginModel : PageModel
 
         if (string.IsNullOrWhiteSpace(Username) || string.IsNullOrWhiteSpace(Password))
         {
-            Error = "Bitte E-Mail und Passwort eingeben.";
+            Error = _t["login.errMissing"];
             return Page();
         }
 
         var user = await _auth.ValidateAsync(Username.Trim(), Password);
         if (user is null)
         {
-            Error = "E-Mail oder Passwort ist falsch.";
+            Error = _t["login.errWrong"];
             return Page();
         }
 

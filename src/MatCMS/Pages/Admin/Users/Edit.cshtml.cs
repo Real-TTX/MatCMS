@@ -11,12 +11,14 @@ public class EditModel : PageModel
     private readonly AppDbContext _db;
     private readonly AuthService _auth;
     private readonly TwoFactorService _twoFactor;
+    private readonly Localizer _t;
 
-    public EditModel(AppDbContext db, AuthService auth, TwoFactorService twoFactor)
+    public EditModel(AppDbContext db, AuthService auth, TwoFactorService twoFactor, Localizer t)
     {
         _db = db;
         _auth = auth;
         _twoFactor = twoFactor;
+        _t = t;
     }
 
     public User Current { get; private set; } = default!;
@@ -47,7 +49,7 @@ public class EditModel : PageModel
             user.PasswordHash = _auth.HashPassword(NewPassword!);
 
         await _db.SaveChangesAsync();
-        TempData["Flash"] = "Benutzer gespeichert.";
+        TempData["Flash"] = _t["users.saved"];
         return RedirectToPage("Index");
     }
 
@@ -59,7 +61,7 @@ public class EditModel : PageModel
         if (user is null) return NotFound();
 
         await _twoFactor.DisableAsync(user);
-        TempData["Flash"] = "Zwei-Faktor-Authentifizierung wurde zurückgesetzt.";
+        TempData["Flash"] = _t["users.2faResetDone"];
         return RedirectToPage("Edit", new { id });
     }
 }

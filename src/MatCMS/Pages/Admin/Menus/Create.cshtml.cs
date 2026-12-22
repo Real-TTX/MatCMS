@@ -10,7 +10,8 @@ namespace MatCMS.Pages.Admin.Menus;
 public class CreateModel : PageModel
 {
     private readonly AppDbContext _db;
-    public CreateModel(AppDbContext db) => _db = db;
+    private readonly MatCMS.Services.Localizer _t;
+    public CreateModel(AppDbContext db, MatCMS.Services.Localizer t) { _db = db; _t = t; }
 
     [BindProperty] public string Menu { get; set; } = "header";
     [BindProperty] public string? Locale { get; set; }
@@ -52,13 +53,13 @@ public class CreateModel : PageModel
 
         if (string.IsNullOrWhiteSpace(label) || string.IsNullOrWhiteSpace(url))
         {
-            Error = "Bitte Label und Ziel (URL) angeben.";
+            Error = _t["menus.errLabelTarget"];
             return Page();
         }
         // "plugin:shop.cart" stands for a piece a plugin offers; it must be one that exists, else the item would silently never show.
         if (url.StartsWith("plugin:", StringComparison.Ordinal) && !HttpContext.RequestServices.GetRequiredService<MatCMS.Services.Plugins.PluginContributions>().HasMenuElement(url["plugin:".Length..]))
         {
-            Error = "Dieses Plugin-Element gibt es nicht (ist das Plugin eingeschaltet?).";
+            Error = _t["menus.errElement"];
             return Page();
         }
 
@@ -82,7 +83,7 @@ public class CreateModel : PageModel
         });
         await _db.SaveChangesAsync();
 
-        TempData["Flash"] = "Menüpunkt hinzugefügt.";
+        TempData["Flash"] = _t["menus.itemAdded"];
         return MenuId is int mid ? RedirectToPage("EditMenu", new { id = mid, locale = TargetLocale }) : RedirectToPage("Index");
     }
 

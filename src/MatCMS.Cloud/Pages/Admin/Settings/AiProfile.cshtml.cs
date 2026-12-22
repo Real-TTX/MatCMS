@@ -16,10 +16,11 @@ public class AiProfileModel : PageModel
     private readonly AiProfileService _profiles;
     private readonly ChatGptAccounts _accounts;
     private readonly IHttpClientFactory _http;
+    private readonly Localizer _t;
 
-    public AiProfileModel(AiProfileService profiles, ChatGptAccounts accounts, IHttpClientFactory http)
+    public AiProfileModel(AiProfileService profiles, ChatGptAccounts accounts, IHttpClientFactory http, Localizer t)
     {
-        _profiles = profiles; _accounts = accounts; _http = http;
+        _profiles = profiles; _accounts = accounts; _http = http; _t = t;
     }
 
     /// <summary>The sign-in of THIS profile (null while it is not saved yet).</summary>
@@ -66,7 +67,7 @@ public class AiProfileModel : PageModel
         {
             Id = id ?? "", Name = name ?? "", Kind = chat ? "chatgpt" : "openai", BaseUrl = baseUrl ?? "", Model = (chat ? chatgptModel : model) ?? "",
         }, apiKey, clearKey, activate);
-        TempData["Flash"] = activate ? $"KI-Profil „{p.Name}“ gespeichert und aktiviert." : $"KI-Profil „{p.Name}“ gespeichert.";
+        TempData["Flash"] = activate ? _t["aiprof.savedActivated", p.Name] : _t["aiprof.saved", p.Name];
         // A ChatGPT profile that is not signed in yet comes back here: the sign-in is the next step, and it lives on this page.
         if (p.Kind == "chatgpt" && AccountOf(p.Id) is { } acc && !await acc.IsConnectedAsync(HttpContext.RequestAborted)) return RedirectToPage(new { id = p.Id });
         return RedirectToPage("Index", new { tab = "ai" });
@@ -76,7 +77,7 @@ public class AiProfileModel : PageModel
 
     public async Task<IActionResult> OnPostChatGptStartAsync(string? id)
     {
-        if (AccountOf(id) is not { } account) return new JsonResult(new { ok = false, error = "Erst das Profil speichern." });
+        if (AccountOf(id) is not { } account) return new JsonResult(new { ok = false, error = _t["aiprof.errSaveFirst"] });
         var (pending, error) = await account.StartLoginAsync(HttpContext.RequestAborted);
         if (pending is null) return new JsonResult(new { ok = false, error });
         return new JsonResult(new { ok = true, status = ChatGptAuthService.StatusJson(await account.GetStatusAsync(poll: false, HttpContext.RequestAborted)) });
@@ -88,7 +89,7 @@ public class AiProfileModel : PageModel
     public async Task<IActionResult> OnPostChatGptLogoutAsync(string? id)
     {
         if (AccountOf(id) is { } account) await account.LogoutAsync(HttpContext.RequestAborted);
-        TempData["Flash"] = "Von ChatGPT abgemeldet.";
+        TempData["Flash"] = _t["aiprof.signedOut"];
         return RedirectToPage(new { id });
     }
 
@@ -113,14 +114,14 @@ public class AiProfileModel : PageModel
         AiResponse r;
         if (kind == "chatgpt")
             r = string.IsNullOrWhiteSpace(chatgptModel)
-                ? new AiResponse { Ok = false, Error = "Kein ChatGPT-Modell gewählt." }
+                ? new AiResponse { Ok = false, Error = _t["aiprof.errChatGptModel"] }
                 : AccountOf(id) is { } account ? await account.CompleteAsync(chatgptModel.Trim(), req.Messages, HttpContext.RequestAborted)
-                : new AiResponse { Ok = false, Error = "Erst speichern und anmelden." };
+                : new AiResponse { Ok = false, Error = _t["aiprof.errSignIn"] };
         else
         {
             var key = string.IsNullOrWhiteSpace(apiKey) ? _profiles.KeyOf(id) : apiKey.Trim();
             r = key.Length == 0 || string.IsNullOrWhiteSpace(model)
-                ? new AiResponse { Ok = false, Error = "API-Schlüssel oder Modell fehlt." }
+                ? new AiResponse { Ok = false, Error = _t["aiprof.errKeyModel"] }
                 : await ChatCompletionsClient.CompleteAsync(_http.CreateClient(), baseUrl ?? "", key, model.Trim(), req, 16000, null, HttpContext.RequestAborted);
         }
         return new JsonResult(new { ok = r.Ok, text = r.Text, error = r.Error, model = r.Model });

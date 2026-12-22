@@ -17,11 +17,13 @@ public class CreateModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly ProfileService _profiles;
+    private readonly Localizer _t;
 
-    public CreateModel(AppDbContext db, ProfileService profiles)
+    public CreateModel(AppDbContext db, ProfileService profiles, Localizer t)
     {
         _db = db;
         _profiles = profiles;
+        _t = t;
     }
 
     [BindProperty] public string Name { get; set; } = "";
@@ -34,18 +36,18 @@ public class CreateModel : PageModel
         var name = (Name ?? "").Trim();
         if (name.Length == 0)
         {
-            TempData["FlashError"] = "Bitte einen Namen angeben.";
+            TempData["FlashError"] = _t["profiles.errName"];
             return Page();
         }
 
         if (await _db.Profiles.AnyAsync(p => p.Name == name))
         {
-            TempData["FlashError"] = "Ein Profil mit diesem Namen existiert bereits.";
+            TempData["FlashError"] = _t["profiles.errNameTaken"];
             return Page();
         }
 
         var profile = await _profiles.CreateAsync(name, Description);
-        TempData["Flash"] = $"Profil \"{profile.Name}\" angelegt.";
+        TempData["Flash"] = _t["profiles.created", profile.Name];
         // Straight into the new profile: there is nothing to see back in the list, and everything
         // that still needs deciding lives on the profile itself.
         return RedirectToPage("Edit", new { id = profile.Id });

@@ -70,13 +70,13 @@ public class IndexModel : PageModel
         var add = (newEmail ?? "").Trim().ToLowerInvariant();
         if (add.Length > 0)
         {
-            if (!NotificationService.IsEmail(add)) { TempData["FlashError"] = $"„{add}“ ist keine gültige E-Mail-Adresse."; return RedirectToPage(); }
+            if (!NotificationService.IsEmail(add)) { TempData["FlashError"] = _t["notify.msg.invalid", add]; return RedirectToPage(); }
             // A new address starts with every event — what someone adds an address for, most of the time.
             if (!m.Rows.Any(r => r.Key == "e:" + add)) m.Rows.Add(new NotifyRow { Key = "e:" + add, Events = NotifyEvents.All.ToList() });
         }
 
         await _notify.SaveAsync(m);
-        TempData["Flash"] = remove is not null ? $"„{remove[2..]}“ entfernt." : add.Length > 0 ? $"„{add}“ hinzugefügt." : "Benachrichtigungen gespeichert.";
+        TempData["Flash"] = remove is not null ? _t["notify.msg.removed", remove[2..]] : add.Length > 0 ? _t["notify.msg.added", add] : _t["notify.msg.saved"];
         return RedirectToPage();
     }
 }

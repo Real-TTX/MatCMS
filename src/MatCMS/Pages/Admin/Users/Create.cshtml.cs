@@ -11,11 +11,13 @@ public class CreateModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly AuthService _auth;
+    private readonly Localizer _t;
 
-    public CreateModel(AppDbContext db, AuthService auth)
+    public CreateModel(AppDbContext db, AuthService auth, Localizer t)
     {
         _db = db;
         _auth = auth;
+        _t = t;
     }
 
     [BindProperty] public string? Username { get; set; }
@@ -31,13 +33,13 @@ public class CreateModel : PageModel
         var email = (Email ?? "").Trim();
         if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(Password))
         {
-            Error = "E-Mail und Passwort sind erforderlich.";
+            Error = _t["users.errEmailPassword"];
             return Page();
         }
         var emailLower = email.ToLower();
         if (await _db.Users.AnyAsync(u => (u.Email != null && u.Email.ToLower() == emailLower) || u.Username.ToLower() == emailLower))
         {
-            Error = $"Die E-Mail-Adresse „{email}“ ist bereits vergeben.";
+            Error = _t["users.errEmailTaken", email];
             return Page();
         }
 
@@ -51,7 +53,7 @@ public class CreateModel : PageModel
         });
         await _db.SaveChangesAsync();
 
-        TempData["Flash"] = "Benutzer angelegt.";
+        TempData["Flash"] = _t["users.created"];
         return RedirectToPage("Index");
     }
 }

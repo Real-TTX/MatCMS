@@ -10,7 +10,8 @@ namespace MatCMS.Pages.Admin.Pages;
 public class CreateModel : PageModel
 {
     private readonly AppDbContext _db;
-    public CreateModel(AppDbContext db) => _db = db;
+    private readonly Localizer _t;
+    public CreateModel(AppDbContext db, Localizer t) { _db = db; _t = t; }
 
     [BindProperty] public string? Title { get; set; }
     [BindProperty] public string? Slug { get; set; }
@@ -25,17 +26,17 @@ public class CreateModel : PageModel
 
         if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(slug))
         {
-            Error = "Bitte einen Titel (und optional einen Slug) angeben.";
+            Error = _t["pages.errTitle"];
             return Page();
         }
         if (IndexModel.IsReserved(slug))
         {
-            Error = $"Der Slug „{slug}“ ist reserviert und kann nicht verwendet werden.";
+            Error = _t["pages.errSlugReserved", slug];
             return Page();
         }
         if (await _db.Pages.AnyAsync(p => p.Slug == slug && p.Locale == Localizer.DefaultCulture))
         {
-            Error = $"Der Slug „{slug}“ ist bereits vergeben.";
+            Error = _t["pages.errSlugTaken", slug];
             return Page();
         }
 
@@ -50,7 +51,7 @@ public class CreateModel : PageModel
         _db.Pages.Add(page);
         await _db.SaveChangesAsync();
 
-        TempData["Flash"] = "Seite erstellt. Fügen Sie nun Blöcke hinzu.";
+        TempData["Flash"] = _t["pages.created"];
         return RedirectToPage("Editor", new { id = page.Id });
     }
 }

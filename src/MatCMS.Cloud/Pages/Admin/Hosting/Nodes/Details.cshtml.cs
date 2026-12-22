@@ -39,6 +39,7 @@ public class DetailsModel : PageModel
     {
         _db = db; _nodes = nodes; _proxy = proxy; _version = version; _overview = overview; _images = images;
         _hosting = hosting; _docker = docker; _cloud = cloud; _secrets = secrets; _t = t; _matcad = matcad;
+        ExampleSlug = t["nodes.exampleSlug"];
     }
 
     /// <summary>The node, or null for "Dieser Host".</summary>
@@ -75,7 +76,7 @@ public class DetailsModel : PageModel
     /// <summary>The cloud's host name (from its public address), for the "same name" hint under the base domain.</summary>
     public string? CloudHost => Uri.TryCreate(_cloud.Get(SettingKeys.CanonicalUrl) ?? "", UriKind.Absolute, out var u) ? u.Host : null;
     /// <summary>A real slug from this host, so the base-domain preview shows a name the operator recognises.</summary>
-    public string ExampleSlug { get; private set; } = "meine-seite";
+    public string ExampleSlug { get; private set; }
 
     private static async Task<string[]?> ResolveAsync(string host)
     {
@@ -167,7 +168,7 @@ public class DetailsModel : PageModel
             }
             catch (MatcadException ex) { WildcardView = new(Wildcard, null, null, ex.Message); }
             catch (OperationCanceledException) when (!HttpContext.RequestAborted.IsCancellationRequested)
-            { WildcardView = new(Wildcard, null, null, "Matcad antwortet nicht."); }
+            { WildcardView = new(Wildcard, null, null, _t["matcad.msg.noAnswer"]); }
         }
         if (IsLocal && ModuleEnabled)
         {
@@ -225,7 +226,7 @@ public class DetailsModel : PageModel
         string? caddyAdminUrl, string? caddyServer, string? proxyUpstream, string? proxyNetwork, string? proxyUpstreamHost)
     {
         var err = await SaveProxyAsync(id, hostingMode, matcadUrl, matcadToken, clearMatcadToken, caddyAdminUrl, caddyServer, proxyUpstream, proxyNetwork, proxyUpstreamHost);
-        TempData[err is null ? "Flash" : "FlashError"] = err ?? "Proxy gespeichert.";
+        TempData[err is null ? "Flash" : "FlashError"] = err ?? _t["nodes.msg.proxySaved"];
         return Back(id, "proxy");
     }
 
@@ -238,7 +239,7 @@ public class DetailsModel : PageModel
         if (err is not null) { TempData["FlashError"] = err; return Back(id, "proxy"); }
         Node? n = id is null ? null : await _db.Nodes.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id);
         var r = await _proxy.TestAsync(n, HttpContext.RequestAborted);
-        TempData[r.Ok ? "Flash" : "FlashError"] = "Gespeichert. " + r.Message;
+        TempData[r.Ok ? "Flash" : "FlashError"] = _t["common.saved"] + " " + r.Message;
         return Back(id, "proxy");
     }
 
@@ -248,7 +249,7 @@ public class DetailsModel : PageModel
         if (id is not null)
         {
             var n = await _db.Nodes.FindAsync(id);
-            if (n is null) return "Node nicht gefunden.";
+            if (n is null) return _t["nodes.msg.notFound"];
             // Hidden fields still post (empty) — which is exactly "no value" for a field of another provider, so
             // everything is written as posted; only the Matcad key keeps its "empty = keep" rule.
             return await _nodes.UpdateAsync(n, new NodeService.NodeInput(Provider: hostingMode, MatcadUrl: matcadUrl ?? "", MatcadToken: matcadToken,
@@ -287,12 +288,12 @@ public class DetailsModel : PageModel
             {
                 List<MatcadAdminService.ProviderType> types;
                 try { types = await _matcad.ProviderTypesAsync(HttpContext.RequestAborted); }
-                catch (MatcadException ex) { TempData["FlashError"] = "DNS-Anbieter: " + ex.Message; return Back(id, "proxy"); }
+                catch (MatcadException ex) { TempData["FlashError"] = _t["wildcard.msg.providerError", ex.Message]; return Back(id, "proxy"); }
                 var name = string.IsNullOrWhiteSpace(newProviderName)
                     ? types.FirstOrDefault(t => t.Id == newProviderType)?.DisplayName ?? newProviderType
                     : newProviderName.Trim();
                 var created = await _matcad.SaveProviderAsync(null, name, newProviderType, newProviderCredentials, HttpContext.RequestAborted);
-                if (!created.Ok) { TempData["FlashError"] = "DNS-Anbieter: " + created.Message; return Back(id, "proxy"); }
+                if (!created.Ok) { TempData["FlashError"] = _t["wildcard.msg.providerError", created.Message]; return Back(id, "proxy"); }
                 dnsProvider = name;
             }
         }
@@ -309,27 +310,27 @@ public class DetailsModel : PageModel
         {
             if (autoDomainEnabled && ProxyService.NormaliseDomain(autoDomainBase) is null)
             {
-                TempData["FlashError"] = "Bitte eine gültige Domain für die Instanz-Adressen angeben, z. B. sites.example.de.";
+                TempData["FlashError"] = _t["autodomain.msg.invalid"];
                 return Back(id, "proxy");
             }
             await _proxy.SetAutoDomainAsync(autoDomainEnabled, autoDomainBase);
             var sync = await _matcad.SyncBaseDomainAsync(HttpContext.RequestAborted);
             if (!sync.Ok) { TempData["FlashError"] = sync.Message; return Back(id, "proxy"); }
         }
-        var msg = "Adressen gespeichert.";
+        var msg = _t["autodomain.msg.saved"];
         // The wildcard follows the base domain; switching it (or the domain) applies it at the host's proxy right away
         // (for a node: ON the node).
         var before = _proxy.WildcardFor(n);
         if (wildcard || before.Enabled || before.RouteId is not null)
         {
             var w = await _proxy.SetWildcardAsync(n, wildcard && autoDomainEnabled, dnsProvider, dnsCredentials, HttpContext.RequestAborted);
-            if (!w.Ok) { TempData["FlashError"] = msg + " Wildcard-Zertifikat: " + w.Message; return Back(id, "proxy"); }
+            if (!w.Ok) { TempData["FlashError"] = _t["autodomain.msg.wildcardFailed", msg, w.Message]; return Back(id, "proxy"); }
             msg += " " + w.Message;
         }
         if (n is not null)
         {
             var t = await _proxy.ApplyTrustAsync(n, HttpContext.RequestAborted);
-            if (!t.Ok && _proxy.EdgeEnabled) msg += " Hinweis: " + t.Message;
+            if (!t.Ok && _proxy.EdgeEnabled) msg = _t["autodomain.msg.note", msg, t.Message];
         }
         TempData["Flash"] = msg;
         return Back(id, "proxy");
@@ -343,7 +344,7 @@ public class DetailsModel : PageModel
         // Anything but the four known values is refused — a typo must not be read as "switch it on".
         if (mode is not ("on" or "apply" or "rotate" or "off"))
         {
-            TempData["FlashError"] = "Unbekannte Aktion für den Zugriffsschutz.";
+            TempData["FlashError"] = _t["edgeguard.msg.unknownAction"];
             return Back(id, "proxy");
         }
         var r = await _proxy.SetEdgeGuardAsync(n, enable: mode != "off", rotate: mode == "rotate", HttpContext.RequestAborted);
@@ -356,7 +357,7 @@ public class DetailsModel : PageModel
         Node? n = id is null ? null : await _db.Nodes.FindAsync(id);
         if (id is not null && n is null) return RedirectToPage("Index");
         var r = await _proxy.PublishMissingHostAddressesAsync(n, HttpContext.RequestAborted);
-        TempData[r.Failed == 0 ? "Flash" : "FlashError"] = $"{r.Created} Adresse(n) angelegt." + (r.Failed > 0 ? $" {r.Failed} fehlgeschlagen: " + string.Join(" · ", r.Errors) : "");
+        TempData[r.Failed == 0 ? "Flash" : "FlashError"] = r.Failed > 0 ? _t["autodomain.msg.createdFailed", r.Created, r.Failed, string.Join(" · ", r.Errors)] : _t["autodomain.msg.created", r.Created];
         return Back(id, "proxy");
     }
 
@@ -414,7 +415,7 @@ public class DetailsModel : PageModel
             if (n is null) return RedirectToPage("Index");
             var err = await _nodes.UpdateAsync(n, new NodeService.NodeInput(Name: name ?? "",
                 PortFrom: int.TryParse(portFrom, out var f) ? f : null, PortTo: int.TryParse(portTo, out var t) ? t : null), HttpContext.RequestAborted);
-            TempData[err is null ? "Flash" : "FlashError"] = err ?? "Node gespeichert.";
+            TempData[err is null ? "Flash" : "FlashError"] = err ?? _t["nodes.msg.saved"];
             return Back(id, "settings");
         }
         if (await _nodes.SetLocalNameAsync(name, HttpContext.RequestAborted) is { } nameErr)
@@ -430,7 +431,7 @@ public class DetailsModel : PageModel
             [SettingKeys.HostingPortTo] = Port(portTo),
             [SettingKeys.HostingNamePattern] = namePattern?.Trim(),
         });
-        TempData["Flash"] = "Einstellungen gespeichert.";
+        TempData["Flash"] = _t["nodes.msg.settingsSaved"];
         return Back(id, "settings");
     }
 
@@ -457,7 +458,7 @@ public class DetailsModel : PageModel
         TempData["NodeCommand"] = _nodes.AgentCommand(n, token);
         TempData["NodeCompose"] = _nodes.AgentCompose(n, token);
         TempData["NodeComposeAgent"] = _nodes.AgentComposeAgentOnly(n, token);
-        TempData["Flash"] = "Neuer Token erzeugt — der Agent muss mit dem neuen Befehl neu gestartet werden.";
+        TempData["Flash"] = _t["nodes.msg.tokenRotated"];
         return Back(id, tab == "overview" ? "overview" : "settings");
     }
 
@@ -466,7 +467,7 @@ public class DetailsModel : PageModel
         var n = await _db.Nodes.FindAsync(id);
         if (n is null) return RedirectToPage("Index");
         await _nodes.SetRevokedAsync(n, revoked, HttpContext.RequestAborted);
-        TempData["Flash"] = revoked ? "Node gesperrt — er bekommt keine Aufträge mehr." : "Node wieder freigegeben.";
+        TempData["Flash"] = _t[revoked ? "nodes.msg.revoked" : "nodes.msg.activated"];
         return Back(id, "settings");
     }
 
@@ -475,7 +476,7 @@ public class DetailsModel : PageModel
         var n = await _db.Nodes.FindAsync(id);
         if (n is null) return RedirectToPage("Index");
         await _nodes.DeleteAsync(n, HttpContext.RequestAborted);
-        TempData["Flash"] = $"Node „{n.Name}“ gelöscht. Seine Websites laufen weiter, die Cloud steuert sie nur nicht mehr.";
+        TempData["Flash"] = _t["nodes.msg.deleted", n.Name];
         return RedirectToPage("Index");
     }
 }

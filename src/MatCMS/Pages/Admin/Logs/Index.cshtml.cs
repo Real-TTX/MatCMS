@@ -9,7 +9,8 @@ namespace MatCMS.Pages.Admin.Logs;
 public class IndexModel : PageModel
 {
     private readonly AppDbContext _db;
-    public IndexModel(AppDbContext db) => _db = db;
+    private readonly Localizer _t;
+    public IndexModel(AppDbContext db, Localizer t) { _db = db; _t = t; }
 
     public List<Models.LogEntry> Entries { get; private set; } = new();
     public string? Level { get; private set; }
@@ -45,7 +46,7 @@ public class IndexModel : PageModel
     public async Task<IActionResult> OnPostClearAsync()
     {
         await _db.Logs.ExecuteDeleteAsync();
-        TempData["Flash"] = "Protokoll geleert.";
+        TempData["Flash"] = _t["logs.cleared"];
         return RedirectToPage();
     }
 }

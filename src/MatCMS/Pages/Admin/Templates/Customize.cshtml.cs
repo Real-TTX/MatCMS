@@ -15,10 +15,12 @@ public class CustomizeModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly AiService _ai;
-    public CustomizeModel(AppDbContext db, AiService ai)
+    private readonly Localizer _t;
+    public CustomizeModel(AppDbContext db, AiService ai, Localizer t)
     {
         _db = db;
         _ai = ai;
+        _t = t;
     }
 
     public Template Current { get; private set; } = default!;
@@ -51,7 +53,7 @@ public class CustomizeModel : PageModel
         t.ParamValuesJson = obj.ToJsonString();
         await _db.SaveChangesAsync();
 
-        TempData["Flash"] = "Anpassungen gespeichert.";
+        TempData["Flash"] = _t["templates.customizeSaved"];
         return RedirectToPage("Index");
     }
 
@@ -65,14 +67,14 @@ public class CustomizeModel : PageModel
     public async Task<IActionResult> OnPostAiThemeAsync(int id, string? instruction)
     {
         if (!_ai.Enabled)
-            return new JsonResult(new { ok = false, error = "KI ist für diese Website nicht aktiviert." });
+            return new JsonResult(new { ok = false, error = _t["assistant.disabled"] });
 
         var t = await _db.Templates.FindAsync(id);
-        if (t is null) return new JsonResult(new { ok = false, error = "Vorlage nicht gefunden." });
+        if (t is null) return new JsonResult(new { ok = false, error = _t["templates.aiNotFound"] });
 
         var schema = TemplateParams.Schema(t.ParametersJson);
         if (schema.Count == 0)
-            return new JsonResult(new { ok = false, error = "Diese Vorlage hat keine anpassbaren Parameter." });
+            return new JsonResult(new { ok = false, error = _t["templates.aiNoParams"] });
 
         var resolved = TemplateParams.Resolve(t);
         var instr = string.IsNullOrWhiteSpace(instruction)
@@ -86,13 +88,13 @@ public class CustomizeModel : PageModel
             .ToList();
 
         var (ok, text, error) = await _ai.SuggestThemeAsync(instr, infos, HttpContext.RequestAborted);
-        if (!ok) return new JsonResult(new { ok = false, error = error ?? "KI-Aufruf fehlgeschlagen." });
+        if (!ok) return new JsonResult(new { ok = false, error = error ?? _t["editor.aiFailed"] });
 
         JsonObject? proposal;
         try { proposal = JsonNode.Parse(ExtractJson(text)) as JsonObject; }
         catch { proposal = null; }
         if (proposal is null)
-            return new JsonResult(new { ok = false, error = "Die KI hat keinen verwertbaren Vorschlag geliefert." });
+            return new JsonResult(new { ok = false, error = _t["templates.aiUnusable"] });
 
         var byId = schema.Where(p => !string.IsNullOrWhiteSpace(p.Id))
                          .GroupBy(p => p.Id).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
@@ -110,7 +112,7 @@ public class CustomizeModel : PageModel
         }
 
         if (changes.Count == 0)
-            return new JsonResult(new { ok = false, error = "Die KI hatte keine passende Anpassung vorzuschlagen." });
+            return new JsonResult(new { ok = false, error = _t["templates.aiNoChange"] });
 
         return new JsonResult(new { ok = true, changes });
     }

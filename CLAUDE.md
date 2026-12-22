@@ -967,6 +967,8 @@ What a page looks like, in both apps:
   with an h1 of its own keeps that one). An introduction is one sentence, `.page-lead`.
 - **The breadcrumb's parent** (also the way back on a phone, so it is never hidden there) comes from the page's folder (`crumbParent`/`crumbUrl` in both `_AdminLayout`s); a page whose parent is something else sets
   `ViewData["CrumbParent"]`/`["CrumbParentUrl"]` (a profile's sub-pages name the profile).
+- **A message in page code** is `_t["key", …]` (de + en), never a German literal: `TempData`, `Error`, a JSON `error`, a label put into a list. `node tools/i18n-audit.js` finds a missing
+  key. Still German, because API, MCP and the event log use them too: what a SERVICE answers (`r.Message`) and stored history.
 - **A redirect's message** is `FlashMessage.Render(TempData["Flash"], TempData["FlashError"])` (MatCMS.Shared.Web): a short "done" is a toast, a long report and
   every error an alert at the top. Never a success alert of one's own.
 - **Lists**: search and filters in the toolbar above, "Anlegen"/"Hinzufügen" in `.list-actions` BELOW, the record's title is the link that opens it

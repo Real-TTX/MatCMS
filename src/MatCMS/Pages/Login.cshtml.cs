@@ -72,10 +72,10 @@ public class LoginModel : PageModel
             return Redirect(SafeReturn(returnUrl));
         ReturnUrl = returnUrl;
         Prepare();
-        if (sso == "failed") Error = "Die Anmeldung mit dem Cloud-Konto ist fehlgeschlagen.";
-        if (sso == "cancelled") Error = "Die Anmeldung mit dem Cloud-Konto wurde abgebrochen.";
-        if (twofa == "locked") Error = "Zu viele falsche Codes. Bitte melde dich erneut an.";
-        if (twofa == "expired") Error = "Die Anmeldung ist abgelaufen. Bitte melde dich erneut an.";
+        if (sso == "failed") Error = _t["login.ssoFailed"];
+        if (sso == "cancelled") Error = _t["login.ssoCancelled"];
+        if (twofa == "locked") Error = _t["login.2fa.locked"];
+        if (twofa == "expired") Error = _t["login.2fa.expired"];
         if (Flag("ssoError")) Error = _t["login.identityFailed"];
         if (Flag("denied")) Error = _t["login.identityDenied"];
         var enabled = _site.Get(SettingKeys.SsoEnabled) is "1" or "true" or "on" or "yes";
@@ -109,14 +109,14 @@ public class LoginModel : PageModel
 
         if (string.IsNullOrWhiteSpace(Username) || string.IsNullOrWhiteSpace(Password))
         {
-            Error = "Bitte E-Mail und Passwort eingeben.";
+            Error = _t["login.errMissing"];
             return Page();
         }
 
         var user = await _auth.ValidateAsync(Username.Trim(), Password);
         if (user is null)
         {
-            Error = "E-Mail oder Passwort ist falsch.";
+            Error = _t["login.errWrong"];
             return Page();
         }
 

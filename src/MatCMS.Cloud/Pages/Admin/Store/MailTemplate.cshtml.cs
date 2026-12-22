@@ -17,7 +17,8 @@ namespace MatCMS.Cloud.Pages.Admin.Store;
 public class MailTemplateModel : PageModel
 {
     private readonly AppDbContext _db;
-    public MailTemplateModel(AppDbContext db) => _db = db;
+    private readonly Localizer _t;
+    public MailTemplateModel(AppDbContext db, Localizer t) { _db = db; _t = t; }
 
     public StoreMailTemplate Item { get; private set; } = new();
     public bool IsNew => Item.Id == 0;
@@ -38,7 +39,7 @@ public class MailTemplateModel : PageModel
         var s = (subject ?? "").Trim();
         if (k.Length == 0 || s.Length == 0)
         {
-            TempData["FlashError"] = "Schlüssel und Betreff sind erforderlich.";
+            TempData["FlashError"] = _t["mailtpl.errKeySubject"];
             return RedirectToPage(new { id });
         }
 
@@ -51,7 +52,7 @@ public class MailTemplateModel : PageModel
             // them apart, and the instance would apply whichever came last.
             if (await _db.StoreMailTemplates.AnyAsync(x => x.Key == k))
             {
-                TempData["FlashError"] = $"Für „{k}“ gibt es bereits eine Vorlage im Store.";
+                TempData["FlashError"] = _t["mailtpl.errStoreHasKey", k];
                 return RedirectToPage(new { id });
             }
             row = new StoreMailTemplate();
@@ -67,7 +68,7 @@ public class MailTemplateModel : PageModel
         row.IsHtml = isHtml;
 
         await _db.SaveChangesAsync();
-        TempData["Flash"] = $"„{row.Name}“ gespeichert.";
+        TempData["Flash"] = _t["mailtpl.saved", row.Name];
         return RedirectToPage(new { id = row.Id });
     }
 
@@ -83,7 +84,7 @@ public class MailTemplateModel : PageModel
         _db.StoreMailTemplates.Remove(row);
         await _db.SaveChangesAsync();
 
-        TempData["Flash"] = $"„{row.Name}“ aus dem Store entfernt.";
+        TempData["Flash"] = _t["mailtpl.removedFromStore", row.Name];
         return RedirectToPage("Index", new { tab = "mailtemplates" });
     }
 

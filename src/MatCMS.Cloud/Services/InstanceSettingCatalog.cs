@@ -31,13 +31,14 @@ public static class InstanceSettingCatalog
     /// "hinter HTTPS-Proxy": those are set per instance when hosting publishes its domain or host address).</param>
     public sealed record Entry(string Key, string Label, string Hint = "", string? Recommended = null);
 
-    public sealed record Group(string Name, IReadOnlyList<Entry> Entries);
+    /// <param name="Id">Stable name of the group for its text key (<see cref="Localized"/>).</param>
+    public sealed record Group(string Id, string Name, IReadOnlyList<Entry> Entries);
 
     /// <summary>Grouped the way the CMS's own settings page groups them, so a key is looked for where
     /// the operator last saw it rather than in one alphabetical wall.</summary>
     public static readonly IReadOnlyList<Group> Groups =
     [
-        new Group("Website", [
+        new Group("website", "Website", [
             new Entry("SiteName", "Name der Website"),
             new Entry("LogoUrl", "Logo (URL)"),
             new Entry("LogoDarkUrl", "Logo für den dunklen Admin (URL)"),
@@ -59,40 +60,40 @@ public static class InstanceSettingCatalog
                 "1 = an. Zeigt auf der Anmeldeseite den Knopf „Mit Cloud-Konto anmelden“ und schaltet den SSO-Ablauf frei. Wirkt nur, wenn die Instanz mit dieser Cloud verbunden ist; der lokale Login bleibt daneben bestehen.",
                 Recommended: "1"),
         ]),
-        new Group("Sicherheit", [
+        new Group("security", "Sicherheit", [
             new Entry("security.require2fa", "Zwei-Faktor-Pflicht",
                 "1 = an. Admins der Instanz ohne Zwei-Faktor-Authentifizierung werden bei der nächsten Anmeldung zur Einrichtung geführt. Einzelne Konten können 2FA auch freiwillig aktivieren."),
         ]),
-        new Group("Kopfleiste", [
+        new Group("topbar", "Kopfleiste", [
             new Entry("TopBarLink1Text", "Link 1: Text"),
             new Entry("TopBarLink1Url", "Link 1: Ziel"),
             new Entry("TopBarLink2Text", "Link 2: Text"),
             new Entry("TopBarLink2Url", "Link 2: Ziel"),
         ]),
-        new Group("Seiten & Fehler", [
+        new Group("pages", "Seiten & Fehler", [
             new Entry("error.notFoundPage", "Seite für 404"),
             new Entry("error.errorPage", "Seite für Fehler"),
             new Entry("sitemap.enabled", "Sitemap ausliefern", "1 = an, 0 = aus", Recommended: "1"),
         ]),
-        new Group("Wartungsmodus", [
+        new Group("maintenance", "Wartungsmodus", [
             new Entry("maintenance.enabled", "Wartungsmodus", "1 = an, 0 = aus"),
             new Entry("maintenance.title", "Wartungsmodus: Überschrift"),
             new Entry("maintenance.message", "Wartungsmodus: Text"),
         ]),
-        new Group("Code & Tracking", [
+        new Group("code", "Code & Tracking", [
             new Entry("code.head", "Code vor </head>"),
             new Entry("code.bodyStart", "Code nach <body>"),
             new Entry("code.bodyEnd", "Code vor </body>"),
             new Entry("analytics.ga4", "GA4 Mess-ID", "G-XXXXXXX — erzeugt das Snippet selbst"),
         ]),
-        new Group("Protokoll & Statistik", [
+        new Group("logs", "Protokoll & Statistik", [
             new Entry("stats.enabled", "Besucherstatistik", "1 = an (Standard), 0 = aus. Ohne Cookies, ohne gespeicherte IP."),
             new Entry("stats.retentionDays", "Statistik aufbewahren (Tage)", "Standard 400"),
             new Entry("log.requests", "Request-Log", "on = jede Anfrage protokollieren, off = nur Fehler"),
             new Entry("log.retentionErrorsDays", "Fehler aufbewahren (Tage)", "Standard 90"),
             new Entry("log.retentionRequestsDays", "Requests aufbewahren (Tage)", "Standard 14"),
         ]),
-        new Group("Sprache", [
+        new Group("language", "Sprache", [
             new Entry("i18n.default", "Standardsprache",
                 "Welche Sprachen eine Website anbietet, wird bewusst nicht verteilt — nur die Voreinstellung."),
         ]),
@@ -102,6 +103,24 @@ public static class InstanceSettingCatalog
 
     /// <summary>The recommended rows (see <see cref="Entry.Recommended"/>).</summary>
     public static IEnumerable<Entry> Recommended => All.Where(e => e.Recommended is not null);
+
+    /// <summary>
+    /// A group in the language of the admin UI — for the PAGES only; the API and MCP keep the catalogue's own (German) texts.
+    /// The keys are derived: <c>setting.group.{Id}</c>, <c>setting.{Key}.label</c> and <c>setting.{Key}.help</c>. An entry
+    /// without a key keeps the text written here.
+    /// </summary>
+    public static Group Localized(Group group, Localizer t) => group with
+    {
+        Name = Text(t, $"setting.group.{group.Id}", group.Name),
+        Entries = group.Entries.Select(e => e with
+        {
+            Label = Text(t, $"setting.{e.Key}.label", e.Label),
+            Hint = e.Hint.Length == 0 ? "" : Text(t, $"setting.{e.Key}.help", e.Hint),
+        }).ToList(),
+    };
+
+    // The localizer answers a missing key with the key itself.
+    private static string Text(Localizer t, string key, string fallback) => t[key] is var text && text != key ? text : fallback;
 
     public static Entry? Find(string? key) =>
         key is null ? null : All.FirstOrDefault(e => string.Equals(e.Key, key, StringComparison.OrdinalIgnoreCase));

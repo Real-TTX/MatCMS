@@ -11,7 +11,8 @@ namespace MatCMS.Pages.Admin.Plugins;
 public class CreateModel : PageModel
 {
     private readonly AppDbContext _db;
-    public CreateModel(AppDbContext db) => _db = db;
+    private readonly Localizer _t;
+    public CreateModel(AppDbContext db, Localizer t) { _db = db; _t = t; }
 
     [BindProperty] public string? Name { get; set; }
     public string? Error { get; private set; }
@@ -46,7 +47,7 @@ public class CreateModel : PageModel
         var name = (Name ?? "").Trim();
         if (string.IsNullOrWhiteSpace(name))
         {
-            Error = "Bitte einen Namen angeben.";
+            Error = _t["plugins.errName"];
             return Page();
         }
 

@@ -12,11 +12,13 @@ public class IndexModel : PageModel
     private readonly AppDbContext _db;
     private readonly CloudCatalogService _catalog;
     private readonly MatcmsStoreClient _matcms;
-    public IndexModel(AppDbContext db, CloudCatalogService catalog, MatcmsStoreClient matcms)
+    private readonly Localizer _t;
+    public IndexModel(AppDbContext db, CloudCatalogService catalog, MatcmsStoreClient matcms, Localizer t)
     {
         _db = db;
         _catalog = catalog;
         _matcms = matcms;
+        _t = t;
     }
 
     /// <summary>Whether this site may install from the MatCMS Store, and the store's templates while its tab is open (<c>?browse=matcms</c>).</summary>
@@ -121,7 +123,7 @@ public class IndexModel : PageModel
         var target = await _db.Templates.FindAsync(id);
         if (target is null)
         {
-            TempData["FlashError"] = "Template nicht gefunden.";
+            TempData["FlashError"] = _t["templates.notFound"];
             return RedirectToPage();
         }
 
@@ -130,7 +132,7 @@ public class IndexModel : PageModel
             t.IsActive = t.Id == id;
 
         await _db.SaveChangesAsync();
-        TempData["Flash"] = $"Template „{target.Name}“ ist jetzt aktiv.";
+        TempData["Flash"] = _t["templates.activated", target.Name];
         return RedirectToPage();
     }
 
@@ -141,18 +143,18 @@ public class IndexModel : PageModel
 
         if (target.IsActive)
         {
-            TempData["FlashError"] = "Das aktive Template kann nicht gelöscht werden.";
+            TempData["FlashError"] = _t["templates.errDeleteActive"];
             return RedirectToPage();
         }
         if (await _db.Templates.CountAsync() <= 1)
         {
-            TempData["FlashError"] = "Das letzte Template kann nicht gelöscht werden.";
+            TempData["FlashError"] = _t["templates.errDeleteLast"];
             return RedirectToPage();
         }
 
         _db.Templates.Remove(target);
         await _db.SaveChangesAsync();
-        TempData["Flash"] = "Template gelöscht.";
+        TempData["Flash"] = _t["templates.deleted"];
         return RedirectToPage();
     }
 
@@ -177,14 +179,14 @@ public class IndexModel : PageModel
         using var doc = JsonImport.TryParse(templateJson);
         if (doc is null)
         {
-            TempData["FlashError"] = "Bitte gültiges Template-JSON einfügen.";
+            TempData["FlashError"] = _t["templates.importBadJson"];
             return RedirectToPage();
         }
 
         var root = doc.RootElement;
         if (JsonImport.Text(root, "Name").Trim().Length == 0)
         {
-            TempData["FlashError"] = "Im JSON fehlt der Name.";
+            TempData["FlashError"] = _t["templates.importNoName"];
             return RedirectToPage();
         }
         // Pasted by hand: the parameter values in it are meant (keepParamValues: false), unlike a store package's.
@@ -193,8 +195,8 @@ public class IndexModel : PageModel
         // decision that overruled something. On an update it is the difference between "your JSON
         // did this" and "your JSON stayed out of this", and the operator has to be able to tell.
         TempData["Flash"] = isNew || missing.Count == 0
-            ? $"Template \"{row.Name}\" importiert."
-            : $"Template \"{row.Name}\" aktualisiert. Nicht im JSON enthalten und daher unverändert: {string.Join(", ", missing)}.";
+            ? _t["templates.imported", row.Name]
+            : _t["templates.importUpdated", row.Name, string.Join(", ", missing)];
         return RedirectToPage();
     }
 }

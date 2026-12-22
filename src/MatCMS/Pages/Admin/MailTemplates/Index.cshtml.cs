@@ -17,7 +17,8 @@ namespace MatCMS.Pages.Admin.MailTemplates;
 public class IndexModel : PageModel
 {
     private readonly AppDbContext _db;
-    public IndexModel(AppDbContext db) => _db = db;
+    private readonly Localizer _t;
+    public IndexModel(AppDbContext db, Localizer t) { _db = db; _t = t; }
 
     public List<MailTemplate> Items { get; private set; } = new();
 
@@ -52,13 +53,13 @@ public class IndexModel : PageModel
         if (row is null) return RedirectToPage();
         if (!IsUnknown(row))
         {
-            TempData["FlashError"] = "Diese Vorlage gehört zu einer Mail, die diese Version verschickt — sie lässt sich abschalten, aber nicht löschen.";
+            TempData["FlashError"] = _t["mailtpl.errDeclared"];
             return RedirectToPage();
         }
 
         _db.MailTemplates.Remove(row);
         await _db.SaveChangesAsync();
-        TempData["Flash"] = $"„{row.Name}“ gelöscht.";
+        TempData["Flash"] = _t["mailtpl.deleted", row.Name];
         return RedirectToPage();
     }
 }

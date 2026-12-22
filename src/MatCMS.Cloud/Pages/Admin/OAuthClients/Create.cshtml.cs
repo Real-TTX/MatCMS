@@ -7,7 +7,8 @@ namespace MatCMS.Cloud.Pages.Admin.OAuthClients;
 public class CreateModel : PageModel
 {
     private readonly OAuthClientService _clients;
-    public CreateModel(OAuthClientService clients) => _clients = clients;
+    private readonly Localizer _t;
+    public CreateModel(OAuthClientService clients, Localizer t) { _clients = clients; _t = t; }
 
     public void OnGet() { }
 
@@ -19,7 +20,7 @@ public class CreateModel : PageModel
         // The secret exists only here — handed to the list page to be shown exactly once.
         TempData["NewClientId"] = created.Client.ClientId;
         TempData["NewSecret"] = created.ClientSecret;
-        TempData["Flash"] = "Connector angelegt.";
+        TempData["Flash"] = _t["oauthclients.createdDone"];
         return RedirectToPage("Index");
     }
 }

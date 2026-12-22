@@ -18,11 +18,13 @@ public class TemplateModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly ProfileService _profiles;
+    private readonly Localizer _t;
 
-    public TemplateModel(AppDbContext db, ProfileService profiles)
+    public TemplateModel(AppDbContext db, ProfileService profiles, Localizer t)
     {
         _db = db;
         _profiles = profiles;
+        _t = t;
     }
 
     public StoreTemplate Item { get; private set; } = new();
@@ -73,7 +75,7 @@ public class TemplateModel : PageModel
     {
         if (string.IsNullOrWhiteSpace(name))
         {
-            TempData["FlashError"] = "Der Name ist erforderlich.";
+            TempData["FlashError"] = _t["profiles.errNameRequired"];
             return RedirectToPage(new { id });
         }
 
@@ -82,14 +84,14 @@ public class TemplateModel : PageModel
         foreach (var (label, json) in new[]
         {
             // Parts are no longer a raw JSON field — the file editor posts them one by one.
-            ("Menü-Zuordnung", menuMapJson), ("Parameter", parametersJson)
+            (_t["profiles.tplMenuMapName"], menuMapJson), (_t["profiles.tplTabParams"], parametersJson)
         })
         {
             if (string.IsNullOrWhiteSpace(json)) continue;
             try { using var _ = JsonDocument.Parse(json); }
             catch
             {
-                TempData["FlashError"] = $"{label}: kein gültiges JSON.";
+                TempData["FlashError"] = _t["profiles.errJsonField", label];
                 return RedirectToPage(new { id });
             }
         }
@@ -109,7 +111,7 @@ public class TemplateModel : PageModel
         else if (row.Name != trimmed
                  && await _db.StoreTemplates.AnyAsync(t => t.Name == trimmed && t.Id != row.Id))
         {
-            TempData["FlashError"] = $"Der Name \"{trimmed}\" wird bereits verwendet.";
+            TempData["FlashError"] = _t["profiles.errTemplateName", trimmed];
             return RedirectToPage(new { id });
         }
 
@@ -153,7 +155,7 @@ public class TemplateModel : PageModel
 
         await _db.SaveChangesAsync();
         await TouchUsersAsync(row.Id);
-        TempData["Flash"] = $"Template \"{row.Name}\" im Store gespeichert.";
+        TempData["Flash"] = _t["store.templateSaved", row.Name];
         return RedirectToPage(new { id = row.Id });
     }
 
@@ -163,7 +165,7 @@ public class TemplateModel : PageModel
     {
         if (string.IsNullOrWhiteSpace(templateJson))
         {
-            TempData["FlashError"] = "Bitte das Template-JSON einfügen.";
+            TempData["FlashError"] = _t["import.errTemplateMissing"];
             return RedirectToPage();
         }
 
@@ -176,7 +178,7 @@ public class TemplateModel : PageModel
             var name = JsonImport.Text(root, "Name").Trim();
             if (name.Length == 0)
             {
-                TempData["FlashError"] = "Im JSON fehlt der Name.";
+                TempData["FlashError"] = _t["import.errNoName"];
                 return RedirectToPage();
             }
 
@@ -209,7 +211,7 @@ public class TemplateModel : PageModel
         }
         catch (Exception ex)
         {
-            TempData["FlashError"] = $"Das JSON konnte nicht gelesen werden: {ex.Message}";
+            TempData["FlashError"] = _t["import.errUnreadable", ex.Message];
             return RedirectToPage();
         }
 
@@ -218,7 +220,7 @@ public class TemplateModel : PageModel
         {
             _db.StoreTemplates.Add(parsed);
             await _db.SaveChangesAsync();
-            TempData["Flash"] = $"Template \"{parsed.Name}\" importiert.";
+            TempData["Flash"] = _t["import.templateDone", parsed.Name];
             return RedirectToPage(new { id = parsed.Id });
         }
 
@@ -226,7 +228,7 @@ public class TemplateModel : PageModel
         _db.Entry(existing).CurrentValues.SetValues(parsed);
         await _db.SaveChangesAsync();
         await TouchUsersAsync(existing.Id);
-        TempData["Flash"] = $"Template \"{parsed.Name}\" aktualisiert.";
+        TempData["Flash"] = _t["import.templateUpdated", parsed.Name];
         return RedirectToPage(new { id = existing.Id });
     }
 
@@ -261,7 +263,7 @@ public class TemplateModel : PageModel
             _db.StoreTemplates.Remove(row);
             await _db.SaveChangesAsync();
             foreach (var profileId in affected) await _profiles.TouchAsync(profileId);
-            TempData["Flash"] = "Template aus dem Store entfernt. Auf den Instanzen bleibt es bestehen.";
+            TempData["Flash"] = _t["store.templateRemoved"];
         }
         return RedirectToPage("Index");
     }

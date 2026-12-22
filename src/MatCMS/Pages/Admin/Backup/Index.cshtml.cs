@@ -22,15 +22,17 @@ public class IndexModel : PageModel
     private readonly AppDbContext _db;
     private readonly CloudService _cloud;
     private readonly CloudBackupService _cloudBackups;
+    private readonly Localizer _t;
 
     public IndexModel(ContentTransferService transfer, BackupManager backups, AppDbContext db,
-        CloudService cloud, CloudBackupService cloudBackups)
+        CloudService cloud, CloudBackupService cloudBackups, Localizer t)
     {
         _transfer = transfer;
         _backups = backups;
         _db = db;
         _cloud = cloud;
         _cloudBackups = cloudBackups;
+        _t = t;
     }
 
     // Which sections to include in the exported backup. The checkboxes render "checked" on GET
@@ -116,7 +118,7 @@ public class IndexModel : PageModel
         var options = await BuildOptionsAsync();
         if (!options.Any)
         {
-            TempData["FlashError"] = "Bitte mindestens einen Bereich für das Backup auswählen.";
+            TempData["FlashError"] = _t["backup.errNoSection"];
             return RedirectToPage();
         }
 
@@ -129,7 +131,7 @@ public class IndexModel : PageModel
     public async Task<IActionResult> OnPostInspectAsync()
     {
         if (ImportFile is null || ImportFile.Length == 0)
-            return new JsonResult(new { ok = false, error = "Keine Datei." });
+            return new JsonResult(new { ok = false, error = _t["backup.errNoFile"] });
         try
         {
             byte[] data;
@@ -147,12 +149,12 @@ public class IndexModel : PageModel
     {
         if (!Confirm)
         {
-            TempData["FlashError"] = "Bitte bestätigen, dass die im Backup enthaltenen Bereiche überschrieben werden.";
+            TempData["FlashError"] = _t["backup.errConfirm"];
             return RedirectToPage(new { tab = "restore" });
         }
         if (ImportFile is null || ImportFile.Length == 0)
         {
-            TempData["FlashError"] = "Bitte eine Backup-Datei (.zip oder .json) auswählen.";
+            TempData["FlashError"] = _t["backup.errChooseFile"];
             return RedirectToPage(new { tab = "restore" });
         }
 
@@ -162,11 +164,11 @@ public class IndexModel : PageModel
         try
         {
             var summary = await _transfer.ImportAsync(data);
-            TempData["Flash"] = $"Wiederhergestellt: {summary}";
+            TempData["Flash"] = _t["backup.restored", summary];
         }
         catch (Exception ex)
         {
-            TempData["FlashError"] = $"Import fehlgeschlagen: {ex.Message}";
+            TempData["FlashError"] = _t["backup.importFailed", ex.Message];
         }
         return RedirectToPage(new { tab = "restore" });
     }
@@ -200,7 +202,7 @@ public class IndexModel : PageModel
         if (Schedule.IntervalHours < 1) Schedule.IntervalHours = 1;
         if (Schedule.Retain < 1) Schedule.Retain = 1;
         await _backups.SaveConfigAsync(Schedule);
-        TempData["Flash"] = "Backup-Zeitplan gespeichert.";
+        TempData["Flash"] = _t["backup.scheduleSaved"];
         return RedirectToPage(new { tab = "schedule" });
     }
 
@@ -210,11 +212,11 @@ public class IndexModel : PageModel
         {
             var cfg = await _backups.GetConfigAsync();
             var name = await _backups.RunAsync(cfg, "manual");
-            TempData["Flash"] = $"Backup erstellt: {name}";
+            TempData["Flash"] = _t["backup.done", name];
         }
         catch (Exception ex)
         {
-            TempData["FlashError"] = $"Backup fehlgeschlagen: {ex.Message}";
+            TempData["FlashError"] = _t["backup.failed", ex.Message];
         }
         return RedirectToPage(new { tab = "schedule" });
     }
@@ -231,17 +233,17 @@ public class IndexModel : PageModel
         var data = await _backups.ReadStoredAsync(name);
         if (data is null)
         {
-            TempData["FlashError"] = "Backup-Datei nicht gefunden.";
+            TempData["FlashError"] = _t["backup.errFileMissing"];
             return RedirectToPage(new { tab = "schedule" });
         }
         try
         {
             var summary = await _transfer.ImportAsync(data);
-            TempData["Flash"] = $"Wiederhergestellt: {summary}";
+            TempData["Flash"] = _t["backup.restored", summary];
         }
         catch (Exception ex)
         {
-            TempData["FlashError"] = $"Import fehlgeschlagen: {ex.Message}";
+            TempData["FlashError"] = _t["backup.importFailed", ex.Message];
         }
         return RedirectToPage(new { tab = "schedule" });
     }
@@ -249,7 +251,7 @@ public class IndexModel : PageModel
     public IActionResult OnPostDeleteStored(string name)
     {
         var ok = _backups.DeleteStored(name);
-        TempData[ok ? "Flash" : "FlashError"] = ok ? "Backup gelöscht." : "Backup nicht gefunden.";
+        TempData[ok ? "Flash" : "FlashError"] = ok ? _t["backup.deleted"] : _t["backup.errNotFound"];
         return RedirectToPage(new { tab = "schedule" });
     }
 
@@ -261,8 +263,8 @@ public class IndexModel : PageModel
     public async Task<IActionResult> OnPostUploadToCloudAsync(string name)
     {
         var (ok, error) = await _cloudBackups.UploadAsync(name, "manual");
-        if (ok) TempData["Flash"] = $"„{name}“ in die Cloud hochgeladen.";
-        else TempData["FlashError"] = $"Upload fehlgeschlagen: {error}";
+        if (ok) TempData["Flash"] = _t["backup.uploaded", name];
+        else TempData["FlashError"] = _t["backup.uploadFailed", error ?? ""];
         return RedirectToPage();
     }
 }

@@ -11,7 +11,8 @@ public class CreateModel : PageModel
 {
     private readonly SiteApiKeyService _keys;
     private readonly PluginRegistry _registry;
-    public CreateModel(SiteApiKeyService keys, PluginRegistry registry) { _keys = keys; _registry = registry; }
+    private readonly Localizer _t;
+    public CreateModel(SiteApiKeyService keys, PluginRegistry registry, Localizer t) { _keys = keys; _registry = registry; _t = t; }
 
     /// <summary>Per plugin with API routes: its name and which kinds of access its routes ask for.</summary>
     public List<(string Key, string Name, IReadOnlyList<ApiAccess> Kinds)> Plugins { get; private set; } = new();
@@ -42,12 +43,12 @@ public class CreateModel : PageModel
     {
         Load();
         var clean = SiteApiKeyService.CleanRights(rights ?? new());
-        if (string.IsNullOrWhiteSpace(name)) { Error = "Bitte einen Namen angeben (z. B. „ERP Lager“)."; return Page(); }
-        if (clean.Length == 0) { Error = "Bitte mindestens ein Recht wählen – ein Schlüssel ohne Rechte kann nichts."; return Page(); }
+        if (string.IsNullOrWhiteSpace(name)) { Error = _t["apikeys.errName"]; return Page(); }
+        if (clean.Length == 0) { Error = _t["apikeys.errRights"]; return Page(); }
         var until = expires is { } d ? DateTime.SpecifyKind(d.Date.AddDays(1), DateTimeKind.Local).ToUniversalTime() : (DateTime?)null;
         var (_, key) = await _keys.CreateAsync(name, clean.Split(','), until, HttpContext.RequestAborted);
         TempData["NewApiKey"] = key;
-        TempData["Flash"] = "Schlüssel angelegt. Kopieren Sie ihn jetzt – er wird nicht wieder angezeigt.";
+        TempData["Flash"] = _t["apikeys.createdDone"];
         return RedirectToPage("Index");
     }
 }

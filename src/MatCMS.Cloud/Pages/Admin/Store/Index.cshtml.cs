@@ -16,7 +16,8 @@ public class IndexModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly Services.MatcmsStoreService _matcms;
-    public IndexModel(AppDbContext db, Services.MatcmsStoreService matcms) { _db = db; _matcms = matcms; }
+    private readonly Services.Localizer _t;
+    public IndexModel(AppDbContext db, Services.MatcmsStoreService matcms, Services.Localizer t) { _db = db; _matcms = matcms; _t = t; }
 
     /// <summary>The MatCMS Store's catalogue with this cloud's state per entry (tab "MatCMS Store"); read from memory for five minutes.</summary>
     public List<Services.MatcmsStoreService.Entry> Matcms { get; private set; } = new();
@@ -108,7 +109,7 @@ public class IndexModel : PageModel
         using var doc = JsonImport.TryParse(componentJson);
         if (doc is null)
         {
-            TempData["FlashError"] = "Bitte gültiges Komponenten-JSON einfügen.";
+            TempData["FlashError"] = _t["import.errComponentJson"];
             return RedirectToPage(new { tab = "components" });
         }
 
@@ -117,7 +118,7 @@ public class IndexModel : PageModel
         var name = JsonImport.Text(root, "Name").Trim();
         if (type.Length == 0 || name.Length == 0)
         {
-            TempData["FlashError"] = "Im JSON fehlen Typ oder Name.";
+            TempData["FlashError"] = _t["import.errComponentFields"];
             return RedirectToPage(new { tab = "components" });
         }
 
@@ -134,7 +135,7 @@ public class IndexModel : PageModel
         row.TemplateHtml = JsonImport.Text(root, "TemplateHtml");
 
         await _db.SaveChangesAsync();
-        TempData["Flash"] = $"Komponente \"{row.Name}\" in den Store importiert.";
+        TempData["Flash"] = _t["import.componentDoneStore", row.Name];
         return RedirectToPage(new { tab = "components" });
     }
 
@@ -145,7 +146,7 @@ public class IndexModel : PageModel
         using var doc = JsonImport.TryParse(mailJson);
         if (doc is null)
         {
-            TempData["FlashError"] = "Bitte gültiges Vorlagen-JSON einfügen.";
+            TempData["FlashError"] = _t["import.errMailJson"];
             return RedirectToPage(new { tab = "mailtemplates" });
         }
 
@@ -154,7 +155,7 @@ public class IndexModel : PageModel
         var subject = JsonImport.Text(root, "Subject").Trim();
         if (key.Length == 0 || subject.Length == 0)
         {
-            TempData["FlashError"] = "Im JSON fehlen Schlüssel oder Betreff.";
+            TempData["FlashError"] = _t["import.errMailFields"];
             return RedirectToPage(new { tab = "mailtemplates" });
         }
 
@@ -175,7 +176,7 @@ public class IndexModel : PageModel
         row.IsHtml = string.Equals(JsonImport.Raw(root, "IsHtml", "false"), "true", StringComparison.OrdinalIgnoreCase);
 
         await _db.SaveChangesAsync();
-        TempData["Flash"] = $"Vorlage \"{row.Name}\" in den Store importiert.";
+        TempData["Flash"] = _t["import.mailDoneStore", row.Name];
         return RedirectToPage(new { tab = "mailtemplates" });
     }
 }

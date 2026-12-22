@@ -20,7 +20,8 @@ public class IndexModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly InstanceService _instances;
-    public IndexModel(AppDbContext db, InstanceService instances) { _db = db; _instances = instances; }
+    private readonly Localizer _t;
+    public IndexModel(AppDbContext db, InstanceService instances, Localizer t) { _db = db; _instances = instances; _t = t; }
 
     public static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
 
@@ -60,7 +61,7 @@ public class IndexModel : PageModel
                         media = r?.UnusedMedia?.Count ?? 0; bytes = r?.UnusedMediaBytes ?? 0;
                         comps = r?.UnusedComponents?.Count ?? 0; plugins = r?.Plugins?.Count ?? 0;
                     }
-                    catch { state = "failed"; detail = "Ergebnis nicht lesbar."; }
+                    catch { state = "failed"; detail = _t["cleanup.msg.unreadable"]; }
                 }
             }
             TotalMedia += media;
@@ -75,7 +76,7 @@ public class IndexModel : PageModel
         var insts = await _db.Instances.Where(i => i.Status == InstanceStatus.Approved).ToListAsync();
         foreach (var i in insts)
             await _instances.EnqueueContentOpAsync(i, "cleanup.analyze", "{}", overwrite: false, reason: "Cleanup-Analyse (Cloud)");
-        TempData["Flash"] = $"Analyse für {insts.Count} Instanzen angefragt – Ergebnisse kommen beim nächsten Kontakt (~1 Min.).";
+        TempData["Flash"] = _t["cleanup.msg.analyzeAll", insts.Count];
         return RedirectToPage();
     }
 
@@ -85,7 +86,7 @@ public class IndexModel : PageModel
         if (i is not null)
         {
             await _instances.EnqueueContentOpAsync(i, "cleanup.analyze", "{}", overwrite: false, reason: "Cleanup-Analyse (Cloud)");
-            TempData["Flash"] = "Analyse angefragt – Ergebnis beim nächsten Kontakt.";
+            TempData["Flash"] = _t["cleanup.msg.analyzeOne"];
         }
         return RedirectToPage();
     }

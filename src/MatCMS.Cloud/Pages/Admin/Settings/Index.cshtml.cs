@@ -22,8 +22,9 @@ public class IndexModel : PageModel
     private readonly SecretProtector _secrets;
     private readonly CloudConfigBackupService _config;
     private readonly ChatGptAuthService _chatgpt;
+    private readonly Localizer _t;
 
-    public IndexModel(AppDbContext db, CloudContext cloud, EmailService mail, SecretProtector secrets, CloudConfigBackupService config, ChatGptAuthService chatgpt)
+    public IndexModel(AppDbContext db, CloudContext cloud, EmailService mail, SecretProtector secrets, CloudConfigBackupService config, ChatGptAuthService chatgpt, Localizer t)
     {
         _chatgpt = chatgpt;
         _db = db;
@@ -31,6 +32,7 @@ public class IndexModel : PageModel
         _mail = mail;
         _secrets = secrets;
         _config = config;
+        _t = t;
     }
 
     /// <summary>MatSMTP sets the mail (MATSMTP_*): the SMTP fields are fixed, only the sender name is the cloud's.</summary>
@@ -51,7 +53,7 @@ public class IndexModel : PageModel
     {
         var (info, error) = await _config.CreateAsync(sections, passphrase, note, HttpContext.RequestAborted);
         TempData[info is null ? "FlashError" : "Flash"] = info is null ? error
-            : $"Sicherung „{info.Id}“ erstellt" + (info.HasSecrets ? " – geheime Werte mit dem Passwort verschlüsselt." : " – ohne geheime Werte (kein Passwort).");
+            : info.HasSecrets ? _t["cfgbackup.createdSecrets", info.Id] : _t["cfgbackup.createdPlain", info.Id];
         return BackToConfig();
     }
 
@@ -60,11 +62,11 @@ public class IndexModel : PageModel
 
     public async Task<IActionResult> OnPostConfigUploadAsync(IFormFile? file)
     {
-        if (file is null || file.Length == 0) { TempData["FlashError"] = "Bitte eine Sicherung (ZIP) wählen."; return BackToConfig(); }
+        if (file is null || file.Length == 0) { TempData["FlashError"] = _t["cfgbackup.errFile"]; return BackToConfig(); }
         using var ms = new MemoryStream();
         await file.CopyToAsync(ms, HttpContext.RequestAborted);
         var (info, error) = _config.Upload(ms.ToArray(), file.FileName);
-        TempData[info is null ? "FlashError" : "Flash"] = info is null ? error : $"Sicherung „{info.Id}“ hochgeladen – jetzt Vorschau ansehen, dann wiederherstellen.";
+        TempData[info is null ? "FlashError" : "Flash"] = info is null ? error : _t["cfgbackup.uploaded", info.Id];
         return BackToConfig();
     }
 
@@ -72,16 +74,16 @@ public class IndexModel : PageModel
     public async Task<IActionResult> OnPostConfigRestoreAsync(string id, string[]? sections, string? passphrase, bool apply)
     {
         var r = await _config.RestoreAsync(id, sections, passphrase, dryRun: !apply, HttpContext.RequestAborted);
-        TempData["ConfigReportTitle"] = !r.Ok ? "Wiederherstellen nicht möglich" : apply ? $"Wiederhergestellt aus „{id}“" : $"Vorschau für „{id}“ – noch nichts geändert";
+        TempData["ConfigReportTitle"] = !r.Ok ? _t["cfgbackup.reportFailed"] : apply ? _t["cfgbackup.reportRestored", id] : _t["cfgbackup.reportPreview", id];
         TempData["ConfigReport"] = string.Join("\n", r.Lines);
-        if (r.Ok && apply) TempData["Flash"] = "Konfiguration wiederhergestellt.";
+        if (r.Ok && apply) TempData["Flash"] = _t["cfgbackup.restored"];
         return BackToConfig();
     }
 
     public IActionResult OnPostConfigDelete(string id)
     {
         var ok = _config.Delete(id);
-        TempData[ok ? "Flash" : "FlashError"] = ok ? $"Sicherung „{id}“ gelöscht." : "Sicherung nicht gefunden.";
+        TempData[ok ? "Flash" : "FlashError"] = ok ? _t["cfgbackup.deleted", id] : _t["cfgbackup.errNotFound"];
         return BackToConfig();
     }
 
@@ -137,8 +139,8 @@ public class IndexModel : PageModel
     public async Task<IActionResult> OnPostAiTestAsync([FromServices] AiService ai)
     {
         var r = await ai.TestAsync(HttpContext.RequestAborted);
-        if (r.Ok) TempData["Flash"] = $"KI-Test erfolgreich ({r.PromptTokens + r.CompletionTokens} Tokens): {r.Text}";
-        else TempData["FlashError"] = "KI-Test fehlgeschlagen: " + r.Error;
+        if (r.Ok) TempData["Flash"] = _t["settings.aiTestOk", r.PromptTokens + r.CompletionTokens, r.Text ?? ""];
+        else TempData["FlashError"] = _t["settings.aiTestFailed", r.Error ?? ""];
         return RedirectToPage(new { tab = "ai" });
     }
 
@@ -150,7 +152,7 @@ public class IndexModel : PageModel
             [SettingKeys.CanonicalUrl] = canonicalUrl?.Trim().TrimEnd('/'),
             [SettingKeys.ForceHttpsUrls] = forceHttps ? "1" : "0"
         });
-        TempData["Flash"] = "Einstellungen gespeichert.";
+        TempData["Flash"] = _t["settings.saved"];
         return RedirectToPage(new { tab = "general" });
     }
 
@@ -162,8 +164,8 @@ public class IndexModel : PageModel
             [SettingKeys.Require2fa] = require2fa ? "1" : "0"
         });
         TempData["Flash"] = require2fa
-            ? "Zwei-Faktor-Pflicht ist AKTIV — Konten ohne 2FA werden zur Einrichtung geführt."
-            : "Sicherheitseinstellungen gespeichert.";
+            ? _t["settings.require2faOn"]
+            : _t["settings.securitySaved"];
         return RedirectToPage(new { tab = "general" });
     }
 
@@ -175,7 +177,7 @@ public class IndexModel : PageModel
         if (_mail.IsRelayed)
         {
             await _cloud.SaveAsync(new Dictionary<string, string?> { [SettingKeys.SmtpFromName] = fromName?.Trim() });
-            TempData["Flash"] = "Absendername gespeichert.";
+            TempData["Flash"] = _t["settings.smtpFromNameSaved"];
             return RedirectToPage(new { tab = "smtp" });
         }
 
@@ -196,7 +198,7 @@ public class IndexModel : PageModel
             [SettingKeys.SmtpFromName] = fromName?.Trim(),
             [SettingKeys.SmtpSsl] = ssl ? "1" : "0"
         });
-        TempData["Flash"] = "SMTP-Einstellungen gespeichert.";
+        TempData["Flash"] = _t["settings.smtpSaved"];
         return RedirectToPage(new { tab = "smtp" });
     }
 
@@ -210,14 +212,14 @@ public class IndexModel : PageModel
     public async Task<IActionResult> OnPostAiActivateAsync([FromServices] AiProfileService profiles, string id)
     {
         var p = await profiles.ActivateAsync(id);
-        TempData[p is null ? "FlashError" : "Flash"] = p is null ? "Profil nicht gefunden." : $"KI-Profil „{p.Name}“ ist aktiv – alle Instanzen nutzen es ab dem nächsten Aufruf.";
+        TempData[p is null ? "FlashError" : "Flash"] = p is null ? _t["aiprof.errNotFound"] : _t["aiprof.activated", p.Name];
         return RedirectToPage(new { tab = "ai" });
     }
 
     public async Task<IActionResult> OnPostAiDeleteAsync([FromServices] AiProfileService profiles, string id)
     {
         var ok = await profiles.DeleteAsync(id);
-        TempData[ok ? "Flash" : "FlashError"] = ok ? "KI-Profil gelöscht." : "Das aktive Profil kann nicht gelöscht werden.";
+        TempData[ok ? "Flash" : "FlashError"] = ok ? _t["aiprof.deleted"] : _t["aiprof.errDeleteActive"];
         return RedirectToPage(new { tab = "ai" });
     }
 
@@ -232,7 +234,7 @@ public class IndexModel : PageModel
             [SettingKeys.LogRetentionErrorsDays] = Math.Clamp(errorsDays, 0, 3650).ToString(),
             [SettingKeys.LogRetentionRequestsDays] = Math.Clamp(requestsDays, 0, 3650).ToString(),
         });
-        TempData["Flash"] = "Protokoll-Einstellungen gespeichert.";
+        TempData["Flash"] = _t["settings.logsSaved"];
         return RedirectToPage(new { tab = "logs" });
     }
 
@@ -240,14 +242,14 @@ public class IndexModel : PageModel
     {
         if (string.IsNullOrWhiteSpace(testTo))
         {
-            TempData["FlashError"] = "Bitte eine Empfängeradresse für den Test angeben.";
+            TempData["FlashError"] = _t["settings.errSmtpTestTo"];
         return RedirectToPage(new { tab = "smtp" });
         }
 
         var cfg = await _mail.GetConfigAsync();
         var (ok, error) = await _mail.SendTestAsync(cfg, testTo.Trim());
-        if (ok) TempData["Flash"] = $"Test-E-Mail an {testTo} gesendet.";
-        else TempData["FlashError"] = $"Test fehlgeschlagen: {error}";
+        if (ok) TempData["Flash"] = _t["settings.smtpTestSent", testTo];
+        else TempData["FlashError"] = _t["settings.smtpTestFailed", error ?? ""];
         return RedirectToPage(new { tab = "smtp" });
     }
 }

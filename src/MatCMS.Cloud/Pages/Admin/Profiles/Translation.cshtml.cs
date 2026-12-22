@@ -20,10 +20,11 @@ public class TranslationModel : PageModel
     private readonly AppDbContext _db;
     private readonly ProfileService _profiles;
     private readonly SecretProtector _secrets;
+    private readonly Localizer _t;
 
-    public TranslationModel(AppDbContext db, ProfileService profiles, SecretProtector secrets)
+    public TranslationModel(AppDbContext db, ProfileService profiles, SecretProtector secrets, Localizer t)
     {
-        _db = db; _profiles = profiles; _secrets = secrets;
+        _db = db; _profiles = profiles; _secrets = secrets; _t = t;
     }
 
     public const string ProviderKey = "translate.provider";
@@ -77,7 +78,7 @@ public class TranslationModel : PageModel
 
         await _db.SaveChangesAsync();
         await _profiles.TouchAsync(profileId);
-        TempData["Flash"] = "Übersetzungs-Zugang gespeichert.";
+        TempData["Flash"] = _t["profiles.translationSaved"];
         return RedirectToPage("Edit", new { id = profileId, tab = "settings" });
     }
 
@@ -91,7 +92,7 @@ public class TranslationModel : PageModel
         profile.SyncTranslation = false;
         await _db.SaveChangesAsync();
         await _profiles.TouchAsync(profileId);
-        TempData["Flash"] = "Übersetzungs-Zugang wird von diesem Profil nicht mehr ausgerollt.";
+        TempData["Flash"] = _t["profiles.translationRemoved"];
         return RedirectToPage("Edit", new { id = profileId, tab = "settings" });
     }
 

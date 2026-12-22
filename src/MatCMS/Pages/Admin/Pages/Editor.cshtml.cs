@@ -197,12 +197,12 @@ public class EditorModel : PageModel
         var slug = owned ? page.Slug : IndexModel.Slugify(string.IsNullOrWhiteSpace(Meta.Slug) ? Meta.Title : Meta.Slug);
         var locale = owned ? page.Locale : Localizer.IsSupported(Meta.Locale) ? Meta.Locale : page.Locale;
         if (string.IsNullOrWhiteSpace(Meta.Title) || string.IsNullOrWhiteSpace(slug))
-            return MetaFail(id, back, "Titel und Slug dürfen nicht leer sein.");
+            return MetaFail(id, back, _t["pages.errTitleSlug"]);
         if (IndexModel.IsReserved(slug))
-            return MetaFail(id, back, $"Der Slug „{slug}“ ist reserviert und kann nicht verwendet werden.");
+            return MetaFail(id, back, _t["pages.errSlugReserved", slug]);
         // A slug is unique per locale.
         if (await _db.Pages.AnyAsync(p => p.Slug == slug && p.Locale == locale && p.Id != id))
-            return MetaFail(id, back, $"Der Slug „{slug}“ ist in dieser Sprache bereits vergeben.");
+            return MetaFail(id, back, _t["pages.errSlugTakenLocale", slug]);
 
         page.Title = Meta.Title.Trim();
         page.Slug = slug;
@@ -233,7 +233,7 @@ public class EditorModel : PageModel
         if (back == "json")
             return new JsonResult(new { ok = true, title = page.Title, slug = page.Slug, published = page.IsPublished,
                 url = SiteContext.LocalizedUrl(page.Locale, page.Slug) });
-        TempData["Flash"] = "Seiteneinstellungen gespeichert.";
+        TempData["Flash"] = _t["editor.settingsSaved"];
         return RedirectToPage(new { id });
     }
 
@@ -263,19 +263,19 @@ public class EditorModel : PageModel
     public async Task<IActionResult> OnPostAiMetaDescriptionAsync(int id, string? instruction)
     {
         if (!_ai.Enabled)
-            return new JsonResult(new { ok = false, error = "KI ist für diese Website nicht aktiviert." });
+            return new JsonResult(new { ok = false, error = _t["assistant.disabled"] });
         var page = await Load(id);
-        if (page is null) return new JsonResult(new { ok = false, error = "Seite nicht gefunden." });
+        if (page is null) return new JsonResult(new { ok = false, error = _t["pages.notFound"] });
 
         var content = GatherPageText(page);
         if (content.Length < 10)
-            return new JsonResult(new { ok = false, error = "Die Seite hat noch zu wenig Inhalt. Bitte erst Inhalt speichern." });
+            return new JsonResult(new { ok = false, error = _t["editor.aiTooLittle"] });
 
         var (ok, text, error) = await _ai.SummarizeForSeoAsync("meta", page.Title, content, instruction, HttpContext.RequestAborted);
-        if (!ok) return new JsonResult(new { ok = false, error = error ?? "KI-Aufruf fehlgeschlagen." });
+        if (!ok) return new JsonResult(new { ok = false, error = error ?? _t["editor.aiFailed"] });
         var proposed = (text ?? "").Trim();
         return proposed.Length == 0
-            ? new JsonResult(new { ok = false, error = "Die KI hatte keinen Vorschlag." })
+            ? new JsonResult(new { ok = false, error = _t["editor.aiNoProposal"] })
             : new JsonResult(new { ok = true, proposed });
     }
 
@@ -340,7 +340,7 @@ public class EditorModel : PageModel
 
         if (page.Locale == Localizer.DefaultCulture)
         {
-            TempData["FlashError"] = "Die Standardsprache ist die Quelle – bitte eine Übersetzungs-Version öffnen.";
+            TempData["FlashError"] = _t["editor.translateIsSource"];
             return RedirectToPage(new { id });
         }
         var source = string.IsNullOrWhiteSpace(page.TranslationGroup) ? null
@@ -349,7 +349,7 @@ public class EditorModel : PageModel
                                        && p.Locale == Localizer.DefaultCulture);
         if (source is null)
         {
-            TempData["FlashError"] = "Keine Quellversion in der Standardsprache gefunden.";
+            TempData["FlashError"] = _t["editor.translateNoSource"];
             return RedirectToPage(new { id });
         }
 
@@ -426,14 +426,14 @@ public class EditorModel : PageModel
 
         if (plainTexts.Count == 0 && htmlTexts.Count == 0)
         {
-            TempData["FlashError"] = "Keine übersetzbaren Texte gefunden.";
+            TempData["FlashError"] = _t["editor.translateNoTexts"];
             return RedirectToPage(new { id });
         }
 
         var (okP, resP, errP) = await _translator.TranslateAsync(plainTexts, source.Locale, page.Locale, html: false);
-        if (!okP) { TempData["FlashError"] = $"Übersetzung fehlgeschlagen: {errP}"; return RedirectToPage(new { id }); }
+        if (!okP) { TempData["FlashError"] = _t["editor.translateFailed", errP ?? ""]; return RedirectToPage(new { id }); }
         var (okH, resH, errH) = await _translator.TranslateAsync(htmlTexts, source.Locale, page.Locale, html: true);
-        if (!okH) { TempData["FlashError"] = $"Übersetzung fehlgeschlagen: {errH}"; return RedirectToPage(new { id }); }
+        if (!okH) { TempData["FlashError"] = _t["editor.translateFailed", errH ?? ""]; return RedirectToPage(new { id }); }
 
         // Write back into the source-derived JSON trees, then persist them as THIS page's block data.
         foreach (var (obj, prop, isHtml, index) in slots)
@@ -445,7 +445,7 @@ public class EditorModel : PageModel
         page.UpdatedAt = DateTime.UtcNow;
 
         await _db.SaveChangesAsync();
-        TempData["Flash"] = $"Automatisch übersetzt: {slots.Count} Feld(er) aus {source.Locale.ToUpperInvariant()} → {page.Locale.ToUpperInvariant()}.";
+        TempData["Flash"] = _t["editor.translated", slots.Count, source.Locale.ToUpperInvariant(), page.Locale.ToUpperInvariant()];
         return RedirectToPage(new { id });
     }
 
@@ -458,7 +458,7 @@ public class EditorModel : PageModel
 
         if (!Localizer.IsSupported(locale) || locale == page.Locale)
         {
-            TempData["FlashError"] = "Ungültige Zielsprache.";
+            TempData["FlashError"] = _t["editor.translationBadLocale"];
             return RedirectToPage(new { id });
         }
 
@@ -471,7 +471,7 @@ public class EditorModel : PageModel
         // One page per locale within a group.
         if (await _db.Pages.AnyAsync(p => p.TranslationGroup == page.TranslationGroup && p.Locale == locale))
         {
-            TempData["FlashError"] = "Für diese Sprache existiert bereits eine Übersetzung.";
+            TempData["FlashError"] = _t["editor.translationExists"];
             return RedirectToPage(new { id });
         }
 
@@ -512,7 +512,7 @@ public class EditorModel : PageModel
                 child.ParentId = parent.Id;
         await _db.SaveChangesAsync();
 
-        TempData["Flash"] = "Übersetzung erstellt.";
+        TempData["Flash"] = _t["editor.translationCreated"];
         return RedirectToPage(new { id = translation.Id });
     }
 
@@ -526,12 +526,12 @@ public class EditorModel : PageModel
 
         if (target.Locale == page.Locale)
         {
-            TempData["FlashError"] = "Eine Übersetzung muss eine andere Sprache haben.";
+            TempData["FlashError"] = _t["editor.translationSameLocale"];
             return RedirectToPage(new { id });
         }
         if (page.OwnerPlugin is not null || target.OwnerPlugin is not null)
         {
-            TempData["FlashError"] = "Seiten eines Plugins lassen sich nicht verknüpfen.";
+            TempData["FlashError"] = _t["editor.translationPluginPage"];
             return RedirectToPage(new { id });
         }
 
@@ -541,14 +541,14 @@ public class EditorModel : PageModel
         if (await _db.Pages.AnyAsync(p => p.TranslationGroup == page.TranslationGroup
                                           && p.Locale == target.Locale && p.Id != target.Id))
         {
-            TempData["FlashError"] = "Für diese Sprache ist bereits eine Übersetzung verknüpft.";
+            TempData["FlashError"] = _t["editor.translationLinkTaken"];
             return RedirectToPage(new { id });
         }
 
         target.TranslationGroup = page.TranslationGroup;
         await _db.SaveChangesAsync();
 
-        TempData["Flash"] = "Übersetzung verknüpft.";
+        TempData["Flash"] = _t["editor.translationLinked"];
         return RedirectToPage(new { id });
     }
 
@@ -569,7 +569,7 @@ public class EditorModel : PageModel
         var page = await _db.Pages.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id);
         if (page?.OwnerPlugin is null) return NotFound();
         if (await _pluginPages.ResetAsync(page)) TempData["Flash"] = _t["pages.pluginReset.done"].ToString();
-        else TempData["FlashError"] = "Das Plugin ist nicht geladen.";
+        else TempData["FlashError"] = _t["pages.pluginNotLoaded"];
         return RedirectToPage(new { id });
     }
 

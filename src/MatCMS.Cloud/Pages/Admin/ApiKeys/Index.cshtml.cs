@@ -18,7 +18,8 @@ public sealed record ApiKeyListView(List<ApiKey> Items, string? NewKey);
 public class IndexModel : PageModel
 {
     private readonly AppDbContext _db;
-    public IndexModel(AppDbContext db) => _db = db;
+    private readonly Services.Localizer _t;
+    public IndexModel(AppDbContext db, Services.Localizer t) { _db = db; _t = t; }
 
     private IActionResult Tab() => RedirectToPage("/Admin/Settings/Index", new { tab = "api" });
 
@@ -35,7 +36,7 @@ public class IndexModel : PageModel
             key.RevokedAt = DateTime.UtcNow;
             await _db.SaveChangesAsync();
         }
-        TempData["Flash"] = "Schlüssel widerrufen.";
+        TempData["Flash"] = _t["apikeys.revokedDone"];
         return Tab();
     }
 
@@ -45,7 +46,7 @@ public class IndexModel : PageModel
         if (key is null) return Tab();
         _db.ApiKeys.Remove(key);   // scope rows cascade with it
         await _db.SaveChangesAsync();
-        TempData["Flash"] = "Schlüssel gelöscht.";
+        TempData["Flash"] = _t["apikeys.deleted"];
         return Tab();
     }
 }

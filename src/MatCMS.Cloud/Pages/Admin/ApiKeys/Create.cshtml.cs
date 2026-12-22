@@ -11,7 +11,8 @@ public class CreateModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly ApiKeyService _keys;
-    public CreateModel(AppDbContext db, ApiKeyService keys) { _db = db; _keys = keys; }
+    private readonly Localizer _t;
+    public CreateModel(AppDbContext db, ApiKeyService keys, Localizer t) { _db = db; _keys = keys; _t = t; }
 
     public List<Instance> Instances { get; private set; } = new();
 
@@ -30,7 +31,7 @@ public class CreateModel : PageModel
         {
             // A scoped key with no instances would be inert — refuse rather than create a key that
             // silently can reach nothing.
-            TempData["FlashError"] = "Bitte mindestens eine Instanz auswählen oder „Alle Instanzen“ wählen.";
+            TempData["FlashError"] = _t["apikeys.errInstances"];
             await OnGetAsync();
             return Page();
         }
@@ -38,7 +39,7 @@ public class CreateModel : PageModel
         var created = await _keys.CreateAsync(name, canRestore, allInstances, ids, canManageProfiles: canManageProfiles, canManageStore: canManageStore, canManageHosting: canManageHosting);
         // The raw key exists only here — handed to the list page to be shown exactly once.
         TempData["NewApiKey"] = created.RawKey;
-        TempData["Flash"] = "API-Schlüssel erstellt.";
+        TempData["Flash"] = _t["apikeys.createdDone"];
         return RedirectToPage("Index");
     }
 }

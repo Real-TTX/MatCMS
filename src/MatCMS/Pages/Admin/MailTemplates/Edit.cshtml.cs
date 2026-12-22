@@ -12,10 +12,11 @@ public class EditModel : PageModel
     private readonly AppDbContext _db;
     private readonly EmailService _email;
     private readonly SiteContext _site;
+    private readonly Localizer _t;
 
-    public EditModel(AppDbContext db, EmailService email, SiteContext site)
+    public EditModel(AppDbContext db, EmailService email, SiteContext site, Localizer t)
     {
-        _db = db; _email = email; _site = site;
+        _db = db; _email = email; _site = site; _t = t;
     }
 
     public MailTemplate Current { get; private set; } = default!;
@@ -64,7 +65,7 @@ public class EditModel : PageModel
         {
             Fill(t);
             Subject = Subject; Body = Body; Enabled = Enabled;   // keep what was typed
-            Error = "Der Betreff darf nicht leer sein.";
+            Error = _t["mailtpl.errSubject"];
             return Page();
         }
 
@@ -75,7 +76,7 @@ public class EditModel : PageModel
         t.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync();
 
-        TempData["Flash"] = $"„{t.Name}“ gespeichert.";
+        TempData["Flash"] = _t["mailtpl.saved", t.Name];
         return RedirectToPage(new { id });
     }
 
@@ -91,7 +92,7 @@ public class EditModel : PageModel
 
         if (string.IsNullOrWhiteSpace(testTo))
         {
-            TempData["FlashError"] = "Bitte eine Empfängeradresse angeben.";
+            TempData["FlashError"] = _t["mailtpl.errTestTo"];
             return RedirectToPage(new { id });
         }
 
@@ -111,9 +112,9 @@ public class EditModel : PageModel
         // lie that turns into a support question the first time a queue backs up.
         if (ok)
             TempData["Flash"] = await _email.UseCloudRelayAsync()
-                ? $"Testmail an {testTo.Trim()} an die Cloud übergeben — sie stellt sie zu."
-                : $"Testmail an {testTo.Trim()} gesendet.";
-        else TempData["FlashError"] = $"Testmail fehlgeschlagen: {error}";
+                ? _t["mailtpl.testRelayed", testTo.Trim()]
+                : _t["mailtpl.testSent", testTo.Trim()];
+        else TempData["FlashError"] = _t["mailtpl.testFailed", error ?? ""];
         return RedirectToPage(new { id });
     }
 

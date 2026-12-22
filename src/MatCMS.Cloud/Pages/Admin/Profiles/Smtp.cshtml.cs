@@ -21,10 +21,11 @@ public class SmtpModel : PageModel
     private readonly ProfileService _profiles;
     private readonly SecretProtector _secrets;
     private readonly MatPlatform.MatSmtpSettings _matSmtp;
+    private readonly Localizer _t;
 
-    public SmtpModel(AppDbContext db, ProfileService profiles, SecretProtector secrets, MatPlatform.MatSmtpSettings matSmtp)
+    public SmtpModel(AppDbContext db, ProfileService profiles, SecretProtector secrets, MatPlatform.MatSmtpSettings matSmtp, Localizer t)
     {
-        _db = db; _profiles = profiles; _secrets = secrets; _matSmtp = matSmtp;
+        _db = db; _profiles = profiles; _secrets = secrets; _matSmtp = matSmtp; _t = t;
     }
 
     public Profile Owner { get; private set; } = new();
@@ -123,7 +124,7 @@ public class SmtpModel : PageModel
         {
             await _db.SaveChangesAsync();
             await _profiles.TouchAsync(profileId);
-            TempData["Flash"] = "Mail läuft künftig über die Cloud.";
+            TempData["Flash"] = _t["profiles.mailSavedCloud"];
             return RedirectToPage("Edit", new { id = profileId, tab = "settings" });
         }
 
@@ -136,8 +137,8 @@ public class SmtpModel : PageModel
             await _db.SaveChangesAsync();
             await _profiles.TouchAsync(profileId);
             TempData["Flash"] = GlobalIsRelayed
-                ? "Mail läuft über die Cloud und MatSMTP (die Cloud versendet über MatSMTP)."
-                : "Globale SMTP-Einstellungen werden ausgerollt.";
+                ? _t["profiles.mailSavedMatSmtp"]
+                : _t["profiles.mailSavedGlobal"];
             return RedirectToPage("Edit", new { id = profileId, tab = "settings" });
         }
 
@@ -156,7 +157,7 @@ public class SmtpModel : PageModel
 
         await _db.SaveChangesAsync();
         await _profiles.TouchAsync(profileId);
-        TempData["Flash"] = "SMTP-Einstellungen gespeichert.";
+        TempData["Flash"] = _t["settings.smtpSaved"];
         return RedirectToPage("Edit", new { id = profileId, tab = "settings" });
     }
 
@@ -171,7 +172,7 @@ public class SmtpModel : PageModel
         profile.SyncSmtp = false;
         await _db.SaveChangesAsync();
         await _profiles.TouchAsync(profileId);
-        TempData["Flash"] = "SMTP wird von diesem Profil nicht mehr ausgerollt.";
+        TempData["Flash"] = _t["profiles.smtpRemoved"];
         return RedirectToPage("Edit", new { id = profileId, tab = "settings" });
     }
 

@@ -11,7 +11,8 @@ namespace MatCMS.Pages.Admin.Components;
 public class EditModel : PageModel
 {
     private readonly AppDbContext _db;
-    public EditModel(AppDbContext db) => _db = db;
+    private readonly MatCMS.Services.Localizer _t;
+    public EditModel(AppDbContext db, MatCMS.Services.Localizer t) { _db = db; _t = t; }
 
     public Component Current { get; private set; } = default!;
 
@@ -44,7 +45,7 @@ public class EditModel : PageModel
         var name = (Name ?? "").Trim();
         if (string.IsNullOrWhiteSpace(name))
         {
-            Error = "Bitte einen Namen angeben.";
+            Error = _t["components.errName"];
             return Page();
         }
 
@@ -56,7 +57,7 @@ public class EditModel : PageModel
         c.TemplateHtml = tpl.Length > 50000 ? tpl[..50000] : tpl;
         await _db.SaveChangesAsync();
 
-        TempData["Flash"] = "Komponente gespeichert.";
+        TempData["Flash"] = _t["components.saved"];
         return RedirectToPage("Index");
     }
 

@@ -9,7 +9,8 @@ namespace MatCMS.Pages.Admin.Templates;
 public class CreateModel : PageModel
 {
     private readonly AppDbContext _db;
-    public CreateModel(AppDbContext db) => _db = db;
+    private readonly MatCMS.Services.Localizer _t;
+    public CreateModel(AppDbContext db, MatCMS.Services.Localizer t) { _db = db; _t = t; }
 
     [BindProperty] public string? Name { get; set; }
     [BindProperty] public string? AccentColor { get; set; } = "#de7e11";
@@ -25,7 +26,7 @@ public class CreateModel : PageModel
         var name = (Name ?? "").Trim();
         if (string.IsNullOrWhiteSpace(name))
         {
-            Error = "Der Name ist erforderlich.";
+            Error = _t["templates.errName"];
             return Page();
         }
 
@@ -43,7 +44,7 @@ public class CreateModel : PageModel
         });
         await _db.SaveChangesAsync();
 
-        TempData["Flash"] = "Template erstellt.";
+        TempData["Flash"] = _t["templates.created"];
         return RedirectToPage("Index");
     }
 }

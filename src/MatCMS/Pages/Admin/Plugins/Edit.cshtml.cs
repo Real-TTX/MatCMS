@@ -11,9 +11,10 @@ public class EditModel : PageModel
     private readonly PluginRegistry _registry;
     private readonly PluginRunner _runner;
     private readonly IWebHostEnvironment _env;
-    public EditModel(AppDbContext db, PluginRegistry registry, PluginRunner runner, IWebHostEnvironment env)
+    private readonly Localizer _t;
+    public EditModel(AppDbContext db, PluginRegistry registry, PluginRunner runner, IWebHostEnvironment env, Localizer t)
     {
-        _db = db; _registry = registry; _runner = runner; _env = env;
+        _db = db; _registry = registry; _runner = runner; _env = env; _t = t;
     }
 
     public MatCMS.Models.Plugin Current { get; private set; } = default!;
@@ -71,7 +72,7 @@ public class EditModel : PageModel
     public IActionResult OnPostCheck()
     {
         if ((Code?.Length ?? 0) > 400_000 || (FilesJson?.Length ?? 0) > 2_000_000)
-            return new JsonResult(new { ok = false, error = "Zu groß zum Prüfen." });
+            return new JsonResult(new { ok = false, error = _t["plugins.checkTooBig"] });
         try
         {
             var found = PluginRunner.Check(Code, FilesJson, MappingJson);
@@ -103,7 +104,7 @@ public class EditModel : PageModel
         var name = (Name ?? "").Trim();
         if (string.IsNullOrWhiteSpace(name))
         {
-            Error = "Bitte einen Namen angeben.";
+            Error = _t["plugins.errName"];
             return Page();
         }
 
@@ -135,9 +136,7 @@ public class EditModel : PageModel
         // Platte, wären aber nirgends mehr zu sehen — verloren, ohne dass etwas gelöscht wurde.
         if (Assets.Count > 0 && PluginMapping.AssetsFolder(PluginMapping.Parse(mappingJson)) is null)
         {
-            Error = $"Dieses Plugin hat {Assets.Count} hochgeladene Datei(en). Ein Ordner muss die Rolle "
-                  + "„Assets“ tragen, sonst sind sie nicht mehr zu erreichen — benenne den Ordner um "
-                  + "oder gib die Rolle einem anderen.";
+            Error = _t["plugins.errAssetsRole", Assets.Count];
             return Page();
         }
 
@@ -163,7 +162,7 @@ public class EditModel : PageModel
             return Page();
         }
 
-        TempData["Flash"] = "Plugin gespeichert.";
+        TempData["Flash"] = _t["plugins.saved"];
         return RedirectToPage("Index");
     }
 
@@ -172,12 +171,12 @@ public class EditModel : PageModel
         var p = await _db.Plugins.FindAsync(id);
         if (p is not null && MatCMS.Models.PluginKind.Normalize(p.Kind) == MatCMS.Models.PluginKind.BuiltIn)
         {
-            TempData["FlashError"] = "Ein eingebautes Plugin lässt sich nicht löschen, nur ausschalten.";
+            TempData["FlashError"] = _t["plugins.errDeleteBuiltIn"];
         }
         else if (p is not null)
         {
             await MatCMS.Services.Plugins.PluginUninstall.DeleteAsync(_db, _runner, HttpContext.RequestServices.GetRequiredService<MatCMS.Services.Plugins.PluginDataService>(), _env, p);
-            TempData["Flash"] = "Plugin gelöscht.";
+            TempData["Flash"] = _t["plugins.deleted"];
         }
         return RedirectToPage("Index");
     }
@@ -190,7 +189,7 @@ public class EditModel : PageModel
         if (p is null) return RedirectToPage("Index");
         if (string.IsNullOrWhiteSpace(p.Key))
         {
-            TempData["FlashError"] = "Plugin hat keinen gültigen Schlüssel.";
+            TempData["FlashError"] = _t["plugins.assetNoKey"];
             return RedirectToPage("Edit", new { id });
         }
 
@@ -198,29 +197,29 @@ public class EditModel : PageModel
         var existing = Directory.Exists(dir) ? Directory.GetFiles(dir) : [];
 
         if (file is null || file.Length == 0)
-            TempData["FlashError"] = "Keine Datei erhalten.";
+            TempData["FlashError"] = _t["plugins.noFile"];
         else
         {
             var name = PluginPackager.SanitizeFileName(file.FileName);
             var ext = Path.GetExtension(name).ToLowerInvariant();
             if (string.IsNullOrEmpty(name) || !PluginPackager.AllowedAssetExt.Contains(ext))
-                TempData["FlashError"] = $"Dateityp nicht erlaubt ({ext}). Erlaubt: {string.Join(", ", PluginPackager.AllowedAssetExt)}";
+                TempData["FlashError"] = _t["plugins.assetBadType", ext, string.Join(", ", PluginPackager.AllowedAssetExt)];
             // Die Grenzen sind die des Bündelformats (MatCMS.Shared.PluginBundle) und keine eigenen:
             // was hier hochgeladen werden darf, muss auch durch Export und Import wieder
             // durchpassen — sonst legt man eine Datei an, die das eigene ZIP später verwirft.
             else if (file.Length > MatCMS.Shared.PluginBundle.MaxAssetBytes)
-                TempData["FlashError"] = $"Datei zu groß (max. {MatCMS.Shared.PluginBundle.MaxAssetBytes / 1024 / 1024} MB).";
+                TempData["FlashError"] = _t["plugins.assetTooBig", MatCMS.Shared.PluginBundle.MaxAssetBytes / 1024 / 1024];
             // Eine Datei zu ersetzen bleibt erlaubt, auch wenn der Ordner voll ist — sonst hinge
             // man an der Grenze fest, ohne etwas ändern zu können.
             else if (existing.Length >= MatCMS.Shared.PluginBundle.MaxAssetFiles
                      && !existing.Any(f => string.Equals(Path.GetFileName(f), name, StringComparison.OrdinalIgnoreCase)))
-                TempData["FlashError"] = $"Zu viele Dateien in diesem Plugin (max. {MatCMS.Shared.PluginBundle.MaxAssetFiles}).";
+                TempData["FlashError"] = _t["plugins.assetTooMany", MatCMS.Shared.PluginBundle.MaxAssetFiles];
             else
             {
                 Directory.CreateDirectory(dir);
                 await using var stream = System.IO.File.Create(Path.Combine(dir, name));
                 await file.CopyToAsync(stream);
-                TempData["Flash"] = $"Datei „{name}“ hochgeladen.";
+                TempData["Flash"] = _t["plugins.assetUploaded", name];
             }
         }
         return RedirectToPage("Edit", new { id });
@@ -237,7 +236,7 @@ public class EditModel : PageModel
             var path = Path.Combine(StoragePaths.PluginAssetDir(_env, p.Key), name);
             if (System.IO.File.Exists(path))
                 try { System.IO.File.Delete(path); } catch { /* ignore */ }
-            TempData["Flash"] = $"Datei „{name}“ gelöscht.";
+            TempData["Flash"] = _t["plugins.assetDeleted", name];
         }
         return RedirectToPage("Edit", new { id });
     }
@@ -315,7 +314,7 @@ public class EditModel : PageModel
     /// </summary>
     /// <returns>Das begradigte JSON und die begradigte Karte, oder eine Meldung, warum nichts
     /// gespeichert wurde.</returns>
-    private static (string Json, IReadOnlyDictionary<string, string> Files, string? Error) NormalizeFiles(
+    private (string Json, IReadOnlyDictionary<string, string> Files, string? Error) NormalizeFiles(
         string? json, string? assetsFolder)
     {
         var none = (IReadOnlyDictionary<string, string>)new Dictionary<string, string>();
@@ -323,7 +322,7 @@ public class EditModel : PageModel
 
         Dictionary<string, string>? map;
         try { map = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(json); }
-        catch { return ("{}", none, "Die Dateikarte ist kein gültiges JSON — bitte unter „Erweitert“ korrigieren."); }
+        catch { return ("{}", none, _t["plugins.filesErrJson"]); }
         if (map is null) return ("{}", none, null);
 
         // Sortiert gespeichert: die Rohform liest sich dann wie der Baum daneben.
@@ -332,8 +331,7 @@ public class EditModel : PageModel
         {
             var raw = (rawKey ?? "").Replace('\\', '/').Trim();
             if (raw.EndsWith('/'))
-                return ("{}", none, $"„{rawKey}“ ist ein leerer Ordner. Ein Ordner entsteht mit seiner ersten Datei — "
-                              + "lege eine Datei darin an.");
+                return ("{}", none, _t["plugins.filesErrEmptyFolder", rawKey ?? ""]);
 
             var segments = new List<string>();
             foreach (var part in raw.Split('/'))
@@ -341,25 +339,23 @@ public class EditModel : PageModel
                 var s = part.Trim();
                 if (s.Length == 0 || s == ".") continue;
                 if (s == "..")
-                    return ("{}", none, $"„{rawKey}“ enthält „..“. Pfade gelten ab der Wurzel des Plugins.");
+                    return ("{}", none, _t["plugins.filesErrParent", rawKey ?? ""]);
                 if (s.Any(ch => char.IsControl(ch) || ch is ':' or '*' or '?' or '"' or '<' or '>' or '|'))
-                    return ("{}", none, $"„{rawKey}“ enthält unzulässige Zeichen.");
+                    return ("{}", none, _t["plugins.filesErrChars", rawKey ?? ""]);
                 segments.Add(s);
             }
             if (segments.Count == 0)
-                return ("{}", none, "Ein Pfad in der Dateikarte ist leer.");
+                return ("{}", none, _t["plugins.filesErrEmptyPath"]);
 
             var path = string.Join('/', segments);
             if (string.Equals(segments[0], ReservedBundleBranch, StringComparison.OrdinalIgnoreCase))
-                return ("{}", none, $"„{rawKey}“: „{ReservedBundleBranch}/“ ist im Bündelformat für die "
-                              + "hochgeladenen Dateien vergeben. Skriptdateien gehören nicht dorthin.");
+                return ("{}", none, _t["plugins.filesErrReserved", rawKey ?? "", ReservedBundleBranch]);
             if (assetsFolder is not null && PluginMapping.IsUnder(path, assetsFolder))
-                return ("{}", none, $"„{rawKey}“ liegt in „{assetsFolder}/“ — dieser Ordner trägt die Rolle "
-                              + "„Assets“, seine Dateien liegen auf der Platte. Skriptdateien gehören nicht dorthin.");
+                return ("{}", none, _t["plugins.filesErrAssets", rawKey ?? "", assetsFolder]);
             if (string.Equals(path, EntryFile, StringComparison.OrdinalIgnoreCase))
-                return ("{}", none, $"„{EntryFile}“ ist die Einstiegsdatei und liegt nicht in der Dateikarte.");
+                return ("{}", none, _t["plugins.filesErrEntry", EntryFile]);
             if (clean.ContainsKey(path))
-                return ("{}", none, $"„{path}“ kommt zweimal vor.");
+                return ("{}", none, _t["plugins.filesErrTwice", path]);
 
             clean[path] = content ?? "";
         }

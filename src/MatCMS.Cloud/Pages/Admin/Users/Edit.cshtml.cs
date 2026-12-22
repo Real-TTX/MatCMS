@@ -16,12 +16,14 @@ public class EditModel : PageModel
     private readonly AppDbContext _db;
     private readonly AuthService _auth;
     private readonly TwoFactorService _twoFactor;
+    private readonly Localizer _t;
 
-    public EditModel(AppDbContext db, AuthService auth, TwoFactorService twoFactor)
+    public EditModel(AppDbContext db, AuthService auth, TwoFactorService twoFactor, Localizer t)
     {
         _db = db;
         _auth = auth;
         _twoFactor = twoFactor;
+        _t = t;
     }
 
     public int? Id { get; private set; }
@@ -71,7 +73,7 @@ public class EditModel : PageModel
         if (user is null) return RedirectToPage("Index");
 
         await _twoFactor.DisableAsync(user);
-        TempData["Flash"] = "Zwei-Faktor-Authentifizierung wurde zurückgesetzt.";
+        TempData["Flash"] = _t["users.2faResetDone"];
         return RedirectToPage("Edit", new { id });
     }
 
@@ -81,12 +83,12 @@ public class EditModel : PageModel
         await LoadInstancesAsync();
 
         var name = (Username ?? "").Trim();
-        if (name.Length == 0) { Error = "Benutzername ist erforderlich."; return Page(); }
+        if (name.Length == 0) { Error = _t["users.errUsername"]; return Page(); }
 
         var role = Role == ModelUser.RoleOperator ? ModelUser.RoleOperator : ModelUser.RoleAdmin;
 
         var taken = await _db.Users.AnyAsync(u => u.Username == name && (id == null || u.Id != id));
-        if (taken) { Error = "Dieser Benutzername ist bereits vergeben."; return Page(); }
+        if (taken) { Error = _t["users.errUsernameTaken"]; return Page(); }
 
         // Only keep instance ids that actually exist (a stale/forged checkbox value is ignored).
         var validIds = role == ModelUser.RoleOperator
@@ -95,7 +97,7 @@ public class EditModel : PageModel
 
         if (id is null)
         {
-            if (string.IsNullOrWhiteSpace(Password)) { Error = "Passwort ist erforderlich."; return Page(); }
+            if (string.IsNullOrWhiteSpace(Password)) { Error = _t["users.errPassword"]; return Page(); }
             var created = new User
             {
                 Username = name,
@@ -120,7 +122,7 @@ public class EditModel : PageModel
                 var admins = await _db.Users.CountAsync(u => u.Role == ModelUser.RoleAdmin);
                 if (admins <= 1)
                 {
-                    Error = "Der letzte Administrator kann nicht zum Operator gemacht werden.";
+                    Error = _t["users.errLastAdminRole"];
                     Role = ModelUser.RoleAdmin;
                     return Page();
                 }
@@ -140,7 +142,7 @@ public class EditModel : PageModel
         }
 
         await _db.SaveChangesAsync();
-        TempData["Flash"] = "Benutzer gespeichert.";
+        TempData["Flash"] = _t["users.saved"];
         return RedirectToPage("Index");
     }
 }

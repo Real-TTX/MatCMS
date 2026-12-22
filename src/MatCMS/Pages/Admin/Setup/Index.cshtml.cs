@@ -14,7 +14,8 @@ public class IndexModel : PageModel
     private readonly AppDbContext _db;
     private readonly AuthService _auth;
     private readonly EmailService _email;
-    public IndexModel(AppDbContext db, AuthService auth, EmailService email) { _db = db; _auth = auth; _email = email; }
+    private readonly Localizer _t;
+    public IndexModel(AppDbContext db, AuthService auth, EmailService email, Localizer t) { _db = db; _auth = auth; _email = email; _t = t; }
 
     /// <summary>MatSMTP is set: the SMTP step has nothing to ask, and must not write the (empty) fields over the site's own values.</summary>
     public bool UsesMatSmtp => _email.UsesMatSmtp;
@@ -56,7 +57,7 @@ public class IndexModel : PageModel
         var email = (AdminEmail ?? "").Trim();
         if (string.IsNullOrWhiteSpace(email) || !email.Contains('@'))
         {
-            Error = "Bitte eine gültige Admin-E-Mail-Adresse eingeben.";
+            Error = _t["setup.errEmail"];
             await OnGetAsync();
             return Page();
         }
@@ -104,7 +105,7 @@ public class IndexModel : PageModel
 
         await SetSettingAsync(SettingKeys.SetupComplete, "1");
         await _db.SaveChangesAsync();
-        TempData["Flash"] = "Einrichtung abgeschlossen.";
+        TempData["Flash"] = _t["setup.done"];
         return RedirectToPage("/Admin/Index");
     }
 

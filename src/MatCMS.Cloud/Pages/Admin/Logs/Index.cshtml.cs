@@ -10,7 +10,8 @@ public class IndexModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly InstanceService _instances;
-    public IndexModel(AppDbContext db, InstanceService instances) { _db = db; _instances = instances; }
+    private readonly Localizer _t;
+    public IndexModel(AppDbContext db, InstanceService instances, Localizer t) { _db = db; _instances = instances; _t = t; }
 
     /// <summary>One log line, from either source — the cloud's own log carries an exception blob,
     /// an instance's mirrored log does not (it is the overview, not the full log). <see cref="SourceLabel"/>
@@ -141,7 +142,7 @@ public class IndexModel : PageModel
         if (inst is not null)
         {
             await _instances.RequestFullLogAsync(inst);
-            TempData["Flash"] = "Volles Protokoll angefordert – die Instanz lädt es beim nächsten Kontakt hoch.";
+            TempData["Flash"] = _t["logs.msg.fullRequested"];
         }
         return RedirectToPage(new { source });
     }
@@ -151,7 +152,7 @@ public class IndexModel : PageModel
     public async Task<IActionResult> OnPostClearAsync()
     {
         await _db.Logs.ExecuteDeleteAsync();
-        TempData["Flash"] = "Protokoll geleert.";
+        TempData["Flash"] = _t["logs.msg.cleared"];
         return RedirectToPage();
     }
 }

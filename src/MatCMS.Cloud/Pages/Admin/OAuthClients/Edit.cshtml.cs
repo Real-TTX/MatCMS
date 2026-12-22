@@ -16,7 +16,8 @@ public class EditModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly OAuthClientService _clients;
-    public EditModel(AppDbContext db, OAuthClientService clients) { _db = db; _clients = clients; }
+    private readonly Localizer _t;
+    public EditModel(AppDbContext db, OAuthClientService clients, Localizer t) { _db = db; _clients = clients; _t = t; }
 
     public OAuthClient Client { get; private set; } = default!;
     public string BaseUrl { get; private set; } = "";
@@ -34,7 +35,7 @@ public class EditModel : PageModel
     {
         if (!await _clients.UpdateAsync(id, name, redirectUris))
             return RedirectToPage("Index");
-        TempData["Flash"] = "Connector aktualisiert.";
+        TempData["Flash"] = _t["oauthclients.updated"];
         return RedirectToPage("Index");
     }
 }

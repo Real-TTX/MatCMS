@@ -11,11 +11,13 @@ public class IndexModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly ProfileService _profiles;
+    private readonly Localizer _t;
 
-    public IndexModel(AppDbContext db, ProfileService profiles)
+    public IndexModel(AppDbContext db, ProfileService profiles, Localizer t)
     {
         _db = db;
         _profiles = profiles;
+        _t = t;
     }
 
     public List<Profile> Items { get; private set; } = new();
@@ -44,7 +46,7 @@ public class IndexModel : PageModel
         var children = await _db.Profiles.AsNoTracking().Where(p => p.ParentId == id).Select(p => p.Name).ToListAsync();
         if (children.Count > 0)
         {
-            TempData["FlashError"] = $"„{profile.Name}“ kann nicht gelöscht werden – davon erben noch: {string.Join(", ", children)}. Erst dort „Erbt von“ ändern.";
+            TempData["FlashError"] = _t["profiles.errHasChildren", profile.Name, string.Join(", ", children)];
             return RedirectToPage();
         }
 
@@ -52,7 +54,7 @@ public class IndexModel : PageModel
         // stop receiving configuration. Losing a profile must never orphan a running site.
         _db.Profiles.Remove(profile);
         await _db.SaveChangesAsync();
-        TempData["Flash"] = $"Profil \"{profile.Name}\" gelöscht. Zugeordnete Instanzen bleiben bestehen, erhalten aber keine Konfiguration mehr.";
+        TempData["Flash"] = _t["profiles.deleted", profile.Name];
         return RedirectToPage();
     }
 
@@ -62,7 +64,7 @@ public class IndexModel : PageModel
     {
         if (!await _db.Profiles.AnyAsync(p => p.Id == id)) return RedirectToPage();
         var clone = await _profiles.DuplicateAsync(id);
-        TempData["Flash"] = $"Profil dupliziert: \"{clone.Name}\". Es hat einen neuen Beitritts-Code und noch keine zugeordneten Instanzen.";
+        TempData["Flash"] = _t["profiles.duplicated", clone.Name];
         return RedirectToPage("Edit", new { id = clone.Id });
     }
 

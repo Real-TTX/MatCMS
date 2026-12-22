@@ -9,7 +9,8 @@ namespace MatCMS.Cloud.Pages.Admin.Users;
 public class IndexModel : PageModel
 {
     private readonly AppDbContext _db;
-    public IndexModel(AppDbContext db) => _db = db;
+    private readonly Services.Localizer _t;
+    public IndexModel(AppDbContext db, Services.Localizer t) { _db = db; _t = t; }
 
     public List<User> Items { get; private set; } = new();
 
@@ -27,13 +28,13 @@ public class IndexModel : PageModel
         var admins = await _db.Users.CountAsync(u => u.Role == "Admin");
         if (user.Role == "Admin" && admins <= 1)
         {
-            TempData["FlashError"] = "Der letzte Administrator kann nicht gelöscht werden.";
+            TempData["FlashError"] = _t["users.errLastAdmin"];
             return RedirectToPage();
         }
 
         _db.Users.Remove(user);
         await _db.SaveChangesAsync();
-        TempData["Flash"] = "Benutzer gelöscht.";
+        TempData["Flash"] = _t["users.deleted"];
         return RedirectToPage();
     }
 }

@@ -14,10 +14,12 @@ public class IndexModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly AiService _ai;
-    public IndexModel(AppDbContext db, AiService ai)
+    private readonly Localizer _t;
+    public IndexModel(AppDbContext db, AiService ai, Localizer t)
     {
         _db = db;
         _ai = ai;
+        _t = t;
     }
 
     /// <summary>True when AI is switched on for this site (shows the way to the AI assistant).</summary>
@@ -64,7 +66,7 @@ public class IndexModel : PageModel
         // A plugin's page belongs to the plugin: it is laid out here, but it stays (the plugin draws it); "back to default" is in its editor.
         if (page?.OwnerPlugin is not null)
         {
-            TempData["FlashError"] = "Diese Seite gehört einem Plugin und kann nicht gelöscht werden.";
+            TempData["FlashError"] = _t["pages.errPluginPage"];
             return RedirectToPage();
         }
         if (page is not null)
@@ -75,8 +77,9 @@ public class IndexModel : PageModel
                 : await _db.Pages.Where(p => p.TranslationGroup == page.TranslationGroup).ToListAsync();
             _db.Pages.RemoveRange(toDelete);
             await _db.SaveChangesAsync();
-            var extra = toDelete.Count > 1 ? $" ({toDelete.Count} Sprachversionen)" : "";
-            TempData["Flash"] = $"Seite „{page.Title}“ gelöscht{extra}.";
+            TempData["Flash"] = toDelete.Count > 1
+                ? _t["pages.deletedVersions", page.Title, toDelete.Count]
+                : _t["pages.deleted", page.Title];
         }
         return RedirectToPage();
     }

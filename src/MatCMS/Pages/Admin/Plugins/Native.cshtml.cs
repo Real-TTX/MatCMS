@@ -20,10 +20,11 @@ public class NativeModel : PageModel
     private readonly PluginRunner _runner;
     private readonly NativePluginHost _native;
     private readonly IWebHostEnvironment _env;
+    private readonly Localizer _t;
 
-    public NativeModel(AppDbContext db, PluginRegistry registry, PluginRunner runner, NativePluginHost native, IWebHostEnvironment env)
+    public NativeModel(AppDbContext db, PluginRegistry registry, PluginRunner runner, NativePluginHost native, IWebHostEnvironment env, Localizer t)
     {
-        _db = db; _registry = registry; _runner = runner; _native = native; _env = env;
+        _db = db; _registry = registry; _runner = runner; _native = native; _env = env; _t = t;
     }
 
     public MatCMS.Models.Plugin Current { get; private set; } = default!;
@@ -71,7 +72,7 @@ public class NativeModel : PageModel
 
         // Only this plugin is loaded or unloaded; the others keep running.
         await _runner.ReloadAsync(id);
-        TempData["Flash"] = "Plugin gespeichert.";
+        TempData["Flash"] = _t["plugins.saved"];
         return RedirectToPage(new { id });
     }
 
@@ -88,12 +89,12 @@ public class NativeModel : PageModel
         var p = await _db.Plugins.FindAsync(id);
         if (p is not null && MatCMS.Models.PluginKind.Normalize(p.Kind) == MatCMS.Models.PluginKind.BuiltIn)
         {
-            TempData["FlashError"] = "Ein eingebautes Plugin lässt sich nicht löschen, nur ausschalten.";
+            TempData["FlashError"] = _t["plugins.errDeleteBuiltIn"];
         }
         else if (p is not null)
         {
             await MatCMS.Services.Plugins.PluginUninstall.DeleteAsync(_db, _runner, HttpContext.RequestServices.GetRequiredService<MatCMS.Services.Plugins.PluginDataService>(), _env, p);
-            TempData["Flash"] = "Plugin gelöscht.";
+            TempData["Flash"] = _t["plugins.deleted"];
         }
         return RedirectToPage("Index");
     }

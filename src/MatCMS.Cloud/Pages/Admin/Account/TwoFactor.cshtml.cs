@@ -16,11 +16,13 @@ public class TwoFactorModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly TwoFactorService _twoFactor;
+    private readonly Localizer _t;
 
-    public TwoFactorModel(AppDbContext db, TwoFactorService twoFactor)
+    public TwoFactorModel(AppDbContext db, TwoFactorService twoFactor, Localizer t)
     {
         _db = db;
         _twoFactor = twoFactor;
+        _t = t;
     }
 
     public bool Enrolled { get; private set; }
@@ -77,12 +79,12 @@ public class TwoFactorModel : PageModel
         {
             Enrolled = false;
             OtpauthUri = _twoFactor.OtpauthUri(user, PendingSecret);
-            Error = "Der Code ist falsch. Bitte prüfe die Uhrzeit deines Geräts und versuche es erneut.";
+            Error = _t["twofactor.errCode"];
             return Page();
         }
 
         TempData["RecoveryCodes"] = string.Join('\n', recovery);
-        TempData["Flash"] = "Zwei-Faktor-Authentifizierung ist aktiviert.";
+        TempData["Flash"] = _t["twofactor.enabledDone"];
         return RedirectToPage();
     }
 
@@ -94,7 +96,7 @@ public class TwoFactorModel : PageModel
 
         var recovery = await _twoFactor.RegenerateRecoveryCodesAsync(user);
         TempData["RecoveryCodes"] = string.Join('\n', recovery);
-        TempData["Flash"] = "Neue Wiederherstellungscodes erzeugt. Die alten sind ungültig.";
+        TempData["Flash"] = _t["twofactor.regenerated"];
         return RedirectToPage();
     }
 
@@ -104,7 +106,7 @@ public class TwoFactorModel : PageModel
         if (user is null) return Redirect("/login");
 
         await _twoFactor.DisableAsync(user);
-        TempData["Flash"] = "Zwei-Faktor-Authentifizierung ist deaktiviert.";
+        TempData["Flash"] = _t["twofactor.disabledDone"];
         return RedirectToPage();
     }
 }

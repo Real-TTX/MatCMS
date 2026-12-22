@@ -21,11 +21,13 @@ public class PluginModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly ProfileService _profiles;
+    private readonly Localizer _t;
 
-    public PluginModel(AppDbContext db, ProfileService profiles)
+    public PluginModel(AppDbContext db, ProfileService profiles, Localizer t)
     {
         _db = db;
         _profiles = profiles;
+        _t = t;
     }
 
     public Profile Owner { get; private set; } = new();
@@ -71,12 +73,12 @@ public class PluginModel : PageModel
     {
         if (bundle is null || bundle.Length == 0)
         {
-            TempData["FlashError"] = "Bitte eine Plugin-ZIP auswählen.";
+            TempData["FlashError"] = _t["profiles.errPluginZip"];
             return RedirectToPage(new { profileId });
         }
         if (bundle.Length > 90L * 1024 * 1024)
         {
-            TempData["FlashError"] = "Die Datei ist zu groß (max. 90 MB).";
+            TempData["FlashError"] = _t["profiles.errPluginSize"];
             return RedirectToPage(new { profileId });
         }
 
@@ -87,7 +89,7 @@ public class PluginModel : PageModel
         var meta = ReadBundleMeta(bytes);
         if (meta is null)
         {
-            TempData["FlashError"] = "Das ist kein gültiges MatCMS-Plugin-Paket (plugin.json fehlt oder ist fehlerhaft).";
+            TempData["FlashError"] = _t["profiles.errPluginBundle"];
             return RedirectToPage(new { profileId });
         }
 
@@ -105,7 +107,7 @@ public class PluginModel : PageModel
 
         await _db.SaveChangesAsync();
         await _profiles.TouchAsync(profileId);
-        TempData["Flash"] = $"Plugin \"{meta.Name}\" (Version {meta.Version}) übernommen.";
+        TempData["Flash"] = _t["profiles.pluginUploaded", meta.Name, meta.Version];
         return RedirectToPage(new { profileId, id = existing.Id });
     }
 
@@ -156,14 +158,14 @@ public class PluginModel : PageModel
 
         if (string.IsNullOrWhiteSpace(name))
         {
-            TempData["FlashError"] = "Der Name ist erforderlich.";
+            TempData["FlashError"] = _t["profiles.errNameRequired"];
             return RedirectToPage(new { profileId, id });
         }
 
         var repacked = Repack(row.Bundle, row.Key, name.Trim(), description?.Trim() ?? "", version?.Trim() ?? "", code ?? "");
         if (repacked is null)
         {
-            TempData["FlashError"] = "Das Plugin-Paket konnte nicht neu gepackt werden.";
+            TempData["FlashError"] = _t["profiles.errPluginRepack"];
             return RedirectToPage(new { profileId, id });
         }
 
@@ -175,7 +177,7 @@ public class PluginModel : PageModel
 
         await _db.SaveChangesAsync();
         await _profiles.TouchAsync(profileId);
-        TempData["Flash"] = $"Plugin \"{row.Name}\" gespeichert.";
+        TempData["Flash"] = _t["profiles.pluginSaved", row.Name];
         return RedirectToPage(new { profileId, id });
     }
 
@@ -187,7 +189,7 @@ public class PluginModel : PageModel
             _db.ProfilePlugins.Remove(row);
             await _db.SaveChangesAsync();
             await _profiles.TouchAsync(profileId);
-            TempData["Flash"] = "Plugin aus dem Profil entfernt. Auf den Instanzen bleibt es bestehen.";
+            TempData["Flash"] = _t["profiles.pluginRemoved"];
         }
         return RedirectToPage("Edit", new { id = profileId, tab = "plugins" });
     }

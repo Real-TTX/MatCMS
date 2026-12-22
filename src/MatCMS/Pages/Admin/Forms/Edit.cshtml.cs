@@ -12,7 +12,8 @@ namespace MatCMS.Pages.Admin.Forms;
 public class EditModel : PageModel
 {
     private readonly AppDbContext _db;
-    public EditModel(AppDbContext db) => _db = db;
+    private readonly MatCMS.Services.Localizer _t;
+    public EditModel(AppDbContext db, MatCMS.Services.Localizer t) { _db = db; _t = t; }
 
     public Form Current { get; private set; } = default!;
     public List<FormElement> Elements { get; private set; } = new();
@@ -191,7 +192,7 @@ public class EditModel : PageModel
         catch { incoming = null; }
         if (incoming is null)
         {
-            TempData["FlashError"] = "Das Element konnte nicht gespeichert werden (ungültiges Format).";
+            TempData["FlashError"] = _t["forms.errElementFormat"];
             return RedirectToPage(new { id, element = elementId });
         }
 
@@ -205,7 +206,7 @@ public class EditModel : PageModel
 
         form.DefinitionJson = FormDefinition.Serialize(elements);
         await _db.SaveChangesAsync();
-        TempData["Flash"] = "Element gespeichert.";
+        TempData["Flash"] = _t["forms.elementSaved"];
         return close ? RedirectToPage(new { id }) : RedirectToPage(new { id, element = elementId });
     }
 
@@ -218,7 +219,7 @@ public class EditModel : PageModel
         elements.RemoveAll(e => e.Id == elementId);
         form.DefinitionJson = FormDefinition.Serialize(elements);
         await _db.SaveChangesAsync();
-        TempData["Flash"] = "Element gelöscht.";
+        TempData["Flash"] = _t["forms.elementDeleted"];
         return RedirectToPage(new { id });
     }
 
@@ -271,19 +272,19 @@ public class EditModel : PageModel
         var slug = PagesIndex.Slugify(string.IsNullOrWhiteSpace(Meta.Slug) ? Meta.Name : Meta.Slug);
         if (string.IsNullOrWhiteSpace(Meta.Name) || string.IsNullOrWhiteSpace(slug))
         {
-            TempData["FlashError"] = "Name und Slug dürfen nicht leer sein.";
+            TempData["FlashError"] = _t["forms.errNameSlug"];
             return RedirectToPage(new { id });
         }
         if (await _db.Forms.AnyAsync(f => f.Slug == slug && f.Id != id))
         {
-            TempData["FlashError"] = $"Der Slug „{slug}“ ist bereits vergeben.";
+            TempData["FlashError"] = _t["forms.errSlugTaken", slug];
             return RedirectToPage(new { id });
         }
 
         form.Name = Meta.Name.Trim();
         form.Slug = slug;
         await _db.SaveChangesAsync();
-        TempData["Flash"] = "Formular-Einstellungen gespeichert.";
+        TempData["Flash"] = _t["forms.settingsSaved"];
         return RedirectToPage(new { id });
     }
 
@@ -305,7 +306,7 @@ public class EditModel : PageModel
         form.SpamLevel = Settings.SpamLevel is >= 0 and <= 3 ? Settings.SpamLevel : null;
 
         await _db.SaveChangesAsync();
-        TempData["Flash"] = "Meldung & Benachrichtigungen gespeichert.";
+        TempData["Flash"] = _t["forms.notifySaved"];
         return RedirectToPage(new { id });
     }
 

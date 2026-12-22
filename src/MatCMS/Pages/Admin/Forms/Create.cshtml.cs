@@ -10,7 +10,8 @@ namespace MatCMS.Pages.Admin.Forms;
 public class CreateModel : PageModel
 {
     private readonly AppDbContext _db;
-    public CreateModel(AppDbContext db) => _db = db;
+    private readonly MatCMS.Services.Localizer _t;
+    public CreateModel(AppDbContext db, MatCMS.Services.Localizer t) { _db = db; _t = t; }
 
     [BindProperty] public string? Name { get; set; }
     [BindProperty] public string? Slug { get; set; }
@@ -25,12 +26,12 @@ public class CreateModel : PageModel
 
         if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(slug))
         {
-            Error = "Bitte einen Namen (und optional einen Slug) angeben.";
+            Error = _t["forms.errName"];
             return Page();
         }
         if (await _db.Forms.AnyAsync(f => f.Slug == slug))
         {
-            Error = $"Der Slug „{slug}“ ist bereits vergeben.";
+            Error = _t["forms.errSlugTaken", slug];
             return Page();
         }
 
@@ -38,7 +39,7 @@ public class CreateModel : PageModel
         _db.Forms.Add(form);
         await _db.SaveChangesAsync();
 
-        TempData["Flash"] = "Formular erstellt. Fügen Sie nun Elemente hinzu.";
+        TempData["Flash"] = _t["forms.created"];
         return RedirectToPage("Edit", new { id = form.Id });
     }
 }

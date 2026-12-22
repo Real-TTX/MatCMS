@@ -11,7 +11,8 @@ namespace MatCMS.Cloud.Pages.Admin.Hosting;
 public class SettingsModel : PageModel
 {
     private readonly CloudContext _cloud;
-    public SettingsModel(CloudContext cloud) => _cloud = cloud;
+    private readonly Localizer _t;
+    public SettingsModel(CloudContext cloud, Localizer t) { _cloud = cloud; _t = t; }
 
     public bool ModuleEnabled => _cloud.Flag(SettingKeys.HostingEnabled);
     public bool AutoUpdate => _cloud.Flag(SettingKeys.AutoUpdateLocal);
@@ -23,14 +24,14 @@ public class SettingsModel : PageModel
     public async Task<IActionResult> OnPostModuleAsync(bool hostingEnabled)
     {
         await _cloud.SaveAsync(new Dictionary<string, string?> { [SettingKeys.HostingEnabled] = hostingEnabled ? "1" : "0" });
-        TempData["Flash"] = hostingEnabled ? "Hosting eingeschaltet." : "Hosting ausgeschaltet.";
+        TempData["Flash"] = _t[hostingEnabled ? "hosting.msg.moduleOn" : "hosting.msg.moduleOff"];
         return RedirectToPage();
     }
 
     public async Task<IActionResult> OnPostAutoAsync(bool autoUpdate)
     {
         await _cloud.SaveAsync(new Dictionary<string, string?> { [SettingKeys.AutoUpdateLocal] = autoUpdate ? "1" : "0" });
-        TempData["Flash"] = autoUpdate ? "Automatische Updates eingeschaltet." : "Automatische Updates ausgeschaltet.";
+        TempData["Flash"] = _t[autoUpdate ? "hosting.msg.autoOn" : "hosting.msg.autoOff"];
         return RedirectToPage();
     }
 }

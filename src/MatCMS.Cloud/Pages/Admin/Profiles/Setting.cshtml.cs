@@ -12,11 +12,13 @@ public class SettingModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly ProfileService _profiles;
+    private readonly Localizer _t;
 
-    public SettingModel(AppDbContext db, ProfileService profiles)
+    public SettingModel(AppDbContext db, ProfileService profiles, Localizer t)
     {
         _db = db;
         _profiles = profiles;
+        _t = t;
     }
 
     /// <summary>Dropdown value that means "I want to type my own key". Not the empty string, so that
@@ -66,8 +68,9 @@ public class SettingModel : PageModel
         var takenSet = taken.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         Available = InstanceSettingCatalog.Groups
-            .Select(g => new InstanceSettingCatalog.Group(g.Name, g.Entries.Where(e => !takenSet.Contains(e.Key)).ToList()))
+            .Select(g => g with { Entries = g.Entries.Where(e => !takenSet.Contains(e.Key)).ToList() })
             .Where(g => g.Entries.Count > 0)
+            .Select(g => InstanceSettingCatalog.Localized(g, _t))
             .ToList();
     }
 
@@ -79,7 +82,7 @@ public class SettingModel : PageModel
         var key = keyPick == CustomMarker || string.IsNullOrWhiteSpace(keyPick) ? customKey : keyPick;
         if (string.IsNullOrWhiteSpace(key))
         {
-            TempData["FlashError"] = "Bitte einen Schlüssel angeben.";
+            TempData["FlashError"] = _t["profiles.errSettingKey"];
             return RedirectToPage(new { profileId, id });
         }
 
@@ -90,7 +93,7 @@ public class SettingModel : PageModel
         // never arrive anywhere.
         if (ProfileService.IsGroupKey(trimmed))
         {
-            TempData["FlashError"] = $"\"{trimmed}\" gehört zu einer eigenen Gruppe — bitte über deren Eintrag im Hinzufügen-Menü setzen.";
+            TempData["FlashError"] = _t["profiles.errSettingGroup", trimmed];
             return RedirectToPage(new { profileId, id });
         }
         var row = id is null
@@ -107,7 +110,7 @@ public class SettingModel : PageModel
         else if (row.Key != trimmed
                  && await _db.ProfileSettings.AnyAsync(t => t.ProfileId == profileId && t.Key == trimmed && t.Id != row.Id))
         {
-            TempData["FlashError"] = $"Der Schlüssel \"{trimmed}\" wird bereits verwendet.";
+            TempData["FlashError"] = _t["profiles.errSettingTaken", trimmed];
             return RedirectToPage(new { profileId, id });
         }
 
@@ -116,7 +119,7 @@ public class SettingModel : PageModel
 
         await _db.SaveChangesAsync();
         await _profiles.TouchAsync(profileId);
-        TempData["Flash"] = $"Einstellung \"{row.Key}\" gespeichert.";
+        TempData["Flash"] = _t["profiles.settingSaved", row.Key];
         return RedirectToPage(new { profileId, id = row.Id });
     }
 
@@ -128,7 +131,7 @@ public class SettingModel : PageModel
             _db.ProfileSettings.Remove(row);
             await _db.SaveChangesAsync();
             await _profiles.TouchAsync(profileId);
-            TempData["Flash"] = "Einstellung aus dem Profil entfernt. Auf den Instanzen bleibt der Wert stehen.";
+            TempData["Flash"] = _t["profiles.settingRemoved"];
         }
         return RedirectToPage("Edit", new { id = profileId, tab = "settings" });
     }

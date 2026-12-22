@@ -9,7 +9,8 @@ namespace MatCMS.Cloud.Pages.Admin.OAuthClients;
 public class IndexModel : PageModel
 {
     private readonly AppDbContext _db;
-    public IndexModel(AppDbContext db) => _db = db;
+    private readonly Services.Localizer _t;
+    public IndexModel(AppDbContext db, Services.Localizer t) { _db = db; _t = t; }
 
     public List<OAuthClient> Items { get; private set; } = new();
 
@@ -36,7 +37,7 @@ public class IndexModel : PageModel
         if (!client.Revoked) client.RevokedAt = DateTime.UtcNow;
         var keys = await RevokeMintedKeysAsync(client.Id);
         await _db.SaveChangesAsync();
-        TempData["Flash"] = keys == 0 ? "Connector widerrufen." : $"Connector widerrufen, {keys} damit ausgestellte Schlüssel gesperrt.";
+        TempData["Flash"] = keys == 0 ? _t["oauthclients.revokedDone"] : _t["oauthclients.revokedWithKeys", keys];
         return RedirectToPage();
     }
 
@@ -47,7 +48,7 @@ public class IndexModel : PageModel
         var keys = await RevokeMintedKeysAsync(client.Id);
         _db.OAuthClients.Remove(client);
         await _db.SaveChangesAsync();
-        TempData["Flash"] = keys == 0 ? "Connector gelöscht." : $"Connector gelöscht, {keys} damit ausgestellte Schlüssel gesperrt.";
+        TempData["Flash"] = keys == 0 ? _t["oauthclients.deleted"] : _t["oauthclients.deletedWithKeys", keys];
         return RedirectToPage();
     }
 

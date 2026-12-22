@@ -21,12 +21,14 @@ public class CreateModel : PageModel
     private readonly AppDbContext _db;
     private readonly AdoptionService _adoption;
     private readonly CloudContext _cloud;
+    private readonly Localizer _t;
 
-    public CreateModel(AppDbContext db, AdoptionService adoption, CloudContext cloud)
+    public CreateModel(AppDbContext db, AdoptionService adoption, CloudContext cloud, Localizer t)
     {
         _db = db;
         _adoption = adoption;
         _cloud = cloud;
+        _t = t;
     }
 
     public List<Profile> Profiles { get; private set; } = new();
@@ -60,7 +62,7 @@ public class CreateModel : PageModel
             return Page();
         }
 
-        TempData["Flash"] = $"Instanz \"{result.Instance.Name}\" verbunden.";
+        TempData["Flash"] = _t["instances.msg.connected", result.Instance.Name];
         return RedirectToPage("Details", new { id = result.Instance.Id });
     }
 }

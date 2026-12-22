@@ -35,10 +35,11 @@ public class DeleteModel : PageModel
     private readonly AppDbContext _db;
     private readonly DockerHostService _docker;
     private readonly InstanceRemovalService _removals;
+    private readonly Localizer _t;
 
-    public DeleteModel(AppDbContext db, DockerHostService docker, InstanceRemovalService removals)
+    public DeleteModel(AppDbContext db, DockerHostService docker, InstanceRemovalService removals, Localizer t)
     {
-        _db = db; _docker = docker; _removals = removals;
+        _db = db; _docker = docker; _removals = removals; _t = t;
     }
 
     // Re-exposed so the view can name them without reaching into the service namespace.
@@ -107,7 +108,7 @@ public class DeleteModel : PageModel
         // a double submit, or a stale tab, would otherwise remove the site without its backup.
         if (item.RemovalPending)
         {
-            TempData["FlashError"] = "Für diese Instanz ist bereits ein Entfernen vorgemerkt.";
+            TempData["FlashError"] = _t["instances.msg.removalPending"];
             return RedirectToPage(new { id });
         }
 

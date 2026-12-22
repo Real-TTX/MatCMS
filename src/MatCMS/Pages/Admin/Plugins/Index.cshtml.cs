@@ -19,10 +19,11 @@ public class IndexModel : PageModel
     private readonly IWebHostEnvironment _env;
     private readonly CloudCatalogService _catalog;
     private readonly MatcmsStoreClient _matcms;
-    public IndexModel(AppDbContext db, PluginRegistry registry, PluginRunner runner, IWebHostEnvironment env, CloudCatalogService catalog, MatcmsStoreClient matcms)
+    private readonly Localizer _t;
+    public IndexModel(AppDbContext db, PluginRegistry registry, PluginRunner runner, IWebHostEnvironment env, CloudCatalogService catalog, MatcmsStoreClient matcms, Localizer t)
     {
         _db = db;
-        _catalog = catalog; _registry = registry; _runner = runner; _env = env; _matcms = matcms;
+        _catalog = catalog; _registry = registry; _runner = runner; _env = env; _matcms = matcms; _t = t;
     }
 
     /// <summary>Whether this site may install from the MatCMS Store (matcms.de) and who decides — see <see cref="MatcmsStoreClient"/>.</summary>
@@ -165,7 +166,7 @@ public class IndexModel : PageModel
         if (row is null) _db.SiteSettings.Add(new MatCMS.Models.SiteSetting { Key = SettingKeys.MatcmsStore, Value = allow ? "1" : "0" });
         else row.Value = allow ? "1" : "0";
         await _db.SaveChangesAsync();
-        TempData["Flash"] = allow ? "Der MatCMS Store ist eingeschaltet." : "Der MatCMS Store ist ausgeschaltet.";
+        TempData["Flash"] = _t[allow ? "plugins.matcms.on" : "plugins.matcms.off"];
         return RedirectToPage();
     }
 
@@ -214,7 +215,7 @@ public class IndexModel : PageModel
         foreach (var id in await _db.Plugins.AsNoTracking()
                      .Where(p => p.Kind == MatCMS.Models.PluginKind.Native).Select(p => p.Id).ToListAsync())
             await _runner.ReloadAsync(id);
-        TempData["Flash"] = allow ? "Native Plugins sind erlaubt." : "Native Plugins sind nicht mehr erlaubt.";
+        TempData["Flash"] = _t[allow ? "plugins.native.nowAllowed" : "plugins.native.nowDenied"];
         return RedirectToPage();
     }
 
@@ -232,12 +233,12 @@ public class IndexModel : PageModel
     {
         if (file is null || file.Length == 0)
         {
-            TempData["FlashError"] = "Keine Datei erhalten.";
+            TempData["FlashError"] = _t["plugins.noFile"];
             return RedirectToPage();
         }
         if (file.Length > MaxBundleBytes)
         {
-            TempData["FlashError"] = "Paket zu groß (max. 90 MB).";
+            TempData["FlashError"] = _t["plugins.importTooBig"];
             return RedirectToPage();
         }
 
@@ -249,12 +250,12 @@ public class IndexModel : PageModel
         }
         catch
         {
-            error = "Import fehlgeschlagen (ungültiges oder beschädigtes Paket).";
+            error = _t["plugins.importBroken"];
         }
 
         if (error is not null || plugin is null)
         {
-            TempData["FlashError"] = error ?? "Import fehlgeschlagen.";
+            TempData["FlashError"] = error ?? _t["plugins.importFailed"];
             return RedirectToPage();
         }
 
@@ -262,8 +263,8 @@ public class IndexModel : PageModel
         // until the admin reviews and enables it. Only this plugin is touched.
         await _runner.ReloadAsync(plugin.Id);
         TempData["Flash"] = updated
-            ? $"Plugin „{plugin.Name}“ auf Version {plugin.Version} aktualisiert – deaktiviert; bitte prüfen und wieder aktivieren."
-            : $"Plugin „{plugin.Name}“ importiert – deaktiviert; bitte prüfen und aktivieren.";
+            ? _t["plugins.importUpdated", plugin.Name, plugin.Version]
+            : _t["plugins.imported", plugin.Name];
         return RedirectToPage("Edit", new { id = plugin.Id });
     }
 
@@ -284,12 +285,12 @@ public class IndexModel : PageModel
         var p = await _db.Plugins.FindAsync(id);
         if (p is not null && MatCMS.Models.PluginKind.Normalize(p.Kind) == MatCMS.Models.PluginKind.BuiltIn)
         {
-            TempData["FlashError"] = "Ein eingebautes Plugin lässt sich nicht löschen, nur ausschalten.";
+            TempData["FlashError"] = _t["plugins.errDeleteBuiltIn"];
         }
         else if (p is not null)
         {
             await MatCMS.Services.Plugins.PluginUninstall.DeleteAsync(_db, _runner, HttpContext.RequestServices.GetRequiredService<MatCMS.Services.Plugins.PluginDataService>(), _env, p);
-            TempData["Flash"] = "Plugin gelöscht.";
+            TempData["Flash"] = _t["plugins.deleted"];
         }
         return RedirectToPage();
     }

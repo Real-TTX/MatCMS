@@ -204,7 +204,7 @@ public class CloudBackupService
                 }
             }
 
-            var data = await File.ReadAllBytesAsync(target, ct);
+            await using var data = File.OpenRead(target);   // read from the file — a big site would not fit into memory
             var summary = await _transfer.ImportAsync(data);
             _log.LogInformation("Restored cloud backup {File}: {Summary}", request.FileName, summary);
             return (true, null);

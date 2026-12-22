@@ -154,17 +154,18 @@ public class ContentTransferService
     /// <c>plugins-native/{key}/{version}/{path under src/}</c>.</summary>
     private const string NativePluginFolder = "plugins-native/";
 
-    /// <summary>Builds a ZIP backup (content.json + optional assets/) and returns its bytes.</summary>
-    public async Task<byte[]> ExportAsync(BackupOptions options, string? exportedAtUtc = null)
+    /// <summary>
+    /// Writes a ZIP backup (content.json + optional assets/) to <paramref name="output"/> while it is being built.
+    /// <para>There is deliberately no version that returns the bytes. It used to be one: a site's media was packed into a
+    /// growing buffer and copied once more at the end, so 300 MB of pictures cost 1.4 GB of memory — and the process kept
+    /// it until its next restart, because nothing asked for memory afterwards. With many sites on one server that took
+    /// the whole server down. <paramref name="output"/> is a FILE (see <see cref="BackupManager"/>).</para>
+    /// </summary>
+    public async Task ExportAsync(Stream output, BackupOptions options, string? exportedAtUtc = null)
     {
-        var json = await BuildJsonAsync(options, exportedAtUtc);
-
-        using var ms = new MemoryStream();
-        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        using (var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
         {
-            var contentEntry = zip.CreateEntry("content.json", CompressionLevel.Optimal);
-            await using (var w = new StreamWriter(contentEntry.Open(), Encoding.UTF8))
-                await w.WriteAsync(json);
+            await WriteContentAsync(zip, options, exportedAtUtc);
 
             if (options.Assets && Directory.Exists(UploadsDir))
             {
@@ -238,10 +239,33 @@ public class ContentTransferService
                 }
             }
         }
-        return ms.ToArray();
+        await output.FlushAsync();
     }
 
-    private async Task<string> BuildJsonAsync(BackupOptions options, string? exportedAtUtc)
+    /// <summary>content.json — in a method of its own, so the whole site's texts are free again before the media is packed.
+    /// UTF-8 with a BOM, as it always was (docs/api/README.md promises it to whoever edits a backup by hand).</summary>
+    private async Task WriteContentAsync(ZipArchive zip, BackupOptions options, string? exportedAtUtc)
+    {
+        var dto = await BuildContentAsync(options, exportedAtUtc);
+        await using var entry = zip.CreateEntry("content.json", CompressionLevel.Optimal).Open();
+        await entry.WriteAsync(Encoding.UTF8.GetPreamble());
+        await JsonSerializer.SerializeAsync(entry, dto, WriteOpts);
+    }
+
+    /// <summary>How many bytes of files a backup with these options packs — media hardly shrinks, so this is about the size
+    /// of the ZIP. Lets <see cref="BackupManager"/> look at the free space BEFORE it writes. Only a hint, so nothing in it may
+    /// stop a backup: a folder nobody may read is left out, a file deleted this moment counts nothing.</summary>
+    public long EstimateFileBytes(BackupOptions options)
+    {
+        static long Size(FileInfo f) { try { return f.Length; } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return 0; } }
+        static long Sum(string dir, bool deep) => Directory.Exists(dir)
+            ? new DirectoryInfo(dir).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = deep, IgnoreInaccessible = true, AttributesToSkip = 0 }).Sum(Size)
+            : 0;
+        return (options.Assets ? Sum(UploadsDir, deep: false) : 0)
+             + (options.PluginAssets ? Sum(PluginFilesRoot, deep: true) + Sum(PluginAssetsDir, deep: true) : 0);
+    }
+
+    private async Task<TransferDto> BuildContentAsync(BackupOptions options, string? exportedAtUtc)
     {
         var dto = new TransferDto
         {
@@ -477,30 +501,28 @@ public class ContentTransferService
             dto.MemberRoles = await _db.SiteRoles.AsNoTracking().OrderBy(r => r.Name).Select(r => r.Name).ToListAsync();
         }
 
-        return JsonSerializer.Serialize(dto, WriteOpts);
+        return dto;
     }
 
-    /// <summary>Restores a backup. Accepts a ZIP (content.json + assets/) or a legacy plain-JSON file.</summary>
-    public async Task<string> ImportAsync(byte[] data)
+    /// <summary>
+    /// Restores a backup. Accepts a ZIP (content.json + assets/) or a legacy plain-JSON file.
+    /// <para>Read where it lies: <paramref name="data"/> is an open FILE (a stored backup, an upload ASP.NET put on disk),
+    /// never a copy in memory. It must be seekable — a ZIP's table of contents is at its end, and
+    /// <see cref="ZipArchive"/> would read a stream that is not into memory without a word.</para>
+    /// </summary>
+    public async Task<string> ImportAsync(Stream data)
     {
-        if (data is null || data.Length == 0)
-            throw new InvalidOperationException("Die Datei ist leer.");
+        if (!IsZip(data))
+            return await ImportJsonAsync(await ReadTextAsync(data));
 
-        // ZIP magic bytes "PK\x03\x04"
-        var isZip = data.Length >= 4 && data[0] == 0x50 && data[1] == 0x4B && data[2] == 0x03 && data[3] == 0x04;
-
-        if (!isZip)
-            return await ImportJsonAsync(Encoding.UTF8.GetString(data));
-
-        using var ms = new MemoryStream(data);
-        using var zip = new ZipArchive(ms, ZipArchiveMode.Read);
+        using var zip = new ZipArchive(data, ZipArchiveMode.Read, leaveOpen: true);
 
         var contentEntry = zip.GetEntry("content.json")
             ?? throw new InvalidOperationException("Das ZIP enthält keine content.json.");
 
         string json;
-        using (var r = new StreamReader(contentEntry.Open(), Encoding.UTF8))
-            json = await r.ReadToEndAsync();
+        await using (var content = contentEntry.Open())
+            json = await ReadTextAsync(content);
 
         var summary = await ImportJsonAsync(json, zip);
 
@@ -532,6 +554,24 @@ public class ContentTransferService
         if (assetCount > 0) extra.Add($"{assetCount} Medien");
         if (pluginAssetCount > 0) extra.Add($"{pluginAssetCount} Plugin-Dateien");
         return extra.Count > 0 ? $"{summary} ({string.Join(", ", extra)})" : summary;
+    }
+
+    /// <summary>Whether the file starts like a ZIP ("PK\x03\x04"); leaves it at its beginning. An empty one is refused.</summary>
+    private static bool IsZip(Stream data)
+    {
+        if (!data.CanSeek) throw new ArgumentException("A backup is read from a file (a seekable stream).", nameof(data));
+        if (data.Length == 0) throw new InvalidOperationException("Die Datei ist leer.");
+        Span<byte> head = stackalloc byte[4];
+        data.Position = 0;
+        var read = data.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
+        data.Position = 0;
+        return read == head.Length && head.SequenceEqual((ReadOnlySpan<byte>)[0x50, 0x4B, 0x03, 0x04]);
+    }
+
+    private static async Task<string> ReadTextAsync(Stream stream)
+    {
+        using var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
+        return await reader.ReadToEndAsync();
     }
 
     /// <summary>
@@ -1596,23 +1636,18 @@ public class ContentTransferService
     /// Reads a backup file (ZIP or legacy JSON) WITHOUT importing it, returning a summary of its
     /// contents so a restore can be reviewed first. Throws on an unreadable file.
     /// </summary>
-    public BackupInfo Inspect(byte[] data)
+    public async Task<BackupInfo> InspectAsync(Stream data)
     {
-        if (data is null || data.Length == 0)
-            throw new InvalidOperationException("Die Datei ist leer.");
-
-        var isZip = data.Length >= 4 && data[0] == 0x50 && data[1] == 0x4B && data[2] == 0x03 && data[3] == 0x04;
         string json;
         var hasAssets = false;
         var pluginAssets = 0;
-        if (isZip)
+        if (IsZip(data))
         {
-            using var ms = new MemoryStream(data);
-            using var zip = new ZipArchive(ms, ZipArchiveMode.Read);
+            using var zip = new ZipArchive(data, ZipArchiveMode.Read, leaveOpen: true);
             var contentEntry = zip.GetEntry("content.json")
                 ?? throw new InvalidOperationException("Das ZIP enthält keine content.json.");
-            using var r = new StreamReader(contentEntry.Open(), Encoding.UTF8);
-            json = r.ReadToEnd();
+            await using (var content = contentEntry.Open())
+                json = await ReadTextAsync(content);
             hasAssets = zip.Entries.Any(e => e.FullName.StartsWith("assets/", StringComparison.OrdinalIgnoreCase)
                                              && !string.IsNullOrWhiteSpace(Path.GetFileName(e.FullName)));
             // Uploads and private files are one figure: both are "the plugins' files" to the person reading the preview.
@@ -1622,7 +1657,7 @@ public class ContentTransferService
         }
         else
         {
-            json = Encoding.UTF8.GetString(data);
+            json = await ReadTextAsync(data);
         }
 
         TransferDto? dto;

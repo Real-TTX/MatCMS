@@ -1041,6 +1041,17 @@ public at **`/_preview.webp`** (no-cache + ETag, so a new picture is seen at onc
   without the endpoint) answers 404 and `admin-shell.js` swaps in the live frame it always had (never on a phone for the small ones).
   The instance Details page keeps its live frame on purpose.
 
+## A backup is a file, never bytes in memory
+
+`ContentTransferService.ExportAsync(Stream, …)` writes the ZIP while it builds it, `ImportAsync`/`InspectAsync` read it from an open, seekable file;
+`BackupManager` owns the files (`appdata/backups`): a run writes `{name}.zip.{random}.part` and renames it when it is complete, a direct download is
+a `.part` that deletes itself when the response closes it, and leftovers of a killed process go with the next backup. There is **no `byte[]` way in the
+application and none may come back** (`BackupStreamingTests` refuses the signature; the tests have their own in `BackupBytes`): it cost 4.5 times the
+backup's size and the process kept it until its restart — 300 MB of pictures = 1.4 GB, now 11 MB — and 44 sites asked for a backup at once took their server down
+(22.12.2026). Old backups go AFTER the new one is complete; only on a nearly full disk before it — and then the new one is packed into nothing first
+(`MakeRoomAsync`), so none is given up for one that fails or would not fit anyway. A direct download is refused when it would fill the disk. The format did
+not change: `content.json` is UTF-8 with a BOM and indented (`docs/api/README.md`).
+
 ## The page editor (one, formerly "editor v2")
 
 `Pages/Admin/Pages/Editor` (`/admin/pages/editor/{id}`, own full-screen layout, `wwwroot/js/editor-v2.js` + `css/editor-v2.css`,

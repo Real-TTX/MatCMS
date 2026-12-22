@@ -6,7 +6,6 @@
 <div data-list>
     <partial name="_HostingTabs" model='"domains"' />
     <div class="page-head">
-        <h1>@T["hosting.title"]</h1>
         <div class="list-toolbar">
             <input type="search" class="list-search" data-list-search placeholder="@T["action.search"]" aria-label="@T["action.search"]" autocomplete="off" />
             <select class="list-search" data-list-filter aria-label="@T["domains.kind"]">
@@ -72,7 +71,7 @@
                                 <span class="badge badge-err" title="@r.Error">@T["hosting.proxyError"]</span>
                             }
                         </td>
-                        <td class="mono muted">@(r.PublishedAt?.ToLocalTime().ToString("dd.MM.yyyy HH:mm") ?? "—")</td>
+                        <td class="mono muted">@(r.PublishedAt?.ToDisplayTime().ToString("dd.MM.yyyy HH:mm") ?? "—")</td>
                     </tr>
                 }
             }

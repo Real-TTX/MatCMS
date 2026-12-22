@@ -45,11 +45,24 @@
     var role = User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value ?? "";
     var initials = string.Concat(displayName.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(w => char.ToUpperInvariant(w[0])));
     var theme = Site.ThemeFor(User);
+    // The breadcrumb names the list a page belongs to ("Formulare / Formular-Editor") — by its folder, unless the page names its own parent.
+    var crumbParent = ViewData["CrumbParent"] as string;
+    var crumbUrl = ViewData["CrumbParentUrl"] as string;
+    if (crumbParent is null && (ViewContext.RouteData.Values["page"] as string)?.Split('/') is { Length: 4 } crumbPage && crumbPage[3] != "Index")
+    {
+        crumbParent = crumbPage[2] switch
+        {
+            "Pages" => T["nav.pages"], "Menus" => T["nav.menus"], "Forms" => T["nav.forms"], "Templates" => T["nav.templates"], "Components" => T["nav.components"],
+            "Plugins" => T["nav.plugins"], "MailTemplates" => T["mailtpl.title"], "ApiKeys" => T["apikeys.title"], "Users" => T["nav.users"],
+            "Members" => T["nav.members"], "Settings" => T["nav.settings"], "Account" => T["nav.account"], _ => null,
+        };
+        crumbUrl = crumbPage[2] == "Members" ? "/admin/users?tab=members" : "/admin/" + crumbPage[2].ToLowerInvariant();
+    }
 }
 <!DOCTYPE html>
 @* MatUi (MatDesign's toolkit, copied into MatCMS.Shared.Web/lib/matui, CODE-03): data-app picks the registered accent,
-   data-theme the user's scheme, data-density="compact" the tighter back-office spacing (admin-matui.css). *@
-<html lang="@currentCulture" data-app="matcms" data-theme="@theme" data-density="compact" data-dlg-ok="@T["dialog.ok"]" data-dlg-cancel="@T["action.cancel"]" data-dlg-close="@T["action.close"]" data-dlg-confirm="@T["dialog.confirm"]" data-dlg-notice="@T["dialog.notice"]" data-dlg-input="@T["dialog.input"]" data-mat-sprite="@Url.Content("~/_content/MatCMS.Shared.Web/lib/matui/matui-icons.svg")">
+   data-theme the user's scheme, data-density="compact" the tighter back-office spacing, data-look="airy" the look of every Mat app (COLOR-12). *@
+<html lang="@currentCulture" data-app="matcms" data-theme="@theme" data-density="compact" data-look="airy" data-dlg-ok="@T["dialog.ok"]" data-dlg-cancel="@T["action.cancel"]" data-dlg-close="@T["action.close"]" data-dlg-confirm="@T["dialog.confirm"]" data-dlg-notice="@T["dialog.notice"]" data-dlg-input="@T["dialog.input"]" data-mat-sprite="@Url.Content("~/_content/MatCMS.Shared.Web/lib/matui/matui-icons.svg")">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -170,9 +183,9 @@
                     <ol>
                         <li class="mat-hide-sm"><a href="/admin">@Site.SiteName</a></li>
                         @* a plugin's sub-page names its section between site and page ("KI-Bot / Auftritt", not just "Auftritt") *@
-                        @if (ViewData["CrumbParent"] is string crumbParent && crumbParent.Length > 0 && crumbParent != title)
+                        @if (!string.IsNullOrEmpty(crumbParent) && crumbParent != title)
                         {
-                            <li class="mat-hide-sm"><a href="@(ViewData["CrumbParentUrl"] as string ?? "/admin")">@crumbParent</a></li>
+                            <li><a href="@(crumbUrl ?? "/admin")">@crumbParent</a></li>
                         }
                         <li aria-current="page">@title</li>
                     </ol>
@@ -188,14 +201,7 @@
             </header>
 
             <main class="mat-page mat-page--wide admin-content" id="main">
-                @if (TempData["Flash"] is string flash && !string.IsNullOrWhiteSpace(flash))
-                {
-                    <div class="alert alert-success">@flash</div>
-                }
-                @if (TempData["FlashError"] is string flashError && !string.IsNullOrWhiteSpace(flashError))
-                {
-                    <div class="alert alert-error">@flashError</div>
-                }
+                @MatCMS.Shared.Web.FlashMessage.Render(TempData["Flash"], TempData["FlashError"])
                 @RenderBody()
             </main>
         </div>
@@ -252,7 +258,7 @@
                 <input type="hidden" name="returnUrl" value="@returnUrl" />
                 <div class="mat-dialog__head"><h2 class="mat-dialog__title" id="maint-seen-title"><i class="ti ti-barrier-block" aria-hidden="true"></i> @T["maint.ack.title"]</h2></div>
                 <div class="mat-dialog__body">
-                    <p>@(maintChange.By is null ? T["maint.ack.introOutside"] : T["maint.ack.intro", maintChange.By, maintChange.AtUtc!.Value.ToLocalTime().ToString("dd.MM.yyyy HH:mm")])</p>
+                    <p>@(maintChange.By is null ? T["maint.ack.introOutside"] : T["maint.ack.intro", maintChange.By, maintChange.AtUtc!.Value.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")])</p>
                     @if (maintChange.Changes.Count > 0)
                     {
                         <ul class="maint-seen__list">

@@ -7,7 +7,6 @@
 <div data-list>
     <partial name="_HostingTabs" model='"nodes"' />
     <div class="page-head">
-        <h1>@T["hosting.title"]</h1>
         <div class="list-toolbar">
             <input type="search" class="list-search" data-list-search placeholder="@T["action.search"]" aria-label="@T["action.search"]" autocomplete="off" />
         </div>
@@ -75,7 +74,7 @@
                     </td>
                     <td class="mono muted">@(n.DockerVersion ?? "—")</td>
                     <td class="mono">@(Model.Counts.TryGetValue(n.Id, out var c) ? c : 0)</td>
-                    <td class="mono muted">@(n.LastSeenAt?.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss") ?? "—")</td>
+                    <td class="mono muted">@(n.LastSeenAt?.ToDisplayTime().ToString("dd.MM.yyyy HH:mm:ss") ?? "—")</td>
                 </tr>
             }
         </tbody>

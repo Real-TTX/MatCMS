@@ -85,10 +85,10 @@
             @foreach (var c in Model.Items)
             {
                 <tr data-search="@(c.Name + " " + c.ClientId)">
-                    <td><strong>@c.Name</strong></td>
+                    <td><a class="row-title" asp-page="Edit" asp-route-id="@c.Id">@c.Name</a></td>
                     <td class="muted mono">@c.ClientId</td>
                     <td class="muted">@c.RedirectUris.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length</td>
-                    <td class="muted mono">@(c.LastUsedAt?.ToLocalTime().ToString("dd.MM.yyyy HH:mm") ?? T["apikeys.never"])</td>
+                    <td class="muted mono">@(c.LastUsedAt?.ToDisplayTime().ToString("dd.MM.yyyy HH:mm") ?? T["apikeys.never"])</td>
                     <td>
                         @if (c.Revoked)
                         {

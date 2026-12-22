@@ -17,8 +17,9 @@ public class IndexModel : PageModel
     private readonly AppDbContext _db;
     private readonly NotificationService _notify;
     private readonly EmailService _mail;
+    private readonly Localizer _t;
 
-    public IndexModel(AppDbContext db, NotificationService notify, EmailService mail) { _db = db; _notify = notify; _mail = mail; }
+    public IndexModel(AppDbContext db, NotificationService notify, EmailService mail, Localizer t) { _db = db; _notify = notify; _mail = mail; _t = t; }
 
     public sealed record Row(string Key, string Label, string? Sub, string Kind, bool OperatorScoped, bool NoEmail, HashSet<string> Events);
 
@@ -34,13 +35,13 @@ public class IndexModel : PageModel
         var users = await _db.Users.AsNoTracking().Include(u => u.Instances).OrderBy(u => u.Role).ThenBy(u => u.Username).ToListAsync();
         var admins = users.Where(u => u.Role == Models.User.RoleAdmin).ToList();
         var ops = users.Where(u => u.Role != Models.User.RoleAdmin).ToList();
-        Rows.Add(new(NotificationService.GroupAdmins, "Administratoren", $"{admins.Count(u => !string.IsNullOrEmpty(u.Email))} mit E-Mail", "group", false, false, Ev(NotificationService.GroupAdmins)));
-        Rows.Add(new(NotificationService.GroupOperators, "Operatoren", $"{ops.Count(u => !string.IsNullOrEmpty(u.Email))} mit E-Mail · nur ihre Instanzen", "group", true, false, Ev(NotificationService.GroupOperators)));
+        Rows.Add(new(NotificationService.GroupAdmins, _t["notify.admins"], _t["notify.withEmail", admins.Count(u => !string.IsNullOrEmpty(u.Email))], "group", false, false, Ev(NotificationService.GroupAdmins)));
+        Rows.Add(new(NotificationService.GroupOperators, _t["notify.operators"], _t["notify.withEmailOwn", ops.Count(u => !string.IsNullOrEmpty(u.Email))], "group", true, false, Ev(NotificationService.GroupOperators)));
         foreach (var u in users)
         {
             var isOp = u.Role != Models.User.RoleAdmin;
             Rows.Add(new("u:" + u.Id, u.DisplayName ?? u.Username,
-                (u.Email ?? "") + (isOp ? $" · Operator ({u.Instances.Count} Instanzen)" : " · Admin"),
+                (u.Email ?? "") + " · " + (isOp ? _t["notify.operatorOf", u.Instances.Count] : "Admin"),
                 "user", isOp, string.IsNullOrEmpty(u.Email), Ev("u:" + u.Id)));
         }
         foreach (var r in m.Rows.Where(r => r.Key.StartsWith("e:")))

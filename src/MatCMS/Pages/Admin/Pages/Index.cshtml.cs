@@ -24,7 +24,7 @@ public class IndexModel : PageModel
     public bool AiEnabled { get; private set; }
 
     /// <summary>One language version of a logical page (with its own public URL).</summary>
-    public record Version(int Id, string Locale, bool IsPublished, string Url);
+    public record Version(int Id, string Locale, bool IsPublished, string Url, string Title);
 
     /// <summary>A logical page and all its language versions (the "versions" of one page).</summary>
     public record Group(PageEntity Primary, string Url, IReadOnlyList<Version> Versions);
@@ -49,7 +49,7 @@ public class IndexModel : PageModel
                 var ordered = g.OrderBy(p => localeRank(p.Locale)).ThenBy(p => p.Id).ToList();
                 var primary = ordered.FirstOrDefault(p => p.Locale == Localizer.DefaultCulture) ?? ordered[0];
                 var versions = ordered
-                    .Select(p => new Version(p.Id, p.Locale, p.IsPublished, MatCMS.Services.SiteContext.LocalizedUrl(p.Locale, p.Slug)))
+                    .Select(p => new Version(p.Id, p.Locale, p.IsPublished, MatCMS.Services.SiteContext.LocalizedUrl(p.Locale, p.Slug), p.Title))
                     .ToList();
                 var url = versions.FirstOrDefault(v => v.Id == primary.Id)?.Url ?? "/";
                 return new Group(primary, url, versions);

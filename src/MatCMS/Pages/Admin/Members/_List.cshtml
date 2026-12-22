@@ -1,0 +1,54 @@
+@using MatCMS.Models
+@model MembersList
+@*
+    The members list, drawn once: the "Mitglieder" tab of Admin → Benutzer and the page Admin → Mitglieder show the same rows with the same
+    search. The tab once had a copy of its own, whose Delete went past MemberService (a plugin's data of that member stayed behind).
+*@
+<div data-list data-list-page-size="25">
+    <div class="page-head">
+        @if (Model.Heading) { <h1>@T["members.title"]</h1> }
+        <div class="list-toolbar">
+            <input type="search" class="list-search" data-list-search placeholder="@T["action.search"]" aria-label="@T["action.search"]" autocomplete="off" />
+        </div>
+    </div>
+    <table class="data" data-list-table>
+        <thead>
+            <tr>
+                <th>@T["members.colUsername"]</th>
+                <th>@T["members.colDisplayName"]</th>
+                <th>@T["members.colRoles"]</th>
+                <th>@T["members.colStatus"]</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @if (Model.Items.Count == 0)
+            {
+                <partial name="_EmptyRow" model='@T["members.none"]' />
+            }
+            @foreach (var m in Model.Items)
+            {
+                <tr data-search="@(m.Username + " " + m.DisplayName + " " + m.Email + " " + m.RolesCsv)">
+                    <td><a class="row-title" asp-page="/Admin/Members/Edit" asp-route-id="@m.Id">@m.Username</a>@if (m.Email.Length > 0 && m.Email != m.Username) { <div class="muted">@m.Email</div> }</td>
+                    <td class="muted">@(string.IsNullOrWhiteSpace(m.DisplayName) ? "—" : m.DisplayName)</td>
+                    <td class="muted">@(string.IsNullOrWhiteSpace(m.RolesCsv) ? "—" : m.RolesCsv.Replace(",", ", "))</td>
+                    <td><span class="badge @(m.IsActive ? "badge-on" : "badge-off")">@T[m.IsActive ? "members.active" : "members.inactive"]</span></td>
+                    <td>
+                        <div class="actions">
+                            <a class="btn btn-sm btn-ghost" asp-page="/Admin/Members/Edit" asp-route-id="@m.Id" title="@T["action.edit"]"><i class="ti ti-pencil" aria-hidden="true"></i> <span class="btn-label">@T["action.edit"]</span></a>
+                            <form class="inline-form" method="post" asp-page="/Admin/Members/Index" asp-page-handler="Delete" asp-route-id="@m.Id" asp-route-back="@(Model.Heading ? null : "users")" data-confirm="@T["members.confirmDelete", m.Username]">
+                                <button type="submit" class="btn btn-sm btn-danger btn-icon" title="@T["action.delete"]" aria-label="@T["action.delete"]"><partial name="_IconTrash" /></button>
+                            </form>
+                        </div>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    <div class="list-empty" data-list-empty hidden>@T["list.noResults"]</div>
+    <nav class="list-pager" data-list-pager aria-label="@T["list.pager"]"></nav>
+    <div class="list-actions">
+        <a class="btn" asp-page="/Admin/Members/Edit">@T["members.new"]</a>
+        <a class="btn btn-ghost" asp-page="/Admin/Roles/Index">@T["members.manageRoles"]</a>
+    </div>
+</div>

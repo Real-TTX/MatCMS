@@ -904,10 +904,10 @@ The cloud's admin must look and behave exactly like the CMS's — the class-by-c
 in `src/MatCMS.Cloud/CLAUDE.md`. Never invent a parallel CSS class for something the admin already
 ships.
 
-**Both back offices run on MatUi (in progress).** MatDesign's toolkit is COPIED (CODE-03) into
+**Both back offices run on MatUi.** MatDesign's toolkit is COPIED (CODE-03) into
 `MatCMS.Shared.Web/wwwroot/lib/matui/matui.css` (version in its first line; update by copying `/ui/matui.css` of a MatDesign
 release again). The CMS's `_AdminLayout` is MatUi's shell (`mat-app`, `mat-nav` with group headings, `mat-topbar` with the
-breadcrumb, the user and the theme button at the foot, `mat-page`); `<html data-app="matcms" data-density="compact">`.
+breadcrumb, the user and the theme button at the foot, `mat-page`); `<html data-app="matcms" data-density="compact" data-look="airy">`.
 `css/admin-matui.css` is the bridge, loaded last: the compact density is MatUi's own since 0.11 (`data-density="compact"`; the bridge
 wrote it first and keeps only the two table-padding properties its `table.data` reads), every admin variable (`--surface`, `--line`, `--accent`, the status tints …) READING a `--mat-*` token, and the
 admin's own classes (`.btn`, `.card`, `table.data`, `.tabs`, `.form-field`) in MatUi's look until the pages move to `mat-*`
@@ -959,12 +959,30 @@ filters (`.gallery-filter`) are drawn as `.mat-seg`. `admin-fields.js` makes a p
 Playwright before and after over ~120 pages: one height per size, one radius, one font size per size. A new control with a size
 or a corner of its own is a regression.
 
+**The family look and the page rules (2026-12-22).** Both back offices carry MatUi's airy look (`data-look="airy"` in EVERY layout, the sign-in, 2FA, OAuth, error,
+update and editor pages too; the copy is a build of 0.18.1 that knows airy together with compact — replace it with the next release, never with an older one).
+What a page looks like, in both apps:
+- **A visible head**: one `<h1>` per page in a `.page-head` above tabs and toolbar (the breadcrumb no longer replaces it); a sub-page of Hosting gets it from
+  `_HostingTabs`. A plugin's page gets its title from `Admin/P/Index` (`Title()`: above the plugin's tabs, or into a head that only carries actions; a plugin
+  with an h1 of its own keeps that one). An introduction is one sentence, `.page-lead`.
+- **The breadcrumb's parent** (also the way back on a phone, so it is never hidden there) comes from the page's folder (`crumbParent`/`crumbUrl` in both `_AdminLayout`s); a page whose parent is something else sets
+  `ViewData["CrumbParent"]`/`["CrumbParentUrl"]` (a profile's sub-pages name the profile).
+- **A redirect's message** is `FlashMessage.Render(TempData["Flash"], TempData["FlashError"])` (MatCMS.Shared.Web): a short "done" is a toast, a long report and
+  every error an alert at the top. Never a success alert of one's own.
+- **Lists**: search and filters in the toolbar above, "Anlegen"/"Hinzufügen" in `.list-actions` BELOW, the record's title is the link that opens it
+  (`a.row-title`), delete last in the row. The members list is one partial (`Members/_List`) for its own page and the tab of Benutzer.
+- **Times** go through `ToDisplayTime()` (`MatCMS.Shared.Web/DisplayTime.cs`: German time, or the container's `TZ`) with `dd.MM.yyyy HH:mm` — never `ToLocalTime()`: the images have
+  no time zone, so it shows UTC there while it looks right on a PC. Never `ToString("g")` either (invariant globalization writes it the American way).
+- **A checkbox is a handler parameter** (`name="behindHttpsProxy" value="true"`), named like the parameter and not like the setting key: under the key nothing
+  bound it, and every save of Einstellungen → Allgemein switched "Hinter einem HTTPS-Proxy" off. Test: `BackOfficePagesTests`.
+- Two-line options (name over slug) of a picker: a hover rule that sets `color` on everything hides the muted second line; style the row's background only.
+
 **On a phone a record table is a stack of cards** (MatUi TABLE-02): `admin-shell.js` writes each cell's column name as `data-label`
 (from the table head) and adds `.has-labels`; `admin-matui.css` (≤ 600 px) draws title, label/value rows and actions. Left as they
 are: tables one types into (inputs, selects, row editors) and the ones with a phone layout of their own (attention, cleanup,
 notification matrix) — they scroll sideways. A new table needs nothing for this; a new special one is added to that exception list.
 A field inside its OWN form in a cell (a row's "assign" select + OK) does not count as typing into the table — such a list becomes cards too. Empty
-cells are left out of a card (`is-empty`). Plugin tables (`UiRenderer`, `data-stack`) also match admin.css's OLDER card rules; the bridge neutralises
+cells are left out of a card (`is-empty`). Inside a `.card` the rows are lines, not cards in a card. Plugin tables (`UiRenderer`, `data-stack`) also match admin.css's OLDER card rules; the bridge neutralises
 them (its flex gap turned into a row gap over the label's 20 grid rows = a hole under every line, its upper-case capped label broke "ROLLE/N").
 
 **Both back offices are installable apps (PWA)** — `MatCMS.Shared.Web/Pwa.cs` (+ `js/pwa.js`, icons in `wwwroot/pwa/`, rendered

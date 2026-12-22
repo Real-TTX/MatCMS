@@ -17,6 +17,12 @@
    (table.data) read the cell padding from the two properties, which MatUi 0.11 only uses inside its .mat-table rule. */
 @media (pointer: fine) { :root[data-density="compact"] { --mat-table-pad-y: 9px; --mat-table-pad-x: 14px; } }
 
+/* ---- 1b. The look "airy" (data-look="airy" on <html>, MatUi COLOR-12, the look of the whole family) ----
+   MatUi draws it on its own classes; the admin's classes read these three: a frame without its line (the soft shadow is the edge)
+   and a field that is filled instead of outlined. Without the attribute they are the lines of the flat look. */
+:root { --adm-frame: var(--mat-border); --adm-field-line: var(--mat-border-strong); --adm-field-bg: var(--mat-surface); }
+:root[data-look="airy"] { --adm-frame: transparent; --adm-field-line: transparent; --adm-field-bg: var(--mat-surface-3); }
+
 /* ---- 2. Token bridge: MatCMS's variables read MatUi's ----------------------------------------- */
 /* html[data-theme] is the selector admin.css writes its light and dark sets with; this file comes later, so it wins in
    every mode, and the values follow the mode by themselves because the --mat-* tokens do. */
@@ -64,6 +70,11 @@ body.admin--matui { display: block; height: auto; overflow: hidden; background: 
 .admin--matui .mat-nav__brand > a { flex: 1 1 auto; min-width: 0; }
 /* A fixed height and a cap on the width: an SVG logo without a size of its own collapsed to nothing in the flex row. */
 .admin--matui .admin-logo { height: 34px; width: auto; max-width: 190px; object-fit: contain; object-position: left center; }
+/* A site's logo without a dark twin stands on a light plate in the dark scheme — dark lettering vanished on the dark menu. */
+html[data-theme="dark"] .admin--matui .admin-logo:not(.logo-light, .logo-dark) { padding: 4px 8px; border-radius: var(--mat-radius); background: #f4f6fa; }
+@media (prefers-color-scheme: dark) { html[data-theme="system"] .admin--matui .admin-logo:not(.logo-light, .logo-dark) { padding: 4px 8px; border-radius: var(--mat-radius); background: #f4f6fa; } }
+/* and so does a picture's thumbnail in a form: the logo field showed nothing but the dark plate */
+.admin--matui .image-field .preview[style*="url("] { background-color: #f4f6fa; }
 /* Tabler glyphs where MatUi has its sprite (plugins name Tabler icons): the same box and colour as .mat-icon. */
 .admin--matui .mat-nav__item > .ti:first-child { flex: none; width: 1.25em; font-size: 1.1rem; text-align: center; color: var(--mat-text-muted); }
 .admin--matui .mat-nav__item.is-active > .ti:first-child { color: var(--mat-accent-text); }
@@ -95,6 +106,10 @@ body.admin--matui { display: block; height: auto; overflow: hidden; background: 
    the site's bar does the same on the window (site.css, html:has(.has-adminbar)), so the switch's distance to the window's
    edge is one number everywhere. */
 .admin--matui .mat-main { scrollbar-gutter: stable; }
+/* the form editor fills the window and scrolls inside: the reserved gutter was an empty strip beside it */
+.admin--matui .mat-main:has(.live-editor) { scrollbar-gutter: auto; }
+/* two lines (name over slug) in the editor's picker: taller than one control */
+html[data-theme] .admin--matui .le-pagepick .mat-rs-trigger { height: auto; min-height: 44px; line-height: 1.3; }
 html[data-theme="dark"] .admin--matui .mat-viewswitch { border-color: var(--mat-border); background: var(--mat-surface); }
 html[data-theme="dark"] .admin--matui .mat-vs { color: var(--mat-text-muted); }
 html[data-theme="dark"] .admin--matui .mat-vs + .mat-vs { border-left-color: var(--mat-border); }
@@ -151,6 +166,22 @@ html[data-theme="dark"] .admin--matui .mat-vs.is-active { background: var(--mat-
 :is(.admin--matui, .login-matui) .mat-page a:not([class]) { color: var(--mat-accent-text); }
 :is(.admin--matui, .login-matui) .muted { color: var(--mat-text-muted); }
 
+/* The page head (SHELL-09): the title, a line of explanation under it, then the list's toolbar or the page's actions. The title was hidden
+   ("the bar names the page") — the crumb is where you are, the title what you see, and every other Mat app shows both. */
+.admin--matui .page-head { align-items: center; gap: var(--mat-space-3) var(--mat-space-4); margin-bottom: var(--mat-space-5); }
+.admin--matui .page-head h1 { font-size: 1.375rem; font-weight: 700; letter-spacing: -.02em; line-height: var(--mat-lh-tight); overflow-wrap: anywhere; }
+.admin--matui .page-head:has(> :is(.list-toolbar, .page-lead)) > h1, .admin--matui .page-head > :is(.page-lead, .mat-lead) { flex: 1 0 100%; }
+/* A list inside a tab or a card has no title of its own on screen; one that follows other blocks on the page does (.list-title). */
+.admin--matui .page-head > h2.list-title { flex: 1 0 100%; margin: 0; }
+.admin--matui .card .page-head .list-toolbar.list-toolbar { padding: 0; border: 0; background: none; box-shadow: none; }
+.admin--matui .card > :is(.help, .muted) + :is(table.data, form) { margin-top: var(--mat-space-3); }
+.admin--matui .page-head > h1 + .muted { margin-right: auto; }
+.admin--matui .page-head > .page-lead { margin: calc(-1 * var(--mat-space-2)) 0 0; max-width: 760px; color: var(--mat-text-muted); font-size: var(--mat-fs-md); }
+
+/* The name of a row opens it (LIST-09): the text colour, the accent on hover. */
+.admin--matui table.data a.row-title { color: var(--mat-text); font-weight: 600; text-decoration: none; }
+.admin--matui table.data a.row-title:hover { color: var(--mat-accent-text); text-decoration: underline; }
+
 /* Buttons = .mat-btn (primary), .btn-ghost = --secondary, .btn-danger = --danger */
 :is(.admin--matui, .login-matui) .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--mat-space-2);
@@ -168,22 +199,23 @@ html[data-theme="dark"] .admin--matui .mat-vs.is-active { background: var(--mat-
 :is(.admin--matui, .login-matui) .btn-sm { min-height: var(--mat-control-h-sm); padding: 0 var(--mat-space-3); font-size: var(--mat-fs-sm); }
 :is(.admin--matui, .login-matui) .btn-icon { width: var(--mat-control-h); min-height: var(--mat-control-h); height: var(--mat-control-h); padding: 0; }
 :is(.admin--matui, .login-matui) .btn-icon.btn-sm { width: var(--mat-control-h-sm); min-height: var(--mat-control-h-sm); height: var(--mat-control-h-sm); }
-:is(.admin--matui, .login-matui) .btn:focus-visible { outline: none; box-shadow: var(--mat-focus-ring); }
+:is(.admin--matui, .login-matui) .btn:not(.btn-ghost, .btn-outline, .btn-danger) { box-shadow: var(--mat-shadow-primary, none); }
+:is(.admin--matui, .login-matui) .btn.btn:focus-visible { outline: none; box-shadow: var(--mat-focus-ring); }
 
 /* Cards, tiles, alerts: a surface with a hairline and MatUi's radius, no shadow beyond --mat-shadow-1 */
-:is(.admin--matui, .login-matui) .card { border: 1px solid var(--mat-border); border-radius: var(--mat-card-radius, var(--mat-radius-lg)); box-shadow: var(--mat-shadow-1); padding: var(--mat-space-5); margin-bottom: var(--mat-space-5); }
+:is(.admin--matui, .login-matui) .card { border: 1px solid var(--adm-frame); border-radius: var(--mat-card-radius, var(--mat-radius-lg)); box-shadow: var(--mat-shadow-1); padding: var(--mat-space-5); margin-bottom: var(--mat-space-5); }
 :is(.admin--matui, .login-matui) .card h2 { font-size: var(--mat-fs-lg); margin-bottom: var(--mat-space-3); }
-:is(.admin--matui, .login-matui) .stat { border: 1px solid var(--mat-border); border-radius: var(--mat-radius-lg); padding: var(--mat-space-4); box-shadow: var(--mat-shadow-1); }
+:is(.admin--matui, .login-matui) .stat { border: 1px solid var(--adm-frame); border-radius: var(--mat-radius-lg); padding: var(--mat-space-4); box-shadow: var(--mat-shadow-1); }
 :is(.admin--matui, .login-matui) .stat .n { font-family: var(--mat-font); font-size: var(--mat-fs-2xl); font-weight: 650; line-height: 1.1; }
 :is(.admin--matui, .login-matui) .stat .l { font-size: var(--mat-fs-sm); text-transform: none; letter-spacing: 0; font-weight: 600; color: var(--mat-text-muted); }
 :is(.admin--matui, .login-matui) .alert { border-radius: var(--mat-radius); font-size: var(--mat-fs-md); padding: var(--mat-space-3) var(--mat-space-4); margin-bottom: var(--mat-space-5); }
 
 /* Tables = .mat-table inside a card-like frame */
-:is(.admin--matui, .login-matui) table.data { font-size: var(--mat-table-font-size, var(--mat-fs-sm)); border: 1px solid var(--mat-border); border-radius: var(--mat-radius-lg); border-collapse: separate; border-spacing: 0; overflow: hidden; }
+:is(.admin--matui, .login-matui) table.data { font-size: var(--mat-table-font-size, var(--mat-fs-sm)); background: var(--mat-surface); border: 1px solid var(--adm-frame); border-radius: var(--mat-radius-lg); border-collapse: separate; border-spacing: 0; overflow: hidden; box-shadow: var(--mat-shadow-1); }
 :is(.admin--matui, .login-matui) table.data th, :is(.admin--matui, .login-matui) table.data td { padding: var(--mat-table-pad-y, var(--mat-space-3)) var(--mat-table-pad-x, var(--mat-space-4)); font-size: inherit; }
 :is(.admin--matui, .login-matui) table.data th { text-transform: none; letter-spacing: 0; font-weight: 600; font-size: var(--mat-fs-sm); color: var(--mat-text-muted); background: var(--mat-surface-2); }
 :is(.admin--matui, .login-matui) table.data tbody tr:hover { background: var(--mat-surface-2); }
-:is(.admin--matui, .login-matui) .card table.data { border: 0; border-radius: 0; }
+:is(.admin--matui, .login-matui) .card table.data { border: 0; border-radius: 0; background: none; box-shadow: none; }
 /* On a phone admin.css makes a table a sideways scroller (display: block; overflow-x: auto); the frame's overflow: hidden
    above must not undo that — it did, and every column past the second was cut off and out of reach (the instance list). */
 @media (max-width: 860px) {
@@ -193,11 +225,14 @@ html[data-theme="dark"] .admin--matui .mat-vs.is-active { background: var(--mat-
    column (data-label, written by admin-shell.js). The first cell is the card's title. Sideways scrolling hid most columns of a list
    (the instances: name and status visible, profile, hosting, version and heartbeat out of sight); special tables keep their own shape. */
 @media (max-width: 600px) {
-  .admin--matui table.data.has-labels { display: block; overflow: visible; border: 0; border-radius: 0; background: none; white-space: normal; }
+  .admin--matui table.data.has-labels { display: block; overflow: visible; border: 0; border-radius: 0; background: none; box-shadow: none; white-space: normal; }
   .admin--matui table.data.has-labels thead { display: none; }
   .admin--matui table.data.has-labels tbody { display: flex; flex-direction: column; gap: var(--mat-space-2); }
   .admin--matui table.data.has-labels tr { display: block; padding: var(--mat-space-2) var(--mat-space-3); background: var(--mat-surface);
-    border: 1px solid var(--mat-border); border-radius: var(--mat-radius-lg); }
+    border: 1px solid var(--adm-frame); border-radius: var(--mat-radius-lg); box-shadow: var(--mat-shadow-1); }
+  /* inside a card: rows with a line between them, no card in a card */
+  .admin--matui .card table.data.has-labels tr { padding: var(--mat-space-2) 0; background: none; border: 0; border-radius: 0; box-shadow: none; }
+  .admin--matui .card table.data.has-labels tr + tr { border-top: 1px solid var(--mat-border); }
   .admin--matui table.data.has-labels tr[hidden] { display: none; }
   .admin--matui table.data.has-labels tbody tr:hover { background: var(--mat-surface); }
   /* A grid: the column's name on the left, EVERYTHING of the cell stacked on the right (a cell may hold a link and a muted line;
@@ -209,7 +244,7 @@ html[data-theme="dark"] .admin--matui .mat-vs.is-active { background: var(--mat-
     row-gap: 0; text-align: left !important; justify-content: normal; }
   .admin--matui table.data.has-labels td > * { grid-column: 2; min-width: 0; max-width: 100%; justify-self: start; }   /* a pill keeps its size */
   .admin--matui table.data.has-labels td::before { content: attr(data-label); grid-column: 1; grid-row: 1 / span 20; min-width: 0;
-    color: var(--mat-text-muted); font-size: var(--mat-fs-xs); font-weight: 600; max-width: none; text-transform: none; letter-spacing: normal; text-align: left; overflow-wrap: normal; }
+    color: var(--mat-text-muted); font-family: var(--mat-font); font-size: var(--mat-fs-xs); font-weight: 600; max-width: none; text-transform: none; letter-spacing: normal; text-align: left; overflow-wrap: normal; }
   .admin--matui table.data.has-labels[data-stack] tr { padding: var(--mat-space-2) var(--mat-space-3); border-bottom: 1px solid var(--mat-border); }
   .admin--matui table.data.has-labels[data-stack] td { padding: 5px 0; }
   .admin--matui table.data.has-labels td.is-empty:not(:first-child) { display: none; }
@@ -242,7 +277,7 @@ html[data-theme="dark"] .admin--matui .mat-vs.is-active { background: var(--mat-
 }
 
 /* The framed list toolbar = MatUi's toolbar (LIST-02): a card-like bar above the list. */
-:is(.admin--matui, .login-matui) [data-list] .page-head .list-toolbar { border-radius: var(--mat-radius-lg); padding: var(--mat-space-2) var(--mat-space-3); box-shadow: var(--mat-shadow-1); }
+:is(.admin--matui, .login-matui) [data-list] .page-head .list-toolbar { border-color: var(--adm-frame); border-radius: var(--mat-radius-lg); padding: var(--mat-space-2); box-shadow: var(--mat-shadow-1); }
 :is(.admin--matui, .login-matui) .list-search { min-height: var(--mat-control-h); height: var(--mat-control-h); }
 
 /* Tabs = .mat-tabs */
@@ -268,8 +303,8 @@ html[data-theme] :is(.admin--matui, .login-matui) :is(.form-field, .field) selec
 html[data-theme] :is(.admin--matui, .login-matui) :is(.form-field, .field) textarea,
 :is(.admin--matui, .login-matui) .list-search {
   min-height: var(--mat-input-height, var(--mat-control-h)); height: auto; padding: 0 var(--mat-input-pad-x, var(--mat-space-3));
-  border: 1px solid var(--mat-border-strong); border-radius: var(--mat-input-radius, var(--mat-radius));
-  background: var(--mat-surface); color: var(--mat-text); font-size: var(--mat-fs-md);
+  border: 1px solid var(--adm-field-line); border-radius: var(--mat-input-radius, var(--mat-radius));
+  background: var(--adm-field-bg); box-shadow: var(--mat-shadow-field, none); color: var(--mat-text); font-size: var(--mat-fs-md);
 }
 /* The padding 0 above lets the height floor decide: a field is exactly as tall as the button next to it (6 px top and bottom made it
    35 px against the button's 34). A text area has rows, so it keeps room above and below its text. */
@@ -280,6 +315,9 @@ html[data-theme] :is(.admin--matui, .login-matui) :is(.form-field, .field) selec
 html[data-theme] :is(.admin--matui, .login-matui) :is(.form-field, .field) textarea:focus,
 :is(.admin--matui, .login-matui) .list-search:focus { border-color: var(--mat-accent); box-shadow: var(--mat-focus-ring); outline: none; }
 :is(.admin--matui, .login-matui) input[type=checkbox], :is(.admin--matui, .login-matui) input[type=radio] { accent-color: var(--mat-accent); }
+/* The native field a picker keeps in the form is invisible but still has a box: with a class of its own (.list-search: 200/280 px at least) it was
+   wider than the picker and gave every page with a filter in its toolbar a sideways scrollbar. */
+.mat-picker > .mat-picker__input.mat-picker__input { min-width: 0 !important; min-height: 0 !important; }
 /* A picker's search box sits inside the .field it belongs to, so admin.css's ".field input[type=search]" (0,2,1) took MatUi's room for the magnifier. */
 html[data-theme] .mat-picker__search > .mat-input { padding-left: calc(var(--mat-space-3) + 1.75em); }
 /* The plugin toolkit's fields (.field, UiRenderer) are the same fields: they were left out of this bridge and stood 46 px tall,
@@ -313,8 +351,8 @@ html[data-theme] :is(.admin--matui, .login-matui) .ui-subnav a.active { backgrou
 :is(.admin--matui, .login-matui) table.dash-attention tr.lvl-warn td.dash-icon .ti { background: var(--mat-warning-bg); color: var(--mat-warning-text); }
 :is(.admin--matui, .login-matui) table.dash-attention tr.lvl-info td.dash-icon .ti { background: var(--mat-info-bg); color: var(--mat-info-text); }
 /* A tile that asks for attention: tinted as a whole, its number in the tone. */
-:is(.admin--matui, .login-matui) .stat.is-warn { border-top-width: 1px; background: color-mix(in srgb, var(--mat-warning) 8%, var(--mat-surface)); border-color: color-mix(in srgb, var(--mat-warning) 38%, var(--mat-border)); }
-:is(.admin--matui, .login-matui) .stat.is-err { border-top-width: 1px; background: color-mix(in srgb, var(--mat-danger) 7%, var(--mat-surface)); border-color: color-mix(in srgb, var(--mat-danger) 38%, var(--mat-border)); }
+:is(.admin--matui, .login-matui) .stat.is-warn { border-top-width: 1px; background: color-mix(in srgb, var(--mat-warning) 8%, var(--mat-surface)); border-color: color-mix(in srgb, var(--mat-warning) 38%, var(--adm-frame)); }
+:is(.admin--matui, .login-matui) .stat.is-err { border-top-width: 1px; background: color-mix(in srgb, var(--mat-danger) 7%, var(--mat-surface)); border-color: color-mix(in srgb, var(--mat-danger) 38%, var(--adm-frame)); }
 :is(.admin--matui, .login-matui) .stat.is-warn .n { color: var(--mat-warning-text); }
 :is(.admin--matui, .login-matui) .stat.is-err .n { color: var(--mat-danger-text); }
 /* The assistant's steps: a line all round; warning and error tinted as a whole. */
@@ -477,7 +515,7 @@ html[data-theme] :is(.admin--matui, .login-matui) .gallery-filter .gfilter.activ
 
 /* The search of a list toolbar had the light hairline (admin.css drops the "heavy" border inside the framed bar); every other field
    — and the filter picker right beside it — has the strong one. */
-html[data-theme] :is(.admin--matui, .login-matui) [data-list] .page-head .list-toolbar .list-search { border-color: var(--mat-border-strong); }
+html[data-theme] :is(.admin--matui, .login-matui) [data-list] .page-head .list-toolbar .list-search { border-color: var(--adm-field-line); }
 
 /* Icon-only helpers (field rows, dialogs): a ghost icon button of the small size — a surface on hover, the radius of every
    control — instead of a bare glyph or a 30 px box of their own. */
@@ -515,7 +553,7 @@ html[data-theme] :is(.admin--matui, .login-matui) [data-list] .page-head .list-t
 /* A colour field (template designer, optional colour) is ONE field: the swatch and the hex inside a box of a field's height and corners
    (it was a 52 px box; admin-fields.js no longer puts MatUi's colour picker into it, which drew a second frame). */
 html[data-theme] :is(.admin--matui, .login-matui) :is(.color-field, .optcolor) { min-height: var(--mat-control-h); padding: 0 4px 0 var(--mat-space-3); gap: var(--mat-space-2);
-  border: 1px solid var(--mat-border-strong); border-radius: var(--mat-radius); background: var(--mat-surface); }
+  border: 1px solid var(--adm-field-line); border-radius: var(--mat-radius); background: var(--adm-field-bg); box-shadow: var(--mat-shadow-field, none); }
 html[data-theme] :is(.admin--matui, .login-matui) :is(.color-field, .optcolor):focus-within { border-color: var(--mat-accent); box-shadow: var(--mat-focus-ring); }
 html[data-theme] :is(.admin--matui, .login-matui) :is(.color-field input[type=color], .optcolor .optcolor-pick) { width: 20px !important; height: 20px !important; min-width: 20px !important; min-height: 0 !important;
   border-radius: var(--mat-radius-xs); border: 1px solid var(--mat-border-strong) !important; }

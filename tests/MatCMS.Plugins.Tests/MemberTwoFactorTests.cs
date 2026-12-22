@@ -134,6 +134,7 @@ public class MemberTwoFactorTests : IDisposable
 
         var admin = _app.Browser();
         await AppFactory.LoginAsync(admin);
+        await admin.PostAsync("/set-language?culture=de", new StringContent(""));   // the page is translated: the test reads it in German
         var edit = WebUtility.HtmlDecode(await admin.GetStringAsync("/admin/members/edit?id=" + id));
         Assert.Contains("Zwei-Faktor-Anmeldung ausschalten", edit);
         var reset = await PostAsync(admin, "/admin/members/edit?id=" + id, "/admin/members/edit?id=" + id + "&handler=ResetTwoFactor", new());

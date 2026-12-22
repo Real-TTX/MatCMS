@@ -54,7 +54,7 @@
                             <td class="muted">
                                 @if (Model.LastBackupFor(i.Id) is DateTime last)
                                 {
-                                    @last.ToLocalTime().ToString("dd.MM.yyyy HH:mm")
+                                    @last.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")
                                     @* How long ago matters more than the date itself — a backup from
                                        March reads as fine until you work out that it is months old. *@
                                     var ago = MatCMS.Cloud.Pages.Admin.Backups.IndexModel.Ago(last);
@@ -172,7 +172,7 @@
                                 <div class="muted mono">@b.Origin</div>
                             </td>
                             <td><a asp-page="/Admin/Instances/Details" asp-route-id="@b.InstanceId">@Model.InstanceName(b.InstanceId)</a></td>
-                            <td class="muted">@b.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
+                            <td class="muted">@b.CreatedAt.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")</td>
                             <td class="muted">@size(b.SizeBytes)</td>
                             <td>
                                 @if (b.RestorePending)
@@ -185,7 +185,7 @@
                                 }
                                 else if (b.RestoreDoneAt is DateTime done)
                                 {
-                                    <span class="badge badge-on" title="@done.ToLocalTime().ToString("dd.MM.yyyy HH:mm")">@T["backups.restored"]</span>
+                                    <span class="badge badge-on" title="@done.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")">@T["backups.restored"]</span>
                                 }
                                 else
                                 {
@@ -267,8 +267,8 @@
                                 @a.InstanceName
                                 <div class="muted mono">@a.InstancePublicId</div>
                             </td>
-                            <td class="muted">@a.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
-                            <td class="muted">@a.ArchivedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
+                            <td class="muted">@a.CreatedAt.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")</td>
+                            <td class="muted">@a.ArchivedAt.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")</td>
                             <td class="muted">@size(a.SizeBytes)</td>
                             <td>
                                 <div class="actions">

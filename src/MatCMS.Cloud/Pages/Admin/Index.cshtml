@@ -9,9 +9,7 @@
 }
 <div class="page-head">
     <h1>@T["dashboard.title"]</h1>
-    <div class="list-toolbar">
-        <span class="muted">@T["dashboard.welcome"] <strong>@dashUser</strong></span>
-    </div>
+    <span class="muted">@T["dashboard.welcome"] <strong>@dashUser</strong></span>
 </div>
 
 @* ---- Tiles: the numbers first, each one leading to where it is dealt with. ---- *@
@@ -29,7 +27,7 @@
     <a class="stat @(Model.UpdateCount > 0 ? "is-warn" : "")" asp-page="@(Model.IsAdmin ? "/Admin/Hosting/Updates" : "/Admin/Instances/Index")" asp-route-filter="@(Model.IsAdmin ? null : "update")">
         <div class="n">@Model.UpdateCount</div>
         <div class="l">@T["dashboard.updates"]</div>
-        <div class="s">@T["dashboard.latest", Model.LatestVersion ?? "—"]</div>
+        <div class="s">@T["dashboard.latest", (Model.LatestVersion ?? "—").Split('-')[0]]</div>
     </a>
     <a class="stat @(Model.SyncErrorCount > 0 ? "is-err" : Model.OutOfSyncCount > 0 ? "is-warn" : "")" asp-page="/Admin/Instances/Index" asp-route-filter="@(Model.SyncErrorCount > 0 ? "syncfailed" : Model.OutOfSyncCount > 0 ? "drift" : null)">
         <div class="n">@(Model.Instances.Count - Model.OutOfSyncCount - Model.SyncErrorCount)</div>
@@ -107,7 +105,7 @@
                 <div class="kv-label">@T["dashboard.latestRelease"]</div>
                 <div class="kv-value">
                     <span class="mono">@(Model.LatestVersion ?? T["common.unknown"])</span>
-                    <span class="muted">· @T["dashboard.lastCheck"] @(Model.LastReleaseCheck is null ? T["common.never"] : Model.LastReleaseCheck.Value.ToLocalTime().ToString("dd.MM. HH:mm"))</span>
+                    <span class="muted">· @T["dashboard.lastCheck"] @(Model.LastReleaseCheck is null ? T["common.never"] : Model.LastReleaseCheck.Value.ToDisplayTime().ToString("dd.MM. HH:mm"))</span>
                 </div>
             </div>
             <div class="kv">
@@ -160,7 +158,7 @@
                 @foreach (var r in Model.RecentSyncs)
                 {
                     <tr>
-                        <td class="muted mono nowrap">@r.RanAt.ToLocalTime().ToString("dd.MM. HH:mm")</td>
+                        <td class="muted mono nowrap">@r.RanAt.ToDisplayTime().ToString("dd.MM. HH:mm")</td>
                         <td><a asp-page="/Admin/Instances/Details" asp-route-id="@r.InstanceId" asp-route-tab="config">@(r.Instance?.Name ?? "—")</a></td>
                         <td>
                             @if (!string.IsNullOrEmpty(r.Error)) { <span class="badge badge-err" title="@r.Error">@T["common.error"]</span> }
@@ -208,7 +206,7 @@
 
 <div data-list>
     <div class="page-head">
-        <h2>@T["dashboard.recentEvents"]</h2>
+        <h2 class="list-title">@T["dashboard.recentEvents"]</h2>
         <div class="list-toolbar">
             <input type="search" class="list-search" data-list-search placeholder="@T["action.search"]" aria-label="@T["action.search"]" autocomplete="off" />
         </div>
@@ -231,7 +229,7 @@
                 @foreach (var e in Model.RecentEvents)
                 {
                     <tr data-search="@((e.Instance?.Name ?? "") + " " + e.Message)">
-                        <td class="muted mono">@e.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
+                        <td class="muted mono">@e.CreatedAt.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")</td>
                         <td>@(e.Instance?.Name ?? "—")</td>
                         <td>@e.Message</td>
                     </tr>
@@ -240,8 +238,4 @@
         </tbody>
     </table>
     <div class="list-empty" data-list-empty hidden>@T["list.noResults"]</div>
-</div>
-
-<div class="list-actions">
-    <a class="btn" asp-page="/Admin/Instances/Create">@T["instances.add"]</a>
 </div>

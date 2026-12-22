@@ -2,6 +2,7 @@
 @model MatCMS.Cloud.Pages.Admin.Profiles.SmtpModel
 @{
     ViewData["Title"] = T["settings.smtp"];
+    ViewData["CrumbParent"] = Model.Owner.Name; ViewData["CrumbParentUrl"] = Url.Page("Edit", new { id = Model.Owner.Id });
 }
 @* Heading only: every action on this page sits in ONE row at the bottom, in the CMS's order
    (save, export, back, destructive last). *@
@@ -18,8 +19,8 @@
         @if (Model.Inherited is { } inh)
         {
             <div class="help">
-                Erbt von „@Model.ParentName“: dort läuft Mail @(inh.MailSource == MailSources.Cloud ? "über die Cloud" : inh.MailSource == MailSources.Global ? "über die globalen SMTP-Einstellungen" : "über eigenes SMTP")@(inh.MailFromSiteName ? ", mit dem Namen der Website als Absender" : "").
-                Was hier gespeichert wird, gilt für dieses Profil statt dessen.@(Model.Overlays ? " Bei „Eigenes SMTP“ reicht es, nur das auszufüllen, was abweichen soll (z. B. die Absenderadresse) – leere Felder übernehmen den geerbten Wert (grau)." : "")
+                @T["profiles.mailInherited", Model.ParentName ?? "", T[inh.MailSource == MailSources.Cloud ? "profiles.viaCloud" : inh.MailSource == MailSources.Global ? "profiles.viaGlobal" : "profiles.viaOwn"]]
+                @if (Model.Overlays) { @T["profiles.mailInheritedOverlay"] }
             </div>
         }
 
@@ -102,9 +103,9 @@
            Besigheim <noreply@…>") — for the forum's or the club's member mails as much as for a contact form. *@
         <label class="checkbox-row" style="margin-top:12px;">
             <input type="checkbox" name="fromSiteName" value="true" checked="@(Model.Owner.MailFromSiteName ? "checked" : null)" />
-            Name der jeweiligen Website als Absendername
+            @T["profiles.senderSite"]
         </label>
-        <div class="help">Die Absenderadresse bleibt dieselbe (bei „über die Cloud“ die der Cloud), nur der angezeigte Name ist der der Website. Eine einzelne Instanz kann unter Details → Konfiguration einen eigenen Namen bekommen.</div>
+        <div class="help">@T["profiles.senderSiteHelp"]</div>
     </div>
 </form>
 

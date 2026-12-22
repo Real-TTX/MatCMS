@@ -23,20 +23,6 @@ public class IndexModel : PageModel
         Members = await _db.SiteMembers.AsNoTracking().OrderBy(m => m.Username).ToListAsync();
     }
 
-    /// <summary>Deletes a site member (from the Members tab). Kept here so the operator stays on this
-    /// page; the standalone Members page keeps its own copy for direct access.</summary>
-    public async Task<IActionResult> OnPostDeleteMemberAsync(int memberId)
-    {
-        var member = await _db.SiteMembers.FindAsync(memberId);
-        if (member is not null)
-        {
-            _db.SiteMembers.Remove(member);
-            await _db.SaveChangesAsync();
-            TempData["Flash"] = "Mitglied gelöscht.";
-        }
-        return RedirectToPage(new { tab = "members" });
-    }
-
     public async Task<IActionResult> OnPostDeleteAsync(int id)
     {
         var user = await _db.Users.FindAsync(id);

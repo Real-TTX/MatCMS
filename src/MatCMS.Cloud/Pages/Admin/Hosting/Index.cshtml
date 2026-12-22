@@ -76,7 +76,7 @@
                                 <span class="muted mono">@(h.DockerVersion ?? "")</span>
                             </div>
                         </td>
-                        <td class="mono">@h.Running<span class="muted">/@h.Total</span></td>
+                        <td class="mono"><span>@h.Running<span class="muted">/@h.Total</span></span></td>
                         <td class="usage-cell">
                             <partial name="_UsageBar" model="@(new UsageBar(h.Cpu, (h.Cpus ?? 0) * 100.0, h.Cpus is int c ? $"{h.Cpu:0.#} % · {c} CPU" : $"{h.Cpu:0.#} %", "CPU"))" />
                             <partial name="_UsageBar" model="@(new UsageBar(h.Mem, h.MemTotal ?? 0, h.MemTotal is long mt ? $"{HostFmt.Bytes(h.Mem)} / {HostFmt.Bytes(mt)}" : HostFmt.Bytes(h.Mem), "RAM"))" />
@@ -108,7 +108,7 @@
                 <div class="kv-label">@T["cloudupdate.lastRun"]</div>
                 <div class="kv-value">
                     <span class="badge @(ok ? "badge-on" : lr.InFlight ? "badge-new" : "badge-err")" title="@lr.Message">@T["cloudupdate.state." + lr.State]</span>
-                    <span class="muted">@((lr.FinishedAt ?? lr.StartedAt)?.ToLocalTime().ToString("dd.MM.yyyy HH:mm"))</span>
+                    <span class="muted">@((lr.FinishedAt ?? lr.StartedAt)?.ToDisplayTime().ToString("dd.MM.yyyy HH:mm"))</span>
                     @if (!ok && !lr.InFlight && !string.IsNullOrEmpty(lr.Message)) { <div class="muted">@lr.Message</div> }
                 </div>
             </div>

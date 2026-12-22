@@ -37,8 +37,8 @@
 
 /* Live JSON validation under a data-code="json" field. */
 .code-status { font-size: 12px; margin-top: 6px; min-height: 16px; color: var(--muted); }
-.code-status.is-ok { color: #1e7a34; }
-.code-status.is-error { color: #b42318; font-family: ui-monospace, monospace; }
+.code-status.is-ok { color: var(--ok-fg); }
+.code-status.is-error { color: var(--err-fg); font-family: ui-monospace, monospace; }
 
 /* The toolbar above a code field and its token chips live in the shared admin.css / admin-matui.css: the CMS's mail
    templates use them too and showed the browser's bare buttons while they were only here. */
@@ -143,7 +143,7 @@
 
 /* ============ Editable rows ============ */
 /* A row currently loaded into the form below it. */
-table.data tr.is-editing { background: color-mix(in srgb, var(--accent) 8%, #fff); }
+table.data tr.is-editing { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
 .editor-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .editor-head .muted { font-size: 13px; }
 
@@ -278,15 +278,15 @@ table.data tr.is-editing { background: color-mix(in srgb, var(--accent) 8%, #fff
     padding: 8px; border-radius: 9px;
     text-decoration: none; color: inherit;
 }
-.inst-picker-item:hover { background: var(--bg-alt, #f6f7f9); }
-.inst-picker-item.is-current { background: var(--bg-alt, #f6f7f9); outline: 1px solid var(--line); }
+.inst-picker-item:hover { background: var(--bg-alt); }
+.inst-picker-item.is-current { background: var(--bg-alt); outline: 1px solid var(--line); }
 
 /* Same scaled-down desktop frame the tiles use: a site rendered at phone width is a different
    design, and the thumbnail should show the one the operator means. */
 .inst-picker-shot {
     position: relative; flex: 0 0 auto;
     width: 84px; height: 56px; overflow: hidden;
-    border: 1px solid var(--line); border-radius: 6px; background: var(--bg-alt, #f6f7f9);
+    border: 1px solid var(--line); border-radius: 6px; background: var(--bg-alt);
 }
 .inst-picker-shot iframe {
     position: absolute; top: 0; left: 0;
@@ -333,25 +333,17 @@ table.data tr.is-editing { background: color-mix(in srgb, var(--accent) 8%, #fff
 .mail-preview { width: 100%; height: 420px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 .mail-source {
     margin: 0; padding: 14px 16px; max-height: 420px; overflow: auto;
-    background: var(--bg-alt, #f6f7f9); border: 1px solid var(--line); border-radius: 8px;
+    background: var(--bg-alt); border: 1px solid var(--line); border-radius: 8px;
     font-family: var(--font-mono, ui-monospace, monospace); font-size: 13px;
     white-space: pre-wrap; word-break: break-word;
 }
-
-/* The three spool counts. Deliberately big: the number is the whole message. */
-.spool-count { font-size: 30px; font-weight: 700; font-family: var(--font-head); line-height: 1.1; }
-.spool-count.is-bad { color: #b42318; }
-
-/* The three counts, side by side and equally wide — they are one reading, not three sections. */
-.spool-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 16px; margin-bottom: 24px; }
-.spool-cards .card { margin-bottom: 0; }
 
 /* Quota bar on the backup overview. Its own rule rather than a reused badge: this is a proportion,
    and the admin ships nothing that shows one. */
 .quota-bar {
     height: 8px;
     border-radius: 4px;
-    background: var(--border, #e5e7eb);
+    background: var(--mat-surface-3);
     overflow: hidden;
 }
 .quota-bar > span {
@@ -366,8 +358,8 @@ table.data tr.is-editing { background: color-mix(in srgb, var(--accent) 8%, #fff
 .quota-row { display: flex; align-items: center; gap: 10px; }
 .quota-row .quota-bar { flex: 1 1 auto; min-width: 80px; }
 .quota-pct { flex: 0 0 auto; font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted); }
-.quota-bar.is-high > span { background: #d97706; }
-.quota-bar.is-full > span { background: #dc2626; }
+.quota-bar.is-high > span { background: var(--mat-warning); }
+.quota-bar.is-full > span { background: var(--mat-danger); }
 
 /* ============ „Alle aktualisieren": Fortschritt, Status-Icons, Attention-Zeile ============ */
 .ua-progress { display: flex; flex-direction: column; gap: 8px; }
@@ -379,10 +371,10 @@ table.data tr.is-editing { background: color-mix(in srgb, var(--accent) 8%, #fff
 .ua-table th.ua-th-status, .ua-table td.ua-status { text-align: center; width: 64px; }
 .ua-status .ti { font-size: 20px; vertical-align: middle; }
 .uas-pending  { color: var(--text-muted); }
-.uas-updating { color: #2563eb; }
-.uas-done     { color: #16a34a; }
-.uas-failed   { color: #dc2626; }
-.uas-warn     { color: #d97706; }
+.uas-updating { color: var(--info-fg); }
+.uas-done     { color: var(--ok-fg); }
+.uas-failed   { color: var(--err-fg); }
+.uas-warn     { color: var(--warn-fg); }
 .ua-spin { animation: ua-spin .9s linear infinite; display: inline-block; }
 @keyframes ua-spin { to { transform: rotate(360deg); } }
 /* Die Meldung nur bei Fehler/Warnung: eine umrahmte 2. Zeile unter der Instanzzeile. */
@@ -390,8 +382,8 @@ table.data tr.is-editing { background: color-mix(in srgb, var(--accent) 8%, #fff
 .ua-attn { display: flex; align-items: flex-start; gap: 8px; border: 1px solid; border-radius: 8px;
     padding: 8px 12px; margin: 0 0 8px; font-size: 13.5px; line-height: 1.4; }
 .ua-attn .ti { font-size: 18px; flex: 0 0 auto; margin-top: 1px; }
-.ua-attn-err  { border-color: #fca5a5; background: #fef2f2; color: #991b1b; }
-.ua-attn-warn { border-color: #fcd34d; background: #fffbeb; color: #92400e; }
+.ua-attn-err  { border-color: var(--err-line); background: var(--err-bg); color: var(--err-fg); }
+.ua-attn-warn { border-color: var(--warn-line); background: var(--warn-bg); color: var(--warn-fg); }
 
 /* The address on an instance tile. Truncated rather than wrapped: a long host name would push the
    status badges out of line and make a grid of tiles ragged. */
@@ -477,6 +469,7 @@ body.cu-screen { min-height: 100vh; display: flex; align-items: center; justify-
 /* Usage bars in the hosting tables: a fixed width, so a column of them reads as a column. */
 .usage-row { min-width: 150px; }
 .usage-row .quota-bar { max-width: 90px; }
+@media (max-width: 600px) { .usage-row { flex-wrap: wrap; } }
 
 /* Numbered how-to steps (e.g. adding a node). */
 .steps-list { margin: 0; padding-left: 22px; display: grid; gap: 8px; line-height: 1.55; }

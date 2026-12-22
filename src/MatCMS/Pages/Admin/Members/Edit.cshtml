@@ -1,10 +1,10 @@
 @page "{id:int?}"
 @model MatCMS.Pages.Admin.Members.EditModel
 @{
-    ViewData["Title"] = Model.IsNew ? "Mitglied anlegen" : "Mitglied bearbeiten";
+    ViewData["Title"] = T[Model.IsNew ? "members.new" : "members.edit"];
 }
 <div class="page-head">
-    <h1>@(Model.IsNew ? "Mitglied anlegen" : "Mitglied bearbeiten")</h1>
+    <h1>@T[Model.IsNew ? "members.new" : "members.edit"]</h1>
 </div>
 
 <div class="card">
@@ -16,29 +16,29 @@
         <input type="hidden" asp-for="Input.Id" />
         <div class="form-row">
             <div class="form-field">
-                <label asp-for="Input.Username">Benutzername</label>
+                <label asp-for="Input.Username">@T["members.colUsername"]</label>
                 <input asp-for="Input.Username" required autofocus />
             </div>
             <div class="form-field">
-                <label asp-for="Input.DisplayName">Anzeigename</label>
-                <input asp-for="Input.DisplayName" placeholder="z. B. Familie Jehle" />
+                <label asp-for="Input.DisplayName">@T["members.colDisplayName"]</label>
+                <input asp-for="Input.DisplayName" placeholder="@T["members.displayNamePlaceholder"]" />
             </div>
             <div class="form-field">
-                <label asp-for="Input.Email">E-Mail-Adresse</label>
+                <label asp-for="Input.Email">@T["members.email"]</label>
                 <input asp-for="Input.Email" type="email" autocomplete="off" />
-                <div class="help">Optional. Mit Adresse kann sich das Mitglied auch damit anmelden und sich ein neues Passwort schicken lassen.</div>
+                <div class="help">@T["members.emailHelp"]</div>
+            </div>
+            <div class="form-field">
+                <label asp-for="Input.Password">@T["members.password"]</label>
+                <input asp-for="Input.Password" type="password" autocomplete="new-password" />
+                <div class="help">@T[Model.IsNew ? "members.passwordNew" : "members.passwordKeep"]</div>
             </div>
         </div>
         <div class="form-field">
-            <label asp-for="Input.Password">Passwort</label>
-            <input asp-for="Input.Password" type="password" autocomplete="new-password" />
-            <div class="help">@(Model.IsNew ? "Erforderlich." : "Leer lassen, um das aktuelle Passwort zu behalten.")</div>
-        </div>
-        <div class="form-field">
-            <label>Rollen</label>
+            <label>@T["members.colRoles"]</label>
             @if (Model.AllRoles.Count == 0)
             {
-                <p class="muted">Noch keine Rollen. <a asp-page="/Admin/Roles/Index">Rollen anlegen</a>.</p>
+                <p class="muted">@T["members.noRoles"] <a asp-page="/Admin/Roles/Index">@T["members.createRoles"]</a></p>
             }
             else
             {
@@ -54,28 +54,28 @@
             }
         </div>
         <label class="checkbox-row">
-            <input asp-for="Input.IsActive" type="checkbox" /> <span>Konto aktiv</span>
+            <input asp-for="Input.IsActive" type="checkbox" /> <span>@T["members.accountActive"]</span>
         </label>
         <div class="form-actions">
-            <button type="submit" class="btn">Speichern</button>
-            <a class="btn btn-ghost" asp-page="Index">Zurück</a>
+            <button type="submit" class="btn">@T["action.save"]</button>
+            <a class="btn btn-ghost" asp-page="/Admin/Users/Index" asp-route-tab="members">@T["action.back"]</a>
         </div>
     </form>
-    @if (!Model.IsNew)
-    {
-        <div class="card" style="margin-top:18px">
-            <h3>Zwei-Faktor-Anmeldung</h3>
-            @if (Model.TwoFactorEnabled)
-            {
-                <p>Eingeschaltet – beim Anmelden fragt die Website nach dem Code aus der App. Hat die Person ihr Handy verloren, hier ausschalten; danach meldet sie sich mit dem Passwort an und kann sie unter <code>/anmelden/sicherheit</code> neu einrichten.</p>
-                <form method="post" asp-page-handler="ResetTwoFactor" asp-route-id="@Model.Input.Id">
-                    <button type="submit" class="btn btn-danger" data-confirm="Zwei-Faktor-Anmeldung dieses Mitglieds ausschalten?">Zwei-Faktor-Anmeldung ausschalten</button>
-                </form>
-            }
-            else
-            {
-                <p class="muted">Aus. Einschalten kann sie nur das Mitglied selbst unter <code>/anmelden/sicherheit</code>.</p>
-            }
-        </div>
-    }
 </div>
+@if (!Model.IsNew)
+{
+    <div class="card">
+        <h2>@T["members.twofa"] <span class="badge @(Model.TwoFactorEnabled ? "badge-on" : "badge-off")">@T[Model.TwoFactorEnabled ? "twofactor.on" : "twofactor.off"]</span></h2>
+        @if (Model.TwoFactorEnabled)
+        {
+            <p class="muted">@T["members.twofaOn", MatCMS.Plugin.MemberPaths.Security]</p>
+            <form method="post" asp-page-handler="ResetTwoFactor" asp-route-id="@Model.Input.Id" data-confirm="@T["members.twofaResetAsk"]">
+                <button type="submit" class="btn btn-danger">@T["members.twofaReset"]</button>
+            </form>
+        }
+        else
+        {
+            <p class="muted">@T["members.twofaOff", MatCMS.Plugin.MemberPaths.Security]</p>
+        }
+    </div>
+}

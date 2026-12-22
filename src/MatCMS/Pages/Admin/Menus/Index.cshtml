@@ -5,10 +5,9 @@
 }
 <div data-list>
     <div class="page-head">
-        <h1>@T["menus.heading"]</h1>
+        <h1>@T["menus.title"]</h1>
         <div class="list-toolbar">
             <input type="search" class="list-search" data-list-search placeholder="@T["action.search"]" aria-label="@T["action.search"]" autocomplete="off" />
-            <a class="btn btn-sm" asp-page="CreateMenu">@T["menus.newMenu"]</a>
         </div>
     </div>
 
@@ -30,7 +29,7 @@
             {
                 var count = Model.Counts.TryGetValue(menu.Key, out var c) ? c : 0;
                 <tr data-search="@(menu.Name + " " + menu.Key)">
-                    <td><strong>@menu.Name</strong></td>
+                    <td><a class="row-title" asp-page="EditMenu" asp-route-id="@menu.Id">@menu.Name</a></td>
                     <td><span class="mono">@menu.Key@(menu.Key == "toolbar" ? " · " + T["menus.toolbarMenu"] : "")</span></td>
                     <td><span class="badge badge-off">@count @T["menus.entries"]</span></td>
                     <td>
@@ -43,4 +42,7 @@
         </tbody>
     </table>
     <div class="list-empty" data-list-empty hidden>@T["list.noResults"]</div>
+    <div class="list-actions">
+        <a class="btn" asp-page="CreateMenu">@T["menus.newMenu"]</a>
+    </div>
 </div>

@@ -11,7 +11,8 @@ namespace MatCMS.Pages.Admin.Roles;
 public class IndexModel : PageModel
 {
     private readonly AppDbContext _db;
-    public IndexModel(AppDbContext db) => _db = db;
+    private readonly MatCMS.Services.Localizer _t;
+    public IndexModel(AppDbContext db, MatCMS.Services.Localizer t) { _db = db; _t = t; }
 
     public List<SiteRole> Items { get; private set; } = new();
 
@@ -23,17 +24,17 @@ public class IndexModel : PageModel
         var trimmed = (name ?? "").Trim();
         if (trimmed.Length == 0)
         {
-            TempData["FlashError"] = "Bitte einen Rollennamen eingeben.";
+            TempData["FlashError"] = _t["roles.errName"];
             return RedirectToPage();
         }
         if (await _db.SiteRoles.AnyAsync(r => r.Name == trimmed))
         {
-            TempData["FlashError"] = $"Die Rolle „{trimmed}“ gibt es schon.";
+            TempData["FlashError"] = _t["roles.errTaken", trimmed];
             return RedirectToPage();
         }
         _db.SiteRoles.Add(new SiteRole { Name = trimmed });
         await _db.SaveChangesAsync();
-        TempData["Flash"] = "Rolle angelegt.";
+        TempData["Flash"] = _t["roles.added"];
         return RedirectToPage();
     }
 
@@ -46,7 +47,7 @@ public class IndexModel : PageModel
             await _db.SaveChangesAsync();
             // Members keep the (now unknown) role string in their CSV — harmless: a page can only
             // require a role that exists, so an orphaned tick simply never grants anything.
-            TempData["Flash"] = "Rolle gelöscht.";
+            TempData["Flash"] = _t["roles.deleted"];
         }
         return RedirectToPage();
     }

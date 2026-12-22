@@ -1,3 +1,4 @@
+using MatCMS.Shared.Web;
 using MatCMS.Data;
 using MatCMS.Plugin;
 using Microsoft.EntityFrameworkCore;
@@ -43,7 +44,7 @@ public sealed class AttentionService
         string Page(string page, object? values = null) => _links.GetPathByPage(page, values: values) ?? page;
         string Settings(string tab) => Page("/Admin/Settings/Index", new { tab });
         string D(string key, params object[] args) => args.Length == 0 ? _t["attention.detail." + key] : _t["attention.detail." + key, args];
-        static string Local(DateTime utc) => utc.ToLocalTime().ToString("dd.MM.yyyy HH:mm");
+        static string Local(DateTime utc) => utc.ToDisplayTime().ToString("dd.MM.yyyy HH:mm");
 
         var a = new List<Item>();
         // Worded through the localizer like every other string — the admin runs in German or English.
@@ -81,7 +82,7 @@ public sealed class AttentionService
         }
 
         if (_cloud.Connected && _cloud.UpdateAvailable)
-            Add("info", "⬆️", "update", Settings("cloud"), D("updateViaCloud"), null, _cloud.LatestVersion ?? "", _version.Current);
+            Add("info", "ti-arrow-up-circle", "update", Settings("cloud"), D("updateViaCloud"), null, _cloud.LatestVersion ?? "", _version.Current);
         // Plugins with a newer version in the MatCMS Store — from what the site last heard (MatcmsStoreUpdates), never a remote call here.
         if (_services.GetService<MatcmsStoreClient>() is { } store && await store.UpdatesAsync(ct) is { Count: > 0 } updates)
         {

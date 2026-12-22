@@ -212,6 +212,7 @@ public class EditModel : PageModel
     public string? ParentName { get; private set; }
     public List<string> Children { get; private set; } = new();
     /// <summary>One row per item the instances get: area, identity, value (secrets masked), the profile it comes from.</summary>
+    /// <summary>Area = the suffix of a <c>profiles.area.*</c> text; a Value of ours is a text key too (<c>profiles.*</c>) — the view translates both.</summary>
     public List<(string Area, string Item, string Value, string From)> Effective { get; private set; } = new();
 
     public async Task<IActionResult> OnGetAsync(int id)
@@ -241,14 +242,14 @@ public class EditModel : PageModel
         static bool Secret(string k) => k.Contains("password", StringComparison.OrdinalIgnoreCase) || k.Contains("apikey", StringComparison.OrdinalIgnoreCase)
             || k.Contains("secret", StringComparison.OrdinalIgnoreCase) || k.Contains("token", StringComparison.OrdinalIgnoreCase);
         static string Short(string? v) => v is null ? "" : v.Length > 80 ? v[..80] + "…" : v;
-        if (c.MailTransport == "cloud") Effective.Add(("Mail", "Versand", "über die Cloud", ""));
+        if (c.MailTransport == "cloud") Effective.Add(("mail", "transport", "profiles.viaCloud", ""));
         foreach (var kv in (c.Settings ?? new()).OrderBy(k => k.Key))
-            Effective.Add(("Einstellung", kv.Key, Secret(kv.Key) && !string.IsNullOrEmpty(kv.Value) ? "•••" : Short(kv.Value), Of("setting", kv.Key)));
-        foreach (var u in c.Users ?? new()) Effective.Add(("Benutzer", u.Username, u.Role, Of("user", u.Username)));
-        foreach (var p in c.Plugins ?? new()) Effective.Add(("Plugin", p.Key, p.Version, Of("plugin", p.Key)));
-        foreach (var x in c.Components ?? new()) Effective.Add(("Komponente", x.Type, x.Name, Of("component", x.Type)));
-        foreach (var t in c.Templates ?? new()) Effective.Add(("Template", t.Name, t.Name == c.ActivateTemplate ? "wird aktiviert" : "", Of("template", t.Name)));
-        foreach (var m in c.MailTemplates ?? new()) Effective.Add(("Mailvorlage", m.Key, m.Subject, Of("mail", m.Key)));
+            Effective.Add(("setting", kv.Key, Secret(kv.Key) && !string.IsNullOrEmpty(kv.Value) ? "•••" : Short(kv.Value), Of("setting", kv.Key)));
+        foreach (var u in c.Users ?? new()) Effective.Add(("user", u.Username, u.Role, Of("user", u.Username)));
+        foreach (var p in c.Plugins ?? new()) Effective.Add(("plugin", p.Key, p.Version, Of("plugin", p.Key)));
+        foreach (var x in c.Components ?? new()) Effective.Add(("component", x.Type, x.Name, Of("component", x.Type)));
+        foreach (var t in c.Templates ?? new()) Effective.Add(("template", t.Name, t.Name == c.ActivateTemplate ? "profiles.effectiveActivates" : "", Of("template", t.Name)));
+        foreach (var m in c.MailTemplates ?? new()) Effective.Add(("mailtemplate", m.Key, m.Subject, Of("mail", m.Key)));
     }
 
     private async Task<bool> LoadAsync(int id)

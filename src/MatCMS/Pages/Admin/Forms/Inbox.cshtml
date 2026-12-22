@@ -37,7 +37,7 @@
             @foreach (var s in Model.Items)
             {
                 <tr data-tags="@(s.IsRead ? "read" : "unread") form-@s.FormId" data-search="@(s.FormName + " " + s.Summary)">
-                    <td class="muted mono nowrap">@s.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
+                    <td class="muted mono nowrap">@s.CreatedAt.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")</td>
                     <td class="nowrap"><a asp-page="Submissions" asp-route-id="@s.FormId">@s.FormName</a> @if (!s.IsRead) { <span class="badge badge-new">@T["dashboard.unread"]</span> }</td>
                     <td class="muted">@s.Summary</td>
                 </tr>

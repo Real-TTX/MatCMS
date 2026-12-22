@@ -291,7 +291,7 @@
                             <span class="badge badge-new" title="@Model.LatestVersion">@T["instances.updateAvailable"]</span>
                         }
                     </td>
-                    <td class="muted">@(i.LastHeartbeatUtc?.ToString("dd.MM.yyyy HH:mm") ?? "—")</td>
+                    <td class="muted">@(i.LastHeartbeatUtc?.ToDisplayTime().ToString("dd.MM.yyyy HH:mm") ?? "—")</td>
                     <td>
                         <div class="actions">
                             @if (!string.IsNullOrWhiteSpace(i.PreviewUrl))

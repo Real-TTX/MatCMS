@@ -68,7 +68,7 @@
 
         <div class="kv">
             <div class="kv-label">@T["instances.removeWaitingSince"]</div>
-            <div class="kv-value">@(Model.Item.PendingRemovalAt?.ToString("yyyy-MM-dd HH:mm") + " UTC")</div>
+            <div class="kv-value">@(Model.Item.PendingRemovalAt?.ToDisplayTime().ToString("dd.MM.yyyy HH:mm"))</div>
         </div>
         <div class="kv">
             <div class="kv-label">@T["instances.removeWaitingBackup"]</div>

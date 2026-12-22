@@ -2,6 +2,7 @@
 @model MatCMS.Cloud.Pages.Admin.Profiles.TemplateModel
 @{
     ViewData["Title"] = Model.IsNew ? T["profiles.templateAdd"] : Model.Item.Name;
+    ViewData["CrumbParent"] = Model.Owner.Name; ViewData["CrumbParentUrl"] = Url.Page("Edit", new { id = Model.Owner.Id });
     var et = Model.Item;
 
     // Same pseudo-files as the CMS, posting into this page's own field names. The tree and the

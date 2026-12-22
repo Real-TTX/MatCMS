@@ -1,3 +1,4 @@
+using MatCMS.Shared.Web;
 using MatCMS.Cloud.Data;
 using MatCMS.Cloud.Models;
 using Microsoft.EntityFrameworkCore;
@@ -117,7 +118,7 @@ public sealed class AttentionService
             if (lastBackup.TryGetValue(i.Id, out var lb) && now - lb > StaleBackup)
                 AddI(i, "warn", "backupStale", "ti-device-floppy", Inst(i, "backup"), D("lastBackup", Local(lb)), (int)(now - lb).TotalDays);
             if (_releases.IsUpdateAvailableFor(i.Version))
-                AddI(i, "info", "update", "⬆️", Inst(i, HostingActionsService.CanAct(i) ? "hosting" : "overview"), HostingActionsService.CanAct(i) ? D("updateHere") : D("updateRemote"), _releases.LatestVersion ?? "", i.Version ?? "?");
+                AddI(i, "info", "update", "ti-arrow-up-circle", Inst(i, HostingActionsService.CanAct(i) ? "hosting" : "overview"), HostingActionsService.CanAct(i) ? D("updateHere") : D("updateRemote"), _releases.LatestVersion ?? "", i.Version ?? "?");
         }
         if (fleet)
         {
@@ -152,7 +153,7 @@ public sealed class AttentionService
             if (!string.IsNullOrWhiteSpace(_releases.LastError)) a.Add(new("warn", "release", "ti-package", L("release.title"), _releases.LastError!, Page("/Admin/Index"), null));
         }
         // Errors first, then warnings, then information; within a level, by name.
-        static string Local(DateTime utc) => utc.ToLocalTime().ToString("dd.MM.yyyy HH:mm");
+        static string Local(DateTime utc) => utc.ToDisplayTime().ToString("dd.MM.yyyy HH:mm");
         static string? LastLogLine(string? log) => string.IsNullOrWhiteSpace(log) ? null
             : log.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).LastOrDefault(l => l.Length > 0);
         return a.OrderBy(x => x.Level switch { "err" => 0, "warn" => 1, _ => 2 }).ThenBy(x => x.Title).ToList();

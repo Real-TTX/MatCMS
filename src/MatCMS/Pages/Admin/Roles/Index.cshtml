@@ -1,54 +1,51 @@
 @page
 @model MatCMS.Pages.Admin.Roles.IndexModel
 @{
-    ViewData["Title"] = "Rollen";
+    ViewData["Title"] = T["roles.title"];
+    ViewData["CrumbParent"] = T["nav.members"]; ViewData["CrumbParentUrl"] = Url.Page("/Admin/Users/Index", new { tab = "members" });
 }
 <div class="page-head">
-    <h1>Rollen</h1>
+    <h1>@T["roles.title"]</h1>
+    <p class="page-lead">@T["roles.intro"]</p>
 </div>
-
-<p class="help">Gruppen für den geschützten Bereich (z. B. „Familie", „Trauzeugen"). Eine Seite kann eine Rolle verlangen; Mitglieder mit dieser Rolle sehen sie.</p>
 
 <div class="card">
     @* A field and its button in one row, bottoms aligned (the two-column .form-row stretched the button over half the card and
        the field's margin put it below the input). *@
     <form method="post" asp-page-handler="Add" class="ui-inline" style="align-items:flex-end;flex-wrap:nowrap;">
         <div class="form-field" style="flex:0 1 760px;min-width:0;margin-bottom:0;">
-            <label for="name">Neue Rolle</label>
-            <input id="name" name="name" placeholder="z. B. Familie" required />
+            <label for="name">@T["roles.new"]</label>
+            <input id="name" name="name" placeholder="@T["roles.placeholder"]" required />
         </div>
-        <button type="submit" class="btn">Hinzufügen</button>
+        <button type="submit" class="btn">@T["roles.add"]</button>
     </form>
 </div>
 
-<div class="card">
-    <table class="data">
-        <thead>
-            <tr><th>Rolle</th><th></th></tr>
-        </thead>
-        <tbody>
-            @if (Model.Items.Count == 0)
-            {
-                <tr><td colspan="99" class="muted"><em>Noch keine Rollen.</em></td></tr>
-            }
-            @foreach (var r in Model.Items)
-            {
-                <tr>
-                    <td><strong>@r.Name</strong></td>
-                    <td>
-                        <div class="actions">
-                            <form class="inline-form" method="post" asp-page-handler="Delete" asp-route-id="@r.Id"
-                                  data-confirm="Diese Rolle löschen?">
-                                <button type="submit" class="btn btn-sm btn-danger">Löschen</button>
-                            </form>
-                        </div>
-                    </td>
-                </tr>
-            }
-        </tbody>
-    </table>
-</div>
+<table class="data">
+    <thead>
+        <tr><th>@T["roles.col"]</th><th></th></tr>
+    </thead>
+    <tbody>
+        @if (Model.Items.Count == 0)
+        {
+            <partial name="_EmptyRow" model='@T["roles.none"]' />
+        }
+        @foreach (var r in Model.Items)
+        {
+            <tr>
+                <td><strong>@r.Name</strong></td>
+                <td>
+                    <div class="actions">
+                        <form class="inline-form" method="post" asp-page-handler="Delete" asp-route-id="@r.Id" data-confirm="@T["roles.confirmDelete", r.Name]">
+                            <button type="submit" class="btn btn-sm btn-danger btn-icon" title="@T["action.delete"]" aria-label="@T["action.delete"]"><partial name="_IconTrash" /></button>
+                        </form>
+                    </div>
+                </td>
+            </tr>
+        }
+    </tbody>
+</table>
 
 <div class="list-actions">
-    <a class="btn btn-ghost" asp-page="/Admin/Members/Index">Zu den Mitgliedern</a>
+    <a class="btn btn-ghost" asp-page="/Admin/Users/Index" asp-route-tab="members">@T["roles.toMembers"]</a>
 </div>

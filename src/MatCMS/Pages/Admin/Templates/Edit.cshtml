@@ -92,9 +92,8 @@
         SizeText(a.SizeBytes), "{{asset:" + a.Name + "}}")).ToList();
     var assetsPanel = new TemplateAssetsPanel(
         "assets", assetEntries, "tpl-asset-upload", "tpl-asset-del", "assetId",
-        "Datei hochladen", "Löschen", "URL", "Einbinden ({{asset:…}})",
-        "Noch keine Dateien.", "Diese Datei löschen?",
-        "Eigene Dateien (JS, CSS, Schriften, Bilder), die dieses Template mitbringt — z. B. eine Zähler-Bibliothek selbst hosten statt per CDN. Im Layout/Login/CSS/JS als <code>{{asset:dateiname}}</code> einbinden.");
+        T["tplfiles.assets.upload"], T["action.delete"], "URL", T["tplfiles.assets.token"],
+        T["tplfiles.assets.empty"], T["tplfiles.assets.confirmDelete"], T["tplfiles.assets.help"]);
 
     // One file per template part a loaded plugin declared: the stored version of THIS template, or the plugin's default (a part left at its default is stored as "unset").
     var pluginFiles = Model.PluginParts.Select(e =>
@@ -110,7 +109,7 @@
         {
             new TemplateFile("body.html", "html", T["tplfiles.body.desc"], "LayoutHtml", Model.LayoutHtml,
                 "htmlmixed", bodyTokens.Concat(Model.ElementTokens.Select(e => new TemplateToken(e.Token, T["templates.tokElement", e.Label]))).ToList(), InsertDefault: StarterBody),
-            new TemplateFile("login.html", "html", "Eigene Anmelde-Seite (/anmelden) ohne Kopf/Navigation. Leer = Standard-Login. {{login_form}} wird durch das Formular ersetzt.", "LoginHtml", Model.LoginHtml,
+            new TemplateFile("login.html", "html", T["tplfiles.login.desc"], "LoginHtml", Model.LoginHtml,
                 "htmlmixed", loginTokens),
             new TemplateFile("article.html", "html", T["tplfiles.article.desc"], "Parts[post]", postValue,
                 "htmlmixed", postTokens, InsertDefault: Model.DefaultPostPart, Baseline: Model.DefaultPostPart),

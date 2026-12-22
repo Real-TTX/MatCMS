@@ -17,7 +17,7 @@
     <button type="button" class="tab" data-tab="templates">@T["profiles.tabTemplates"]</button>
     <button type="button" class="tab" data-tab="mailtemplates">@T["profiles.tabMailTemplates"]</button>
     <button type="button" class="tab" data-tab="ai">@T["profiles.tabAi"]</button>
-    <button type="button" class="tab" data-tab="effective">Wirksam</button>
+    <button type="button" class="tab" data-tab="effective">@T["profiles.tabEffective"]</button>
 </div>
 
 
@@ -64,22 +64,22 @@
     <form method="post" asp-page-handler="General" asp-route-id="@Model.Item.Id">
         @* Inheritance first: it changes what every other card on this page means. *@
         <div class="card">
-            <h2>Vererbung</h2>
+            <h2>@T["profiles.inheritance"]</h2>
             <div class="form-field">
-                <label for="parentId">Erbt von</label>
+                <label for="parentId">@T["profiles.parent"]</label>
                 <select id="parentId" name="parentId">
-                    <option value="">– kein Profil –</option>
+                    <option value="">@T["profiles.parentNone"]</option>
                     @foreach (var p in Model.ParentChoices)
                     {
                         <option value="@p.Id" selected="@(Model.Item.ParentId == p.Id ? "selected" : null)">@p.Name</option>
                     }
                 </select>
-                <div class="help">Alles, was das gewählte Profil ausrollt (Einstellungen, Mail, KI, Backup, Benutzer, Plugins, Komponenten, Vorlagen), bekommen auch die Instanzen dieses Profils. Was dieses Profil selbst einträgt, kommt dazu und gewinnt bei gleichem Namen – wegnehmen kann es nichts. Was am Ende ankommt, zeigt der Reiter „Wirksam“.</div>
+                <div class="help">@T["profiles.parentHelp"]</div>
             </div>
             @if (Model.Children.Count > 0)
             {
                 <div class="kv">
-                    <div class="kv-label">Davon erben</div>
+                    <div class="kv-label">@T["profiles.children"]</div>
                     <div class="kv-value">@string.Join(", ", Model.Children)</div>
                 </div>
             }
@@ -129,14 +129,14 @@
                 <div class="help">@(Model.Item.IsDefault ? T["profiles.backupQuotaHintDefault", Model.GlobalQuotaGb] : T["profiles.backupQuotaHint", Model.GlobalQuotaGb]) @T["profiles.backupQuotaDecimals"]</div>
             </div>
             <div class="form-field">
-                <label>Backup-Aufbewahrung (automatische Backups)</label>
+                <label>@T["profiles.keep"]</label>
                 <div class="form-row">
-                    <div class="form-field"><label for="bkd">Täglich</label><input id="bkd" name="backupKeepDaily" value="@(Model.Item.BackupKeepDaily?.ToString() ?? "")" placeholder="@(MatCMS.Cloud.Pages.Admin.Profiles.EditModel.Fallback(Model.DefaultProfile?.BackupKeepDaily) ?? T["hostdash.off"])" inputmode="numeric" /></div>
-                    <div class="form-field"><label for="bkw">Wöchentlich</label><input id="bkw" name="backupKeepWeekly" value="@(Model.Item.BackupKeepWeekly?.ToString() ?? "")" placeholder="@(MatCMS.Cloud.Pages.Admin.Profiles.EditModel.Fallback(Model.DefaultProfile?.BackupKeepWeekly) ?? T["hostdash.off"])" inputmode="numeric" /></div>
-                    <div class="form-field"><label for="bkm">Monatlich</label><input id="bkm" name="backupKeepMonthly" value="@(Model.Item.BackupKeepMonthly?.ToString() ?? "")" placeholder="@(MatCMS.Cloud.Pages.Admin.Profiles.EditModel.Fallback(Model.DefaultProfile?.BackupKeepMonthly) ?? T["hostdash.off"])" inputmode="numeric" /></div>
-                    <div class="form-field"><label for="bmc">Max. Anzahl</label><input id="bmc" name="backupMaxCount" value="@(Model.Item.BackupMaxCount?.ToString() ?? "")" placeholder="@(MatCMS.Cloud.Pages.Admin.Profiles.EditModel.Fallback(Model.DefaultProfile?.BackupMaxCount) ?? T["hostdash.off"])" inputmode="numeric" /></div>
+                    <div class="form-field"><label for="bkd">@T["profiles.keepDaily"]</label><input id="bkd" name="backupKeepDaily" value="@(Model.Item.BackupKeepDaily?.ToString() ?? "")" placeholder="@(MatCMS.Cloud.Pages.Admin.Profiles.EditModel.Fallback(Model.DefaultProfile?.BackupKeepDaily) ?? T["hostdash.off"])" inputmode="numeric" /></div>
+                    <div class="form-field"><label for="bkw">@T["profiles.keepWeekly"]</label><input id="bkw" name="backupKeepWeekly" value="@(Model.Item.BackupKeepWeekly?.ToString() ?? "")" placeholder="@(MatCMS.Cloud.Pages.Admin.Profiles.EditModel.Fallback(Model.DefaultProfile?.BackupKeepWeekly) ?? T["hostdash.off"])" inputmode="numeric" /></div>
+                    <div class="form-field"><label for="bkm">@T["profiles.keepMonthly"]</label><input id="bkm" name="backupKeepMonthly" value="@(Model.Item.BackupKeepMonthly?.ToString() ?? "")" placeholder="@(MatCMS.Cloud.Pages.Admin.Profiles.EditModel.Fallback(Model.DefaultProfile?.BackupKeepMonthly) ?? T["hostdash.off"])" inputmode="numeric" /></div>
+                    <div class="form-field"><label for="bmc">@T["profiles.keepMax"]</label><input id="bmc" name="backupMaxCount" value="@(Model.Item.BackupMaxCount?.ToString() ?? "")" placeholder="@(MatCMS.Cloud.Pages.Admin.Profiles.EditModel.Fallback(Model.DefaultProfile?.BackupMaxCount) ?? T["hostdash.off"])" inputmode="numeric" /></div>
                 </div>
-                <div class="help">Wie viele der EIGENEN (automatischen) Backups die Cloud behält: je Tag/Woche/Monat das neueste, höchstens „Max. Anzahl". @(Model.Item.IsDefault ? "Leer = aus. Dieses Standardprofil ist der Rückfall für alle anderen Profile." : "Leer = Wert des Standardprofils, 0 = aus.") Manuell/über API hochgeladene Backups werden nie automatisch gelöscht.</div>
+                <div class="help">@T[Model.Item.IsDefault ? "profiles.keepHelpDefault" : "profiles.keepHelp"]</div>
             </div>
             <div class="form-field">
                 <label for="notifyRecipients">@T["profiles.extraRecipients"]</label>
@@ -953,22 +953,22 @@
 @* What the instances of this profile actually receive, with what it inherits — built by the same code as their /config. *@
 <div class="tab-panel" data-panel="effective" hidden>
     <div class="card">
-        <h2>Was die Instanzen bekommen</h2>
-        <div class="help">@(Model.ParentName is null ? "Dieses Profil erbt von keinem anderen." : $"Mit allem, was von „{Model.ParentName}“ geerbt wird.") Die Spalte „Von“ nennt das Profil, aus dem ein Eintrag stammt.</div>
+        <h2>@T["profiles.effectiveTitle"]</h2>
+        <p class="muted">@(Model.ParentName is null ? T["profiles.effectiveOwn"] : T["profiles.effectiveFrom", Model.ParentName])</p>
         <table class="data">
-            <thead><tr><th>Bereich</th><th>Eintrag</th><th>Wert</th><th>Von</th></tr></thead>
+            <thead><tr><th>@T["profiles.effectiveArea"]</th><th>@T["profiles.effectiveItem"]</th><th>@T["profiles.effectiveValue"]</th><th>@T["profiles.effectiveOrigin"]</th></tr></thead>
             <tbody>
                 @if (Model.Effective.Count == 0)
                 {
-                    @await Html.PartialAsync("_EmptyRow", "Dieses Profil rollt nichts aus.")
+                    @await Html.PartialAsync("_EmptyRow", T["profiles.effectiveNone"])
                 }
                 @foreach (var row in Model.Effective)
                 {
                     <tr>
-                        <td>@row.Area</td>
+                        <td>@T["profiles.area." + row.Area]</td>
                         <td class="mono">@row.Item</td>
-                        <td>@row.Value</td>
-                        <td>@if (row.From.Length > 0 && row.From != Model.Item.Name) { <span class="badge">@row.From</span> } else if (row.From.Length > 0) { <span>eigenes</span> }</td>
+                        <td>@(row.Value.StartsWith("profiles.") ? T[row.Value] : row.Value)</td>
+                        <td>@if (row.From.Length > 0 && row.From != Model.Item.Name) { <span class="badge">@row.From</span> } else if (row.From.Length > 0) { <span class="muted">@T["profiles.effectiveSelf"]</span> }</td>
                     </tr>
                 }
             </tbody>

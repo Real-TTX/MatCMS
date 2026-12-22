@@ -11,23 +11,27 @@
         return (pct >= 0 ? "+" : "−") + Math.Abs(pct).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " %";
     }
 }
-<div data-list data-list-page-size="50">
-    <div class="page-head">
-        <h1>@T["stats.title"]</h1>
-        <div class="list-toolbar">
-            <input type="search" class="list-search" data-list-search placeholder="@T["action.search"]" aria-label="@T["action.search"]" autocomplete="off" />
-            <div class="gallery-filter stats-period">
-                @foreach (var d in StatsService.Periods)
-                {
-                    <a class="gfilter @(Model.Days == d ? "active" : "")" asp-page="Index" asp-route-days="@d">@T["stats.lastDays", d]</a>
-                }
-            </div>
+<div class="page-head">
+    <h1>@T["stats.title"]</h1>
+    <div class="list-toolbar">
+        <div class="gallery-filter stats-period">
+            @foreach (var d in StatsService.Periods)
+            {
+                <a class="gfilter @(Model.Days == d ? "active" : "")" asp-page="Index" asp-route-days="@d">@T["stats.lastDays", d]</a>
+            }
         </div>
     </div>
+</div>
 
-    @await Html.PartialAsync("_SiteStats", new MatCMS.Shared.Web.SiteStats(Model.Total, StatsLabels.For(T), Compact: true))
+@await Html.PartialAsync("_SiteStats", new MatCMS.Shared.Web.SiteStats(Model.Total, StatsLabels.For(T), Compact: true))
 
-    <table class="data stats-fleet" data-list-table style="margin-top:16px;">
+<div data-list data-list-page-size="50">
+    <div class="page-head" style="margin-top:16px;">
+        <div class="list-toolbar">
+            <input type="search" class="list-search" data-list-search placeholder="@T["action.search"]" aria-label="@T["action.search"]" autocomplete="off" />
+        </div>
+    </div>
+    <table class="data stats-fleet" data-list-table>
         <thead>
             <tr>
                 <th>@T["nav.instances"]</th>

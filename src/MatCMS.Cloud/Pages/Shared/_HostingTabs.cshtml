@@ -5,7 +5,7 @@
    everything that belongs to ONE machine (its containers, Docker images, proxy, ports) is on that host's page,
    reached through Hosts — "Dieser Host" included. Domains and the edge proxy belong to the optional module and only
    appear while it is switched on; the rest is there regardless, because running and updating the sites on this host
-   predates the module. *@
+   predates the module. The title stands above them, once for all tabs. *@
 @{
     var on = Cloud.Flag(MatCMS.Cloud.Services.SettingKeys.HostingEnabled);
     // The edge only means something with a second server; until then it is the same proxy under another name. Shown
@@ -13,6 +13,7 @@
     var edgeTab = on && (Cloud.Flag(MatCMS.Cloud.Services.SettingKeys.HostingEdgeEnabled) || Cloud.HasNodes);
     string Cls(string key) => key == Model ? "tab active" : "tab";
 }
+<div class="page-head"><h1>@T["hosting.title"]</h1></div>
 <nav class="tabs">
     <a class="@Cls("overview")" asp-page="/Admin/Hosting/Index">@T["hosting.navOverview"]</a>
     <a class="@Cls("nodes")" asp-page="/Admin/Hosting/Nodes/Index">@T["hosting.navHosts"]</a>

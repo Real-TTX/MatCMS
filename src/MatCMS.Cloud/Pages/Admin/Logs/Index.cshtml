@@ -25,24 +25,21 @@
                 @if (Model.Level is not null) { <input type="hidden" name="level" value="@Model.Level" /> }
                 @if (Model.Category is not null) { <input type="hidden" name="category" value="@Model.Category" /> }
             </form>
+            <div class="gallery-filter">
+                <a class="gfilter @(Model.Level is null ? "active" : "")" asp-page="Index" asp-route-source="@Model.Source" asp-route-category="@Model.Category">@T["logs.all"] (@Model.Total)</a>
+                <a class="gfilter @(Model.Level == "Error" ? "active" : "")" asp-page="Index" asp-route-source="@Model.Source" asp-route-category="@Model.Category" asp-route-level="Error">@T["logs.errors"] (@Model.ErrorCount)</a>
+                <a class="gfilter @(Model.Level == "Warning" ? "active" : "")" asp-page="Index" asp-route-source="@Model.Source" asp-route-category="@Model.Category" asp-route-level="Warning">@T["logs.warnings"]</a>
+            </div>
+            @if (Model.HasRequestLog)
+            {
+                <div class="gallery-filter">
+                    <a class="gfilter @(Model.Category is null ? "active" : "")" asp-page="Index" asp-route-source="@Model.Source" asp-route-level="@Model.Level">@T["logs.cat.all"]</a>
+                    <a class="gfilter @(Model.Category == "request" ? "active" : "")" asp-page="Index" asp-route-source="@Model.Source" asp-route-level="@Model.Level" asp-route-category="request">@T["logs.cat.errors"]</a>
+                    <a class="gfilter @(Model.Category == "webrequest" ? "active" : "")" asp-page="Index" asp-route-source="@Model.Source" asp-route-level="@Model.Level" asp-route-category="webrequest">@T["logs.cat.requests"]</a>
+                </div>
+            }
         </div>
     </div>
-
-
-    <div class="gallery-filter" style="margin-bottom:16px;">
-        <a class="gfilter @(Model.Level is null ? "active" : "")" asp-page="Index" asp-route-source="@Model.Source" asp-route-category="@Model.Category">@T["logs.all"] (@Model.Total)</a>
-        <a class="gfilter @(Model.Level == "Error" ? "active" : "")" asp-page="Index" asp-route-source="@Model.Source" asp-route-category="@Model.Category" asp-route-level="Error">@T["logs.errors"] (@Model.ErrorCount)</a>
-        <a class="gfilter @(Model.Level == "Warning" ? "active" : "")" asp-page="Index" asp-route-source="@Model.Source" asp-route-category="@Model.Category" asp-route-level="Warning">@T["logs.warnings"]</a>
-    </div>
-
-    @if (Model.HasRequestLog)
-    {
-        <div class="gallery-filter" style="margin-bottom:16px;">
-            <a class="gfilter @(Model.Category is null ? "active" : "")" asp-page="Index" asp-route-source="@Model.Source" asp-route-level="@Model.Level">@T["logs.cat.all"]</a>
-            <a class="gfilter @(Model.Category == "request" ? "active" : "")" asp-page="Index" asp-route-source="@Model.Source" asp-route-level="@Model.Level" asp-route-category="request">@T["logs.cat.errors"]</a>
-            <a class="gfilter @(Model.Category == "webrequest" ? "active" : "")" asp-page="Index" asp-route-source="@Model.Source" asp-route-level="@Model.Level" asp-route-category="webrequest">@T["logs.cat.requests"]</a>
-        </div>
-    }
 
     <table class="data" data-list-table>
         <thead>
@@ -61,7 +58,7 @@
             @foreach (var e in Model.Rows)
             {
                 <tr data-search="@(e.Message + " " + e.Path + " " + e.Level + " " + e.SourceLabel)">
-                    <td class="muted mono">@e.Time.ToString("dd.MM.yyyy HH:mm:ss")</td>
+                    <td class="muted mono">@e.Time.ToDisplayTime().ToString("dd.MM.yyyy HH:mm:ss")</td>
                     <td><span class="badge @LvlBadge(e.Level)">@e.Level</span></td>
                     @if (Model.IsAll) { <td><span class="badge badge-off">@(e.SourceLabel ?? T["logs.sourceCloud"])</span></td> }
                     <td>

@@ -6,21 +6,21 @@
     var h = Model.Host;
     var name = Hosts.Name(n);
     ViewData["Title"] = name;
+    // A host is a page of its own under Hosting → Hosts: the way back is the breadcrumb, not a second row of tabs above its own.
+    ViewData["CrumbParent"] = T["hosting.navHosts"]; ViewData["CrumbParentUrl"] = Url.Page("/Admin/Hosting/Nodes/Index");
     var now = DateTime.UtcNow;
     var on = n?.IsOnline(now) ?? (h?.Online ?? false);
     // "Dieser Host": proxy and port settings only matter while the module provisions and routes sites.
     var showProxy = n is not null || Model.ModuleEnabled;
 }
-<partial name="_HostingTabs" model='"nodes"' />
-
 <div class="page-head">
-    <h1>@Hosts.Html(n)</h1>
-    <div class="list-toolbar">
+    <h1>
+        @Hosts.Html(n)
         @if (n?.Revoked == true) { <span class="badge badge-err">@T["nodes.revoked"]</span> }
         else if (n is not null && n.LastSeenAt is null) { <span class="badge badge-new">@T["nodes.neverSeen"]</span> }
         else if (n is null && !(h?.Online ?? false)) { <span class="badge badge-err">@T["settings.dockerUnreachable"]</span> }
         else { <span class="badge @(on ? "badge-on" : "badge-err")">@(on ? T["nodes.online"] : T["nodes.offline"])</span> }
-    </div>
+    </h1>
 </div>
 
 @* The one moment the token is visible (after creating or rotating) — it is stored as a hash only. *@
@@ -103,15 +103,15 @@
                                 @if (lvl != DiskSpace.Ok) { <span class="badge @(lvl == DiskSpace.Err ? "badge-err" : "badge-warn")">@T["hostdash.diskLow"]</span> }
                             </div>
                         }
-                        @if (n?.DisksAt is DateTime da) { <div class="help">@T["hostdash.diskMeasured", da.ToLocalTime().ToString("dd.MM.yyyy HH:mm")]</div> }
+                        @if (n?.DisksAt is DateTime da) { <div class="help">@T["hostdash.diskMeasured", da.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")]</div> }
                     </div>
                 </div>
             }
         }
         @if (n is not null)
         {
-            <div class="kv"><div class="kv-label">@T["nodes.lastSeen"]</div><div class="kv-value mono">@(n.LastSeenAt?.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss") ?? "—")</div></div>
-            <div class="kv"><div class="kv-label">@T["nodes.created"]</div><div class="kv-value mono">@n.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</div></div>
+            <div class="kv"><div class="kv-label">@T["nodes.lastSeen"]</div><div class="kv-value mono">@(n.LastSeenAt?.ToDisplayTime().ToString("dd.MM.yyyy HH:mm:ss") ?? "—")</div></div>
+            <div class="kv"><div class="kv-label">@T["nodes.created"]</div><div class="kv-value mono">@n.CreatedAt.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")</div></div>
         }
     </div>
     @if (n is not null)
@@ -431,7 +431,7 @@
                     <td><span class="badge @badge">@T["nodes.state." + j.State.ToString().ToLowerInvariant()]</span></td>
                     <td class="muted">@j.Message</td>
                     <td class="mono muted">@j.RequestedBy</td>
-                    <td class="mono muted">@j.CreatedAt.ToLocalTime().ToString("dd.MM. HH:mm:ss")</td>
+                    <td class="mono muted">@j.CreatedAt.ToDisplayTime().ToString("dd.MM. HH:mm:ss")</td>
                 </tr>
             }
         </tbody>

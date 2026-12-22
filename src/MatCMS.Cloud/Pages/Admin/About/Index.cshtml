@@ -28,7 +28,7 @@
         <div class="kv">
             <div class="kv-label">@T["dashboard.lastCheck"]</div>
             <div class="kv-value muted">
-                @(Model.InstanceChecked is null ? T["common.never"] : Model.InstanceChecked.Value.ToString("dd.MM.yyyy HH:mm") + " UTC")
+                @(Model.InstanceChecked is null ? T["common.never"] : Model.InstanceChecked.Value.ToDisplayTime().ToString("dd.MM.yyyy HH:mm"))
             </div>
         </div>
     </div>

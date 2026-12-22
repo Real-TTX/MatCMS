@@ -122,9 +122,16 @@ public class IndexModel : PageModel
             return RedirectToPage();
         }
 
-        var bytes = await _transfer.ExportAsync(options);
         var name = $"{await _backups.SiteSlugAsync()}_{DateTime.UtcNow:yyyy-MM-dd-HHmm}.zip";
-        return File(bytes, "application/zip", name);
+        try
+        {
+            return File(await _backups.ExportToTempFileAsync(options), "application/zip", name);   // the response closes (= deletes) it
+        }
+        catch (IOException ex)   // no room for it on the disk
+        {
+            TempData["FlashError"] = _t["backup.failed", ex.Message];
+            return RedirectToPage();
+        }
     }
 
     /// <summary>Returns a JSON summary of the uploaded backup file (contents preview before restore).</summary>
@@ -134,9 +141,8 @@ public class IndexModel : PageModel
             return new JsonResult(new { ok = false, error = _t["backup.errNoFile"] });
         try
         {
-            byte[] data;
-            using (var ms = new MemoryStream()) { await ImportFile.CopyToAsync(ms); data = ms.ToArray(); }
-            var info = _transfer.Inspect(data);
+            await using var data = ImportFile.OpenReadStream();
+            var info = await _transfer.InspectAsync(data);
             return new JsonResult(new { ok = true, info });
         }
         catch (Exception ex)
@@ -158,11 +164,9 @@ public class IndexModel : PageModel
             return RedirectToPage(new { tab = "restore" });
         }
 
-        byte[] data;
-        using (var ms = new MemoryStream()) { await ImportFile.CopyToAsync(ms); data = ms.ToArray(); }
-
         try
         {
+            await using var data = ImportFile.OpenReadStream();
             var summary = await _transfer.ImportAsync(data);
             TempData["Flash"] = _t["backup.restored", summary];
         }
@@ -221,16 +225,16 @@ public class IndexModel : PageModel
         return RedirectToPage(new { tab = "schedule" });
     }
 
-    public async Task<IActionResult> OnGetDownloadAsync(string name)
+    public IActionResult OnGetDownload(string name)
     {
-        var data = await _backups.ReadStoredAsync(name);
+        var data = _backups.OpenStored(name);
         if (data is null) return NotFound();
         return File(data, "application/zip", Path.GetFileName(name));
     }
 
     public async Task<IActionResult> OnPostRestoreStoredAsync(string name)
     {
-        var data = await _backups.ReadStoredAsync(name);
+        await using var data = _backups.OpenStored(name);
         if (data is null)
         {
             TempData["FlashError"] = _t["backup.errFileMissing"];

@@ -112,22 +112,134 @@ public class BackupManager
         var options = ToOptions(cfg);
         // User accounts only on explicit request (a move to another server) — never in the schedule's own backups.
         if (includeUsers) options.Users = true;
-        var bytes = await _transfer.ExportAsync(options);   // in memory first — the old files are still safe
         var stamp = DateTime.UtcNow.ToString("yyyy-MM-dd-HHmmss");
         var name = $"{await SiteSlugAsync()}_{prefix}_{stamp}.zip";
 
-        // Free space BEFORE writing. Otherwise, on a full disk, the write below throws and the cleanup
-        // that follows never runs — so no new backup AND nothing pruned, which is exactly the failure
-        // we want to avoid. Keep the newest (Retain-1) old backups; the new one restores the total to
-        // Retain. Retain=1 clears all old ones first, then writes the single newest.
-        PruneToKeep(Math.Max(0, cfg.Retain - 1));
-        await File.WriteAllBytesAsync(Path.Combine(BackupsDir, name), bytes);
+        // With room enough the old backups stay until the new one is complete: one that fails half-way costs nothing.
+        ClearLeftovers();
+        if (FreeBytes() < _transfer.EstimateFileBytes(options) + PlentyBytes)
+            await MakeRoomAsync(options, Math.Max(0, cfg.Retain - 1));
+
+        // Under a name of its own until it is complete: a half-written file must never look like a backup — in the list,
+        // to the retention, or to an upload to the cloud. Random too: two runs within one second (a double click) must not
+        // write into — or clear away — each other's file.
+        var path = Path.Combine(BackupsDir, name);
+        var part = path + "." + Guid.NewGuid().ToString("N")[..8] + PartSuffix;
+        try
+        {
+            await using (var file = NewPart(part))
+                await _transfer.ExportAsync(file, options);
+            lock (Finishing) File.Move(part, path, overwrite: true);   // same second = same name: the later one stays
+        }
+        catch
+        {
+            try { File.Delete(part); } catch { /* the next backup clears it away */ }
+            throw;
+        }
 
         Prune(cfg.Retain);   // normal-case trim / safety once the new file is on disk
 
         cfg.LastRunUtc = DateTime.UtcNow.ToString("o");
         await SaveConfigAsync(cfg);
         return name;
+    }
+
+    /// <summary>
+    /// The disk is (nearly) full: gives up the backups the retention would remove anyway BEFORE the new one is written —
+    /// otherwise the write fails, the cleanup after it never runs, and it stays that way every night. Keeps the newest
+    /// <paramref name="keep"/>; with a retention of 1 that is none.
+    /// <para>So the new one is first packed into nothing. That proves it works before an old one is given up for it, and says
+    /// how big it gets: when it would not even fit then, nothing is deleted at all. Twice the work, but only here.</para>
+    /// </summary>
+    private async Task MakeRoomAsync(ContentTransferService.BackupOptions options, int keep)
+    {
+        var size = new CountingStream();
+        await _transfer.ExportAsync(size, options);
+        var need = size.Total + ReserveBytes;
+        if (FreeBytes() >= need) return;
+        if (FreeBytes() + Beyond(keep).Sum(f => f.Length) < need)
+            throw new IOException($"Auf dem Server ist nicht genug Platz für ein neues Backup (nötig: rund {need / 1024 / 1024 + 1} MB). Die vorhandenen Backups bleiben erhalten.");
+        PruneToKeep(keep);
+    }
+
+    /// <summary>
+    /// A backup to be sent straight to the browser: written to a file that disappears when it is closed, positioned at its
+    /// start. The caller hands it to the response (which closes it) — also when the visitor breaks the download off.
+    /// <para>In the backups' folder rather than the system's temp folder, which is kept in MEMORY on some machines. Refused
+    /// when it would fill the disk: the site's database lives there too, and other sites' may.</para>
+    /// </summary>
+    public async Task<Stream> ExportToTempFileAsync(ContentTransferService.BackupOptions options)
+    {
+        ClearLeftovers();
+        if (FreeBytes() < _transfer.EstimateFileBytes(options) + ReserveBytes)
+            throw new IOException("Auf dem Server ist nicht genug Platz frei, um das Backup zusammenzustellen.");
+        var file = NewPart(Path.Combine(BackupsDir, "download-" + Guid.NewGuid().ToString("N") + PartSuffix), FileOptions.DeleteOnClose);
+        try
+        {
+            await _transfer.ExportAsync(file, options);
+            file.Position = 0;
+            return file;
+        }
+        catch
+        {
+            await file.DisposeAsync();
+            throw;
+        }
+    }
+
+    private static readonly Lock Finishing = new();
+
+    /// <summary>The ending of a backup that is still being written.</summary>
+    private const string PartSuffix = ".part";
+
+    /// <summary>With this much beyond the files themselves nobody has to look closer (the texts of the site come on top).</summary>
+    private const long PlentyBytes = 200L * 1024 * 1024;
+
+    /// <summary>What stays free in any case: the site goes on writing into its database while the backup is made.</summary>
+    private const long ReserveBytes = 10L * 1024 * 1024;
+
+    /// <summary>When this process first had to do with backups — an unfinished file older than that was left by a process that
+    /// was stopped while writing; nobody will finish it. (A few seconds of slack: a file system's clock is coarser.)</summary>
+    private static readonly DateTime StartedUtc = DateTime.UtcNow.AddSeconds(-5);
+
+    /// <summary>Removes unfinished files nobody writes any more. First of all in a run: such a file can be what fills the disk.</summary>
+    private void ClearLeftovers()
+    {
+        // Read here and not inside the loop: .NET sets a static field when it is first read, and that must be before this
+        // process begins its first file — or a run could take another one that is still going for a leftover.
+        var started = StartedUtc;
+        foreach (var old in new DirectoryInfo(BackupsDir).GetFiles("*" + PartSuffix))
+            if (old.LastWriteTimeUtc < started)
+                try { old.Delete(); } catch { /* the next backup tries again */ }
+    }
+
+    private static FileStream NewPart(string path, FileOptions extra = FileOptions.None) =>
+        new(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.Asynchronous | extra);
+
+    /// <summary>Free space where the backups lie; "plenty" when the system does not say. (Virtual for the tests.)</summary>
+    protected virtual long FreeBytes()
+    {
+        try { return new DriveInfo(Path.GetFullPath(BackupsDir)).AvailableFreeSpace; }
+        catch { return long.MaxValue; }
+    }
+
+    /// <summary>Takes everything, keeps only the count.</summary>
+    private sealed class CountingStream : Stream
+    {
+        public long Total { get; private set; }
+        public override void Write(byte[] buffer, int offset, int count) => Total += count;
+        public override void Write(ReadOnlySpan<byte> buffer) => Total += buffer.Length;
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken ct) { Total += count; return Task.CompletedTask; }
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct = default) { Total += buffer.Length; return default; }
+        public override void Flush() { }
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
     }
 
     /// <summary>Deletes the oldest scheduled backups beyond the retention count (always keeps ≥ 1).</summary>
@@ -137,12 +249,13 @@ public class BackupManager
     /// <see cref="Prune"/>, <paramref name="keep"/> may be 0 — used to clear room before a new write.</summary>
     private void PruneToKeep(int keep)
     {
-        if (keep < 0) keep = 0;
-        var files = new DirectoryInfo(BackupsDir).GetFiles("*.zip")
-            .OrderByDescending(f => f.LastWriteTimeUtc).ToList();
-        foreach (var f in files.Skip(keep))
+        foreach (var f in Beyond(keep))
             try { f.Delete(); } catch { /* ignore */ }
     }
+
+    /// <summary>The stored backups beyond the <paramref name="keep"/> newest.</summary>
+    private List<FileInfo> Beyond(int keep) => new DirectoryInfo(BackupsDir).GetFiles("*.zip")
+        .OrderByDescending(f => f.LastWriteTimeUtc).Skip(Math.Max(0, keep)).ToList();
 
     public record StoredBackup(string Name, long SizeBytes, DateTime ModifiedUtc);
 
@@ -161,10 +274,18 @@ public class BackupManager
         return File.Exists(path) ? path : null;
     }
 
-    public async Task<byte[]?> ReadStoredAsync(string name)
+    /// <summary>Opens a stored backup for reading (null = no such file). Deleting it meanwhile stays possible: the retention
+    /// may run while somebody downloads.</summary>
+    public Stream? OpenStored(string name)
     {
         var path = ResolvePath(name);
-        return path is null ? null : await File.ReadAllBytesAsync(path);
+        if (path is null) return null;
+        try
+        {
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 81920,
+                FileOptions.Asynchronous);
+        }
+        catch (FileNotFoundException) { return null; }
     }
 
     public bool DeleteStored(string name)

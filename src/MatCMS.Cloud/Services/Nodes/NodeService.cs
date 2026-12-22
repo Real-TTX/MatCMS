@@ -1,3 +1,4 @@
+using MatCMS.Shared.Web;
 using System.Security.Cryptography;
 using System.Text;
 using MatCMS.Cloud.Data;
@@ -399,7 +400,7 @@ public class NodeService
         if (fresh is null) return new(true, false, $"Node „{node.Name}“ ist nicht mehr eingetragen.", null, 0);
         if (fresh.Revoked) return new(true, false, $"Node „{node.Name}“ ist gesperrt.", null, 0);
         if (!(fresh.LastSeenAt is { } seen && DateTime.UtcNow - seen < Node.OfflineAfter))
-            return new(true, false, $"Node „{node.Name}“ ist nicht verbunden (zuletzt gesehen: {(fresh.LastSeenAt?.ToLocalTime().ToString("dd.MM. HH:mm") ?? "nie")}).", null, 0);
+            return new(true, false, $"Node „{node.Name}“ ist nicht verbunden (zuletzt gesehen: {(fresh.LastSeenAt?.ToDisplayTime().ToString("dd.MM. HH:mm") ?? "nie")}).", null, 0);
 
         var job = await EnqueueAsync(node, kind, payload, instanceId, ct);
         var done = _signal.JobTask(job.Id);

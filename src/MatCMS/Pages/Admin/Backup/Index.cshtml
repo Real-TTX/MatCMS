@@ -70,11 +70,11 @@
     if (!cfg.Enabled) { nextDue = "–"; }
     else if (string.IsNullOrWhiteSpace(cfg.LastRunUtc)) { nextDue = T["backup.schedDueNow"]; }
     else if (DateTime.TryParse(cfg.LastRunUtc, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var lr))
-    { var due = lr.AddHours(Math.Max(1, cfg.IntervalHours)); nextDue = due <= DateTime.UtcNow ? T["backup.schedDueNow"] : due.ToLocalTime().ToString("g"); }
+    { var due = lr.AddHours(Math.Max(1, cfg.IntervalHours)); nextDue = due <= DateTime.UtcNow ? T["backup.schedDueNow"] : due.ToDisplayTime().ToString("dd.MM.yyyy HH:mm"); }
     else { nextDue = T["backup.schedDueNow"]; }
 
     string lastRun = string.IsNullOrWhiteSpace(cfg.LastRunUtc) ? T["backup.schedNever"]
-        : (DateTime.TryParse(cfg.LastRunUtc, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var l) ? l.ToLocalTime().ToString("g") : cfg.LastRunUtc);
+        : (DateTime.TryParse(cfg.LastRunUtc, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var l) ? l.ToDisplayTime().ToString("dd.MM.yyyy HH:mm") : cfg.LastRunUtc);
 }
 <div class="page-head">
     <h1>@T["backup.heading"]</h1>
@@ -221,7 +221,7 @@
                         <tr>
                             <td class="mono">@b.Name</td>
                             <td>@Fmt(b.SizeBytes)</td>
-                            <td>@b.ModifiedUtc.ToLocalTime().ToString("g")</td>
+                            <td>@b.ModifiedUtc.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")</td>
                             <td>
                               <div class="actions">
                                 <a class="btn btn-sm btn-ghost" asp-page-handler="Download" asp-route-name="@b.Name">↓</a>

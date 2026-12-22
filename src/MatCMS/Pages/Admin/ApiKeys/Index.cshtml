@@ -37,7 +37,7 @@
         @foreach (var k in Model.Items)
         {
             <tr>
-                <td><strong>@k.Name</strong>@if (k.CloudKeyId is not null) { <span class="badge" title="@T["apikeys.cloudKeyHelp"]">@T["apikeys.cloudKey"]</span> }<div class="muted" style="font-size:12px;">@T["apikeys.created", k.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy")]</div></td>
+                <td><strong>@k.Name</strong>@if (k.CloudKeyId is not null) { <span class="badge" title="@T["apikeys.cloudKeyHelp"]">@T["apikeys.cloudKey"]</span> }<div class="muted" style="font-size:12px;">@T["apikeys.created", k.CreatedAt.ToDisplayTime().ToString("dd.MM.yyyy")]</div></td>
                 <td class="mono">@(k.Prefix)…</td>
                 <td>
                     @foreach (var r in k.Rights.Split(',', StringSplitOptions.RemoveEmptyEntries))
@@ -45,7 +45,7 @@
                         <span class="badge">@r</span>
                     }
                 </td>
-                <td class="muted">@(k.LastUsedAt is { } u ? u.ToLocalTime().ToString("dd.MM.yyyy HH:mm") + " · " + k.Uses.ToString("N0") + "×" : "—")</td>
+                <td class="muted">@(k.LastUsedAt is { } u ? u.ToDisplayTime().ToString("dd.MM.yyyy HH:mm") + " · " + k.Uses.ToString("N0") + "×" : "—")</td>
                 <td>
                     @if (k.RevokedAt is not null)
                     {
@@ -60,7 +60,7 @@
                         <span class="badge badge-on">@T["apikeys.active"]</span>
                         @if (k.ExpiresAt is { } until)
                         {
-                            <div class="muted" style="font-size:12px;">@T["apikeys.until", until.ToLocalTime().ToString("dd.MM.yyyy")]</div>
+                            <div class="muted" style="font-size:12px;">@T["apikeys.until", until.ToDisplayTime().ToString("dd.MM.yyyy")]</div>
                         }
                     }
                 </td>

@@ -14,7 +14,7 @@
                 @foreach (var e in Model.RecentErrors)
                 {
                     <tr>
-                        <td class="muted mono">@e.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
+                        <td class="muted mono">@e.CreatedAt.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")</td>
                         <td>@if (e.StatusCode is int sc) { <span class="badge badge-err mono">@sc</span> }</td>
                         <td><span class="mono muted">@e.Path</span> @e.Message</td>
                     </tr>

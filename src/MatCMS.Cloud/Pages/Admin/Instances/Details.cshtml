@@ -73,7 +73,7 @@
             <h2>@T["instances.backupRequest"]</h2>
             <div class="kv">
                 <div class="kv-label">@T["instances.backupRequestedAt"]</div>
-                <div class="kv-value">@(Model.Item.BackupRequestedAt?.ToLocalTime().ToString("dd.MM.yyyy HH:mm"))</div>
+                <div class="kv-value">@(Model.Item.BackupRequestedAt?.ToDisplayTime().ToString("dd.MM.yyyy HH:mm"))</div>
             </div>
             <div class="kv">
                 <div class="kv-label">@T["instances.backupRequestState"]</div>
@@ -196,7 +196,7 @@
         </div>
         <div class="kv">
             <div class="kv-label">@T["instances.lastHeartbeat"]</div>
-            <div class="kv-value muted">@(Model.Item.LastHeartbeatUtc?.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss") ?? "—")</div>
+            <div class="kv-value muted">@(Model.Item.LastHeartbeatUtc?.ToDisplayTime().ToString("dd.MM.yyyy HH:mm:ss") ?? "—")</div>
         </div>
         <div class="kv">
             <div class="kv-label">@T["instances.host"]</div>
@@ -256,7 +256,7 @@
                     <span class="badge @(running ? "badge-on" : "badge-err")">@c.State</span>
                     @if (!string.IsNullOrEmpty(c.Health)) { <span class="badge badge-off">@T["hosting.health"]: @c.Health</span> }
                 </div></div>
-                <div class="kv"><div class="kv-label">@T["hosting.startedAt"]</div><div class="kv-value muted">@(c.StartedAt?.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss") ?? "—")</div></div>
+                <div class="kv"><div class="kv-label">@T["hosting.startedAt"]</div><div class="kv-value muted">@(c.StartedAt?.ToDisplayTime().ToString("dd.MM.yyyy HH:mm:ss") ?? "—")</div></div>
                 <div class="kv"><div class="kv-label">@T["hosting.restarts"]</div><div class="kv-value muted">@c.RestartCount</div></div>
                 <div class="kv"><div class="kv-label">@T["hosting.image"]</div><div class="kv-value muted mono">@c.Image</div></div>
                 <div class="kv"><div class="kv-label">@T["hosting.port"]</div><div class="kv-value muted mono">@(c.PublishedPort?.ToString() ?? "—")</div></div>
@@ -333,7 +333,7 @@
                     <span class="badge @(Model.Item.ProxyVia == "edge" ? "badge-on" : "badge-off")">@(Model.Item.ProxyVia == "edge" ? T["domains.viaEdge"] : T["domains.viaHost"])</span>
                     <span class="badge badge-off">@Model.Item.ProxyProvider</span>
                 </div></div>
-                <div class="kv"><div class="kv-label">@T["hosting.publishedAt"]</div><div class="kv-value muted">@(Model.Item.ProxyPublishedAt?.ToLocalTime().ToString("dd.MM.yyyy HH:mm") ?? "—")</div></div>
+                <div class="kv"><div class="kv-label">@T["hosting.publishedAt"]</div><div class="kv-value muted">@(Model.Item.ProxyPublishedAt?.ToDisplayTime().ToString("dd.MM.yyyy HH:mm") ?? "—")</div></div>
             }
             else
             {
@@ -432,7 +432,7 @@
                     <div class="kv-label">@T["migrate.last"]</div>
                     <div class="kv-value">
                         <span class="badge @badge">@T["migrate.state." + last.State]</span>
-                        <span class="muted">@last.FromName → @last.ToName · @last.StartedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</span>
+                        <span class="muted">@last.FromName → @last.ToName · @last.StartedAt.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")</span>
                     </div>
                 </div>
                 <pre class="mono" style="white-space:pre-wrap;font-size:12px;max-height:260px;overflow:auto;" @(last.Running ? "data-migration-running" : "")>@last.Log</pre>
@@ -593,7 +593,7 @@
         </div>
         <div class="kv">
             <div class="kv-label">@T["instances.lastSync"]</div>
-            <div class="kv-value muted">@(Model.Item.LastSyncUtc?.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss") ?? "—")</div>
+            <div class="kv-value muted">@(Model.Item.LastSyncUtc?.ToDisplayTime().ToString("dd.MM.yyyy HH:mm:ss") ?? "—")</div>
         </div>
         @if (Model.IsAdmin && Model.Item.Profile is not null && Model.Item.Status == InstanceStatus.Approved)
         {
@@ -687,7 +687,7 @@
                     {
                         var active = k.RevokedAt is null && (k.ExpiresAt is null || k.ExpiresAt > DateTime.UtcNow);
                         <tr>
-                            <td><strong>@k.Name</strong><div class="muted" style="font-size:12px;"><code>@k.Prefix…</code> · @k.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy") · @k.CreatedBy</div></td>
+                            <td><strong>@k.Name</strong><div class="muted" style="font-size:12px;"><code>@k.Prefix…</code> · @k.CreatedAt.ToDisplayTime().ToString("dd.MM.yyyy") · @k.CreatedBy</div></td>
                             <td>@foreach (var right in k.Rights.Split(',', StringSplitOptions.RemoveEmptyEntries)) { <span class="badge">@right</span> }</td>
                             <td>
                                 @if (k.RevokedAt is not null) { <span class="badge badge-err">@T["instances.siteKeys.revoked"]</span> }
@@ -789,7 +789,7 @@
                         @foreach (var run in Model.Runs)
                         {
                             <tr data-search="@(run.Revision + " " + run.Error)">
-                                <td class="muted mono">@run.RanAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss")</td>
+                                <td class="muted mono">@run.RanAt.ToDisplayTime().ToString("dd.MM.yyyy HH:mm:ss")</td>
                                 <td class="mono">@run.Revision</td>
                                 <td>
                                     @if (run.Total == 0)
@@ -917,7 +917,7 @@
                         <tr data-search="@(m.Subject + " " + m.Recipients)">
                             <td><a asp-page="Mail" asp-route-id="@Model.Item.Id" asp-route-mailId="@m.Id">@m.Subject</a></td>
                             <td class="muted">@m.Recipients.Replace("\n", ", ")</td>
-                            <td class="muted">@m.QueuedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
+                            <td class="muted">@m.QueuedAt.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")</td>
                             <td>
                                 @switch (m.Status)
                                 {
@@ -1045,7 +1045,7 @@
                                 <a asp-page="/Admin/Backups/Index" asp-page-handler="Download" asp-route-id="@b.Id"><strong>@b.FileName</strong></a>
                                 <div class="muted mono">@b.Origin</div>
                             </td>
-                            <td class="muted">@b.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
+                            <td class="muted">@b.CreatedAt.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")</td>
                             <td class="muted">@MatCMS.Cloud.Pages.Admin.Backups.IndexModel.Size(b.SizeBytes)</td>
                             <td>
                                 @if (b.RestorePending)
@@ -1058,7 +1058,7 @@
                                 }
                                 else if (b.RestoreDoneAt is DateTime done)
                                 {
-                                    <span class="badge badge-on" title="@done.ToLocalTime().ToString("dd.MM.yyyy HH:mm")">@T["backups.restored"]</span>
+                                    <span class="badge badge-on" title="@done.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")">@T["backups.restored"]</span>
                                 }
                                 else
                                 {
@@ -1144,7 +1144,7 @@
                     @foreach (var e in Model.Events)
                     {
                         <tr data-search="@e.Message">
-                            <td class="muted mono">@e.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
+                            <td class="muted mono">@e.CreatedAt.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")</td>
                             <td>@e.Message</td>
                         </tr>
                     }

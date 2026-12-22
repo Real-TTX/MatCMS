@@ -71,7 +71,7 @@
                                 <span class="badge badge-err" title="@r.Error">@T["hosting.proxyError"]</span>
                             }
                         </td>
-                        <td class="mono muted">@(r.PublishedAt?.ToLocalTime().ToString("dd.MM.yyyy HH:mm") ?? "—")</td>
+                        <td class="mono muted">@(r.PublishedAt?.ToDisplayTime().ToString("dd.MM.yyyy HH:mm") ?? "—")</td>
                     </tr>
                 }
             }

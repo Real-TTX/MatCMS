@@ -30,7 +30,7 @@
             @foreach (var r in Model.Runs)
             {
                 <tr data-tags="@SyncHistoryService.Outcome(r)" data-search="@(r.Instance?.Name + " " + r.Error)">
-                    <td class="muted mono nowrap">@r.RanAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
+                    <td class="muted mono nowrap">@r.RanAt.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")</td>
                     <td><a asp-page="/Admin/Instances/Details" asp-route-id="@r.InstanceId" asp-route-tab="config">@(r.Instance?.Name ?? "—")</a></td>
                     <td class="mono muted">@r.Revision</td>
                     <td>

@@ -170,7 +170,7 @@
                         {
                             if (!string.IsNullOrEmpty(crumbParent) && crumbParent != title)
                             {
-                                <li class="mat-hide-sm"><a href="@(crumbUrl ?? "/admin")">@crumbParent</a></li>
+                                <li><a href="@(crumbUrl ?? "/admin")">@crumbParent</a></li>
                             }
                             <li aria-current="page">@title</li>
                         }

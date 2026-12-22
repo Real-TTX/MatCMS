@@ -143,7 +143,7 @@
                         <td>@(Model.Items.FirstOrDefault(i => i.Key == j.Owner)?.Name ?? j.Owner)</td>
                         <td>@j.Name</td>
                         <td>@j.Schedule</td>
-                        <td class="muted nowrap">@(j.LastRunUtc is { } lr ? lr.ToLocalTime().ToString("dd.MM. HH:mm") : "—")</td>
+                        <td class="muted nowrap">@(j.LastRunUtc is { } lr ? lr.ToDisplayTime().ToString("dd.MM. HH:mm") : "—")</td>
                         <td>
                             @if (j.Running) { <span class="badge badge-new">@T["plugins.jobs.running"]</span> }
                             else if (j.LastError is not null) { <span class="badge badge-err" title="@j.LastError">@T["plugins.jobs.failed"]</span> }

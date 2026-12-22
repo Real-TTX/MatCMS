@@ -58,7 +58,7 @@
             @foreach (var e in Model.Rows)
             {
                 <tr data-search="@(e.Message + " " + e.Path + " " + e.Level + " " + e.SourceLabel)">
-                    <td class="muted mono">@e.Time.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss")</td>
+                    <td class="muted mono">@e.Time.ToDisplayTime().ToString("dd.MM.yyyy HH:mm:ss")</td>
                     <td><span class="badge @LvlBadge(e.Level)">@e.Level</span></td>
                     @if (Model.IsAll) { <td><span class="badge badge-off">@(e.SourceLabel ?? T["logs.sourceCloud"])</span></td> }
                     <td>

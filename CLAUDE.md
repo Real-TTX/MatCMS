@@ -965,13 +965,14 @@ What a page looks like, in both apps:
 - **A visible head**: one `<h1>` per page in a `.page-head` above tabs and toolbar (the breadcrumb no longer replaces it); a sub-page of Hosting gets it from
   `_HostingTabs`. A plugin's page gets its title from `Admin/P/Index` (`Title()`: above the plugin's tabs, or into a head that only carries actions; a plugin
   with an h1 of its own keeps that one). An introduction is one sentence, `.page-lead`.
-- **The breadcrumb's parent** comes from the page's folder (`crumbParent`/`crumbUrl` in both `_AdminLayout`s); a page whose parent is something else sets
+- **The breadcrumb's parent** (also the way back on a phone, so it is never hidden there) comes from the page's folder (`crumbParent`/`crumbUrl` in both `_AdminLayout`s); a page whose parent is something else sets
   `ViewData["CrumbParent"]`/`["CrumbParentUrl"]` (a profile's sub-pages name the profile).
 - **A redirect's message** is `FlashMessage.Render(TempData["Flash"], TempData["FlashError"])` (MatCMS.Shared.Web): a short "done" is a toast, a long report and
   every error an alert at the top. Never a success alert of one's own.
 - **Lists**: search and filters in the toolbar above, "Anlegen"/"Hinzufügen" in `.list-actions` BELOW, the record's title is the link that opens it
   (`a.row-title`), delete last in the row. The members list is one partial (`Members/_List`) for its own page and the tab of Benutzer.
-- **Times** are the reader's: `ToLocalTime()` with `dd.MM.yyyy HH:mm`, never a bare UTC value or "UTC" behind it.
+- **Times** go through `ToDisplayTime()` (`MatCMS.Shared.Web/DisplayTime.cs`: German time, or the container's `TZ`) with `dd.MM.yyyy HH:mm` — never `ToLocalTime()`: the images have
+  no time zone, so it shows UTC there while it looks right on a PC. Never `ToString("g")` either (invariant globalization writes it the American way).
 - **A checkbox is a handler parameter** (`name="behindHttpsProxy" value="true"`), named like the parameter and not like the setting key: under the key nothing
   bound it, and every save of Einstellungen → Allgemein switched "Hinter einem HTTPS-Proxy" off. Test: `BackOfficePagesTests`.
 - Two-line options (name over slug) of a picker: a hover rule that sets `color` on everything hides the muted second line; style the row's background only.

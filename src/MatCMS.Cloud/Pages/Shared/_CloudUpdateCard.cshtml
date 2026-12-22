@@ -45,7 +45,7 @@
     {
         <div class="kv" style="margin-top:12px;"><div class="kv-label">@T["cloudupdate.lastRun"]</div><div class="kv-value">
             <span class="badge @RunBadge(run.State)">@T["cloudupdate.state." + run.State]</span>
-            <span class="muted">@((run.FinishedAt ?? run.StartedAt)?.ToLocalTime().ToString("dd.MM.yyyy HH:mm"))</span>
+            <span class="muted">@((run.FinishedAt ?? run.StartedAt)?.ToDisplayTime().ToString("dd.MM.yyyy HH:mm"))</span>
             @if (!string.IsNullOrEmpty(run.Message)) { <div>@run.Message</div> }
         </div></div>
         @if (run.Log.Count > 0)

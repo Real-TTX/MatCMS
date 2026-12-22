@@ -72,7 +72,7 @@
                             @T["apikeys.reachN", k.Instances.Count]
                         }
                     </td>
-                    <td class="muted mono">@(k.LastUsedAt?.ToLocalTime().ToString("dd.MM.yyyy HH:mm") ?? T["apikeys.never"])</td>
+                    <td class="muted mono">@(k.LastUsedAt?.ToDisplayTime().ToString("dd.MM.yyyy HH:mm") ?? T["apikeys.never"])</td>
                     <td>
                         @if (k.Revoked)
                         {

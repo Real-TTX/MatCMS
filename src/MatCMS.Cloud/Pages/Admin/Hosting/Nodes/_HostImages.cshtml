@@ -58,7 +58,7 @@ else
                             else { <span class="muted">@T["common.unknown"]</span> }
                         </td>
                         <td class="mono">@HostFmt.Bytes(i.Size)</td>
-                        <td class="mono muted">@i.Created.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
+                        <td class="mono muted">@i.Created.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")</td>
                         <td>@if (i.InUse > 0) { <span class="badge badge-on">@T["docker.containers", i.InUse]</span> } else { <span class="muted">—</span> }</td>
                     </tr>
                 }

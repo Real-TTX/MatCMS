@@ -36,7 +36,7 @@
         <div class="kv-label">@T["dashboard.backup"]</div>
         <div class="kv-value">
             <a asp-page="/Admin/Backup/Index">
-                @(Model.LastBackup is { } lb ? T["dashboard.lastBackup", lb.ToLocalTime().ToString("dd.MM.yyyy HH:mm"), Model.BackupCount] : T["dashboard.noBackup"])
+                @(Model.LastBackup is { } lb ? T["dashboard.lastBackup", lb.ToDisplayTime().ToString("dd.MM.yyyy HH:mm"), Model.BackupCount] : T["dashboard.noBackup"])
             </a>
             <span class="badge @(Model.BackupScheduled ? "badge-on" : "badge-off")">@(Model.BackupScheduled ? T["dashboard.scheduled"] : T["dashboard.notScheduled"])</span>
         </div>
@@ -56,7 +56,7 @@
             {
                 <span class="badge badge-on">@T["dashboard.cloudConnected"]</span>
                 <span class="badge @(Model.CloudOutOfSync ? "badge-new" : "badge-on")">@(Model.CloudOutOfSync ? T["dashboard.cloudOutOfSync"] : T["dashboard.cloudSynced"])</span>
-                @if (Model.CloudLastSync is { } ls) { <span class="muted">@ls.ToLocalTime().ToString("dd.MM. HH:mm")</span> }
+                @if (Model.CloudLastSync is { } ls) { <span class="muted">@ls.ToDisplayTime().ToString("dd.MM. HH:mm")</span> }
             }
             else
             {

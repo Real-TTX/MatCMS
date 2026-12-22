@@ -9,16 +9,17 @@
         <h1>@T["spool.title"]</h1>
     </div>
 
+    @* The tiles count the whole spool (OnGetAsync), so they open it without the site filter. *@
     <div class="stat-grid">
-        <a class="stat" asp-page="Index" asp-route-instance="@Model.FilteredInstance" asp-route-status="queued">
+        <a class="stat" asp-page="Index" asp-route-status="queued">
             <div class="n">@Model.QueuedCount</div>
             <div class="l">@T["spool.queued"]</div>
         </a>
-        <a class="stat @(Model.FailedCount > 0 ? "is-err" : "")" asp-page="Index" asp-route-instance="@Model.FilteredInstance" asp-route-status="failed">
+        <a class="stat @(Model.FailedCount > 0 ? "is-err" : "")" asp-page="Index" asp-route-status="failed">
             <div class="n">@Model.FailedCount</div>
             <div class="l">@T["spool.failed"]</div>
         </a>
-        <a class="stat" asp-page="Index" asp-route-instance="@Model.FilteredInstance" asp-route-status="sent">
+        <a class="stat" asp-page="Index" asp-route-status="sent">
             <div class="n">@Model.SentCount</div>
             <div class="l">@T["spool.sent"]</div>
         </a>
@@ -73,7 +74,7 @@
                         <td><a asp-page="/Admin/Instances/Mail" asp-route-id="@m.InstanceId" asp-route-mailId="@m.Id">@m.Subject</a></td>
                         <td><a asp-page="/Admin/Instances/Details" asp-route-id="@m.InstanceId">@Model.InstanceName(m.InstanceId)</a></td>
                         <td class="muted">@m.Recipients.Replace("\n", ", ")</td>
-                        <td class="muted">@m.QueuedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
+                        <td class="muted">@m.QueuedAt.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")</td>
                         <td>
                             @switch (m.Status)
                             {

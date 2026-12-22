@@ -118,8 +118,8 @@
                 {
                     <div class="kv"><div class="kv-label">@T["settings.chatgptPlan"]</div><div class="kv-value">@cg.Plan</div></div>
                 }
-                <div class="kv"><div class="kv-label">@T["settings.chatgptSince"]</div><div class="kv-value">@cg.ConnectedAt?.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</div></div>
-                <div class="kv"><div class="kv-label">@T["settings.chatgptTokenUntil"]</div><div class="kv-value">@cg.AccessExpiresAt?.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</div></div>
+                <div class="kv"><div class="kv-label">@T["settings.chatgptSince"]</div><div class="kv-value">@cg.ConnectedAt?.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")</div></div>
+                <div class="kv"><div class="kv-label">@T["settings.chatgptTokenUntil"]</div><div class="kv-value">@cg.AccessExpiresAt?.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")</div></div>
                 <form method="post" asp-page-handler="ChatGptLogout" asp-route-id="@p.Id" data-confirm="@T["settings.chatgptLogoutConfirm"]">
                     <button type="submit" class="btn btn-ghost btn-danger">@T["settings.chatgptLogout"]</button>
                 </form>

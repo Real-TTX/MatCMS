@@ -185,7 +185,7 @@
                         @* a plugin's sub-page names its section between site and page ("KI-Bot / Auftritt", not just "Auftritt") *@
                         @if (!string.IsNullOrEmpty(crumbParent) && crumbParent != title)
                         {
-                            <li class="mat-hide-sm"><a href="@(crumbUrl ?? "/admin")">@crumbParent</a></li>
+                            <li><a href="@(crumbUrl ?? "/admin")">@crumbParent</a></li>
                         }
                         <li aria-current="page">@title</li>
                     </ol>
@@ -258,7 +258,7 @@
                 <input type="hidden" name="returnUrl" value="@returnUrl" />
                 <div class="mat-dialog__head"><h2 class="mat-dialog__title" id="maint-seen-title"><i class="ti ti-barrier-block" aria-hidden="true"></i> @T["maint.ack.title"]</h2></div>
                 <div class="mat-dialog__body">
-                    <p>@(maintChange.By is null ? T["maint.ack.introOutside"] : T["maint.ack.intro", maintChange.By, maintChange.AtUtc!.Value.ToLocalTime().ToString("dd.MM.yyyy HH:mm")])</p>
+                    <p>@(maintChange.By is null ? T["maint.ack.introOutside"] : T["maint.ack.intro", maintChange.By, maintChange.AtUtc!.Value.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")])</p>
                     @if (maintChange.Changes.Count > 0)
                     {
                         <ul class="maint-seen__list">

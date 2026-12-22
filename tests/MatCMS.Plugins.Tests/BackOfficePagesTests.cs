@@ -122,4 +122,13 @@ public class BackOfficePagesTests : IDisposable
         Assert.StartsWith("<div class=\"alert alert-error\" role=\"alert\"", Html(FlashMessage.Render(null, "Fehler")));
         Assert.Equal("", Html(FlashMessage.Render(null, " ")));
     }
+
+    /// <summary>The image has no time zone, so the back office converts itself; a value read from SQLite has no kind and is UTC.</summary>
+    [Fact]
+    public void A_stored_time_is_shown_in_German_time_wherever_the_server_runs()
+    {
+        Assert.Equal(new DateTime(2026, 12, 22, 21, 31, 0), new DateTime(2026, 12, 22, 20, 31, 0).ToDisplayTime());
+        Assert.Equal(new DateTime(2026, 7, 1, 1, 30, 0), new DateTime(2026, 6, 30, 23, 30, 0, DateTimeKind.Utc).ToDisplayTime());
+        Assert.Equal(TimeSpan.FromHours(1), new DateTimeOffset(2026, 12, 22, 20, 31, 0, TimeSpan.Zero).ToDisplayTime().Offset);
+    }
 }

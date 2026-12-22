@@ -64,7 +64,7 @@
             }
             <div class="kv">
                 <div class="kv-label">@T["settings.cloudLastBeat"]</div>
-                <div class="kv-value">@(Model.CloudState.LastAttemptUtc?.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss") ?? "—")</div>
+                <div class="kv-value">@(Model.CloudState.LastAttemptUtc?.ToDisplayTime().ToString("dd.MM.yyyy HH:mm:ss") ?? "—")</div>
             </div>
             <div class="kv">
                 <div class="kv-label">@T["settings.cloudLatest"]</div>

@@ -42,7 +42,7 @@
             @foreach (var e in Model.Entries)
             {
                 <tr data-search="@(e.Message + " " + e.Path + " " + e.Level)">
-                    <td class="muted mono">@e.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss")</td>
+                    <td class="muted mono">@e.CreatedAt.ToDisplayTime().ToString("dd.MM.yyyy HH:mm:ss")</td>
                     <td><span class="badge @LvlBadge(e.Level)">@e.Level</span></td>
                     <td>
                         <div>

@@ -25,7 +25,7 @@
     }
     <div class="kv">
         <div class="kv-label">@T["spool.queuedAt"]</div>
-        <div class="kv-value">@Model.Item.QueuedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss")</div>
+        <div class="kv-value">@Model.Item.QueuedAt.ToDisplayTime().ToString("dd.MM.yyyy HH:mm:ss")</div>
     </div>
     <div class="kv">
         <div class="kv-label">@T["common.status"]</div>
@@ -36,7 +36,7 @@
                     <span class="badge badge-on">@T["spool.sent"]</span>
                     @if (Model.Item.SentAt is DateTime sent)
                     {
-                        <span class="muted">@sent.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss")</span>
+                        <span class="muted">@sent.ToDisplayTime().ToString("dd.MM.yyyy HH:mm:ss")</span>
                     }
                     break;
                 case SpoolStatus.Failed:

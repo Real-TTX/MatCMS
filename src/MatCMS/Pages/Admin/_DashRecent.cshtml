@@ -14,7 +14,7 @@
                 <tr class="@(n >= IndexModel.CardRows ? "dash-extra" : null)" hidden="@(n >= IndexModel.CardRows)">
                     <td style="width:34px;"><i class="ti @(e.Kind == "page" ? "ti-file-text" : e.Kind.StartsWith("ti-") ? e.Kind : "ti-news")" aria-hidden="true"></i></td>
                     <td><a href="@e.Url">@e.Title</a> @if (!e.Published) { <span class="badge badge-off">@T["dashboard.draft"]</span> }</td>
-                    <td class="muted mono nowrap">@e.UpdatedAt.ToLocalTime().ToString("dd.MM. HH:mm")</td>
+                    <td class="muted mono nowrap">@e.UpdatedAt.ToDisplayTime().ToString("dd.MM. HH:mm")</td>
                 </tr>
             }
         </tbody>

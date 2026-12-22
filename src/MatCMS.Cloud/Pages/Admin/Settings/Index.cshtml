@@ -327,7 +327,7 @@
                     <tr>
                         <td>
                             <span class="mono">@b.Id</span>
-                            <div class="muted">@b.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm") · @((b.Size / 1024.0).ToString("0")) KB</div>
+                            <div class="muted">@b.CreatedAt.ToDisplayTime().ToString("dd.MM.yyyy HH:mm") · @((b.Size / 1024.0).ToString("0")) KB</div>
                             @if (b.Note is { } note) { <div class="muted">@note</div> }
                         </td>
                         <td>@b.Source <div class="muted mono">@b.Version</div></td>

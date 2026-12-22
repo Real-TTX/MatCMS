@@ -1,3 +1,4 @@
+using MatCMS.Shared.Web;
 using MatCMS.Data;
 using MatCMS.Plugin;
 using Microsoft.EntityFrameworkCore;
@@ -43,7 +44,7 @@ public sealed class AttentionService
         string Page(string page, object? values = null) => _links.GetPathByPage(page, values: values) ?? page;
         string Settings(string tab) => Page("/Admin/Settings/Index", new { tab });
         string D(string key, params object[] args) => args.Length == 0 ? _t["attention.detail." + key] : _t["attention.detail." + key, args];
-        static string Local(DateTime utc) => utc.ToLocalTime().ToString("dd.MM.yyyy HH:mm");
+        static string Local(DateTime utc) => utc.ToDisplayTime().ToString("dd.MM.yyyy HH:mm");
 
         var a = new List<Item>();
         // Worded through the localizer like every other string — the admin runs in German or English.

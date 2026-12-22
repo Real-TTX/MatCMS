@@ -105,7 +105,7 @@
                 <div class="kv-label">@T["dashboard.latestRelease"]</div>
                 <div class="kv-value">
                     <span class="mono">@(Model.LatestVersion ?? T["common.unknown"])</span>
-                    <span class="muted">· @T["dashboard.lastCheck"] @(Model.LastReleaseCheck is null ? T["common.never"] : Model.LastReleaseCheck.Value.ToLocalTime().ToString("dd.MM. HH:mm"))</span>
+                    <span class="muted">· @T["dashboard.lastCheck"] @(Model.LastReleaseCheck is null ? T["common.never"] : Model.LastReleaseCheck.Value.ToDisplayTime().ToString("dd.MM. HH:mm"))</span>
                 </div>
             </div>
             <div class="kv">
@@ -158,7 +158,7 @@
                 @foreach (var r in Model.RecentSyncs)
                 {
                     <tr>
-                        <td class="muted mono nowrap">@r.RanAt.ToLocalTime().ToString("dd.MM. HH:mm")</td>
+                        <td class="muted mono nowrap">@r.RanAt.ToDisplayTime().ToString("dd.MM. HH:mm")</td>
                         <td><a asp-page="/Admin/Instances/Details" asp-route-id="@r.InstanceId" asp-route-tab="config">@(r.Instance?.Name ?? "—")</a></td>
                         <td>
                             @if (!string.IsNullOrEmpty(r.Error)) { <span class="badge badge-err" title="@r.Error">@T["common.error"]</span> }
@@ -229,7 +229,7 @@
                 @foreach (var e in Model.RecentEvents)
                 {
                     <tr data-search="@((e.Instance?.Name ?? "") + " " + e.Message)">
-                        <td class="muted mono">@e.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
+                        <td class="muted mono">@e.CreatedAt.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")</td>
                         <td>@(e.Instance?.Name ?? "—")</td>
                         <td>@e.Message</td>
                     </tr>

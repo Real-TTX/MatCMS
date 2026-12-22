@@ -19,7 +19,7 @@
     return;
 }
 
-<p class="muted">@T["cleanup.analyzedAt"] @Model.AnalyzedAt?.ToLocalTime().ToString("dd.MM.yyyy HH:mm")
+<p class="muted">@T["cleanup.analyzedAt"] @Model.AnalyzedAt?.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")
     @if (Model.ApplyPending) { <span class="badge badge-new">@T["cleanup.applyPending"]</span> }</p>
 
 @if (Model.Confirming)

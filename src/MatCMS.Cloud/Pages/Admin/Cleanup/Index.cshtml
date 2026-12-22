@@ -31,7 +31,7 @@
                 <td>
                     @switch (r.State)
                     {
-                        case "done": <span class="muted mono" title="@r.AnalyzedAt?.ToLocalTime()">@r.AnalyzedAt?.ToLocalTime().ToString("dd.MM. HH:mm")</span>; break;
+                        case "done": <span class="muted mono" title="@r.AnalyzedAt?.ToDisplayTime().ToString("dd.MM.yyyy HH:mm")">@r.AnalyzedAt?.ToDisplayTime().ToString("dd.MM. HH:mm")</span>; break;
                         case "pending": <span class="badge badge-new">@T["cleanup.stPending"]</span>; break;
                         case "failed": <span class="badge badge-err" title="@r.Detail">@T["cleanup.stFailed"]</span>; break;
                         default: <span class="muted">@T["cleanup.stNone"]</span>; break;

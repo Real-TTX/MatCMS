@@ -2,6 +2,7 @@
 @model MatCMS.Cloud.Pages.Admin.Hosting.Nodes.CreateModel
 @{
     ViewData["Title"] = T["nodes.add"];
+    ViewData["CrumbParent"] = T["hosting.navHosts"]; ViewData["CrumbParentUrl"] = Url.Page("Index");
 }
 <div class="page-head">
     <h1>@T["nodes.add"]</h1>

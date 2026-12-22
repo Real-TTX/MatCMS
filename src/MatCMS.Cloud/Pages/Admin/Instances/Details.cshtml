@@ -196,7 +196,7 @@
         </div>
         <div class="kv">
             <div class="kv-label">@T["instances.lastHeartbeat"]</div>
-            <div class="kv-value muted">@(Model.Item.LastHeartbeatUtc?.ToString("dd.MM.yyyy HH:mm:ss") ?? "—") UTC</div>
+            <div class="kv-value muted">@(Model.Item.LastHeartbeatUtc?.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss") ?? "—")</div>
         </div>
         <div class="kv">
             <div class="kv-label">@T["instances.host"]</div>
@@ -593,7 +593,7 @@
         </div>
         <div class="kv">
             <div class="kv-label">@T["instances.lastSync"]</div>
-            <div class="kv-value muted">@(Model.Item.LastSyncUtc?.ToString("dd.MM.yyyy HH:mm:ss") ?? "—")</div>
+            <div class="kv-value muted">@(Model.Item.LastSyncUtc?.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss") ?? "—")</div>
         </div>
         @if (Model.IsAdmin && Model.Item.Profile is not null && Model.Item.Status == InstanceStatus.Approved)
         {
@@ -748,15 +748,14 @@
     {
         var eff = Model.EffectiveProfile;
         <div class="card">
-            <h2>Absendername</h2>
+            <h2>@T["instances.senderName"]</h2>
             <form method="post" asp-page-handler="MailSender" asp-route-id="@Model.Item.Id">
                 <div class="form-field">
-                    <label for="mailFromName">Name in den Mails dieser Website</label>
+                    <label for="mailFromName">@T["instances.senderNameLabel"]</label>
                     <input id="mailFromName" name="mailFromName" value="@Model.Item.MailFromName" maxlength="100"
-                           placeholder="@(eff is { SyncSmtp: true, MailFromSiteName: true } ? "Name der Website" : "wie im Profil")" />
+                           placeholder="@(eff is { SyncSmtp: true, MailFromSiteName: true } ? T["instances.senderNamePhSite"] : T["instances.senderNamePhProfile"])" />
                     <div class="help">
-                        Nur der Name – die Absenderadresse bleibt @(Model.UsesRelay ? "die der Cloud" : "die aus dem Profil"). Leer = wie im Profil@(eff is { SyncSmtp: true, MailFromSiteName: true } ? " (dort: Name der Website)" : "").
-                        @if (!Model.ProfileDecidesMail) { <text>Das Profil dieser Instanz entscheidet den Mailversand nicht – die Website verschickt mit ihren eigenen SMTP-Einstellungen, ein Name hier wirkt erst, wenn das Profil Mail ausrollt.</text> }
+                        @T[Model.ProfileDecidesMail ? "instances.senderNameHelp" : "instances.senderNameHelpOwn"]
                     </div>
                 </div>
                 <button type="submit" class="btn">@T["settings.save"]</button>
@@ -790,7 +789,7 @@
                         @foreach (var run in Model.Runs)
                         {
                             <tr data-search="@(run.Revision + " " + run.Error)">
-                                <td class="muted mono">@run.RanAt.ToString("dd.MM.yyyy HH:mm:ss")</td>
+                                <td class="muted mono">@run.RanAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss")</td>
                                 <td class="mono">@run.Revision</td>
                                 <td>
                                     @if (run.Total == 0)
@@ -973,16 +972,9 @@
     <div data-list>
         <div class="page-head">
             <h2>@T["backups.title"]</h2>
-            <div class="list-toolbar">
-                @* Ein Backup lässt sich jederzeit anfordern, ohne dass irgendetwas entfernt wird: Die
-                   Cloud hält die Platte und darf sich eine Kopie holen, wenn sie eine will. Der
-                   Entfernen-Weg benutzt dasselbe, ist aber nicht der Grund dafür. *@
-                <form class="inline-form" method="post" asp-page-handler="RequestBackup" asp-route-id="@Model.Item.Id">
-                    <button type="submit" class="btn btn-sm">@T["instances.requestBackup"]</button>
-                </form>
-                <a class="btn btn-sm btn-ghost" asp-page="/Admin/Backups/Index" asp-route-instance="@Model.Item.Id" asp-route-tab="list">@T["backups.manage"]</a>
-            </div>
         </div>
+
+        <div class="card">
 
         @* The same three numbers the overview shows, because this is where somebody lands after
            clicking the instance there and the question does not change on the way. *@
@@ -1022,11 +1014,12 @@
                 <input type="checkbox" name="restoreNow" value="true" />
                 <span>@T["instances.uploadRestoreNow"]</span>
             </label>
-            <button type="submit" class="btn btn-sm">@T["instances.uploadBackup"]</button>
+            <button type="submit" class="btn btn-sm btn-ghost">@T["instances.uploadBackup"]</button>
         </form>
         <div class="help">@T["instances.uploadBackupHint"]</div>
+        </div>
 
-        <table class="data" data-list-table style="margin-top:14px;">
+        <table class="data" data-list-table>
             <thead>
                 <tr>
                     <th>@T["backups.file"]</th>
@@ -1098,6 +1091,15 @@
                 }
             </tbody>
         </table>
+        <div class="list-actions">
+            @* Ein Backup lässt sich jederzeit anfordern, ohne dass irgendetwas entfernt wird: Die
+               Cloud hält die Platte und darf sich eine Kopie holen, wenn sie eine will. Der
+               Entfernen-Weg benutzt dasselbe, ist aber nicht der Grund dafür. *@
+            <form class="inline-form" method="post" asp-page-handler="RequestBackup" asp-route-id="@Model.Item.Id">
+                <button type="submit" class="btn">@T["instances.requestBackup"]</button>
+            </form>
+            <a class="btn btn-ghost" asp-page="/Admin/Backups/Index" asp-route-instance="@Model.Item.Id" asp-route-tab="list">@T["backups.manage"]</a>
+        </div>
     </div>
 </div>
 
@@ -1142,7 +1144,7 @@
                     @foreach (var e in Model.Events)
                     {
                         <tr data-search="@e.Message">
-                            <td class="muted mono">@e.CreatedAt.ToString("dd.MM.yyyy HH:mm")</td>
+                            <td class="muted mono">@e.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
                             <td>@e.Message</td>
                         </tr>
                     }
@@ -1245,7 +1247,7 @@
                 fetch(btn.dataset.url + '&tail=' + encodeURIComponent(tail.value), { credentials: 'same-origin' })
                     .then(function (r) { return r.text(); })
                     .then(function (t) { out.textContent = t; out.hidden = false; out.scrollTop = out.scrollHeight; })
-                    .catch(function (e) { out.textContent = 'Fehler: ' + e; out.hidden = false; })
+                    .catch(function (e) { out.textContent = @Json.Serialize(T["common.error"] + ": ") + e; out.hidden = false; })
                     .finally(function () { btn.disabled = false; });
             });
         })();

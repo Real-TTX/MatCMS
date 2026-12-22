@@ -41,6 +41,8 @@ public class IndexModel : PageModel
     public IReadOnlyList<(string Label, string Url, bool Active)> Tabs { get; private set; } = Array.Empty<(string, string, bool)>();
     /// <summary>The HTML the plugin answered with.</summary>
     public string Html { get; private set; } = "";
+    /// <summary>The title to show above the tabs/content; null when the page brings its own.</summary>
+    public string? Heading { get; private set; }
     /// <summary>False when no such section or page exists (also: the plugin was unloaded meanwhile).</summary>
     public bool Found { get; private set; }
 
@@ -97,8 +99,23 @@ public class IndexModel : PageModel
         Tabs = TabsOf(section, slice, current, settingsActive: false);
         ViewData["Title"] = !string.IsNullOrWhiteSpace(result.Title) ? result.Title : PluginStrings.Label(slice, Locale, section.Label);
         ViewData["CrumbParent"] = PluginStrings.Label(slice, Locale, section.Label); ViewData["CrumbParentUrl"] = section.Url;
+        Title();
         return Page();
     }
+
+    /// <summary>The page's title above its content, as on every page of the back office. A page that brings its own h1 keeps it; one that opens with a
+    /// row of actions gets the title INTO that row (two rows would put the buttons under an otherwise empty line).</summary>
+    private void Title()
+    {
+        var title = ViewData["Title"]?.ToString();
+        if (string.IsNullOrWhiteSpace(title) || Html.Contains("<h1", StringComparison.OrdinalIgnoreCase)) return;
+        if (Tabs.Count == 0 && ActionsFirst.Match(Html) is { Success: true } m)
+            Html = Html.Insert(m.Index + m.Length, "<h1>" + System.Net.WebUtility.HtmlEncode(title) + "</h1>");
+        else Heading = title;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex ActionsFirst =
+        new("^(?:\\s*<div[^>]*>)*?\\s*<div class=\"page-head\">(?=<div class=\"page-actions\">)", System.Text.RegularExpressions.RegexOptions.Compiled);
 
     /// <summary>The tab bar: the section's own tabs, then "Einstellungen" when the plugin declared settings.</summary>
     private IReadOnlyList<(string Label, string Url, bool Active)> TabsOf(PluginRegistry.SectionEntry? section, PluginRegistry.Slice? slice,
@@ -162,6 +179,7 @@ public class IndexModel : PageModel
             Html = Draw(Ui.Split(nav, Ui.Card(form)));
         }
         else Html = Draw(form);
+        Title();
         return Page();
     }
 }

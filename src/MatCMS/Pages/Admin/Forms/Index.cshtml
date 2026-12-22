@@ -8,8 +8,6 @@
         <h1>@T["forms.title"]</h1>
         <div class="list-toolbar">
             <input type="search" class="list-search" data-list-search placeholder="@T["action.search"]" aria-label="@T["action.search"]" autocomplete="off" />
-            <a class="btn btn-sm btn-ghost" asp-page="Inbox">@T["inbox.title"]</a>
-            <a class="btn btn-sm" asp-page="Create">@T["forms.create"]</a>
         </div>
     </div>
 
@@ -30,7 +28,7 @@
                 @foreach (var r in Model.Items)
                 {
                     <tr data-search="@(r.Form.Name + " " + r.Form.Slug)">
-                        <td><strong>@r.Form.Name</strong></td>
+                        <td><a class="row-title" asp-page="Edit" asp-route-id="@r.Form.Id">@r.Form.Name</a></td>
                         <td><span class="mono">@r.Form.Slug</span></td>
                         <td>
                             <a asp-page="Submissions" asp-route-id="@r.Form.Id">@r.Total</a>
@@ -55,4 +53,8 @@
         </table>
         <div class="list-empty" data-list-empty hidden>@T["list.noResults"]</div>
         <nav class="list-pager" data-list-pager aria-label="@T["list.pager"]"></nav>
+        <div class="list-actions">
+            <a class="btn" asp-page="Create">@T["forms.create"]</a>
+            <a class="btn btn-ghost" asp-page="Inbox">@T["inbox.title"]</a>
+        </div>
 </div>

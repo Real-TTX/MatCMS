@@ -81,7 +81,7 @@ public sealed class AttentionService
         }
 
         if (_cloud.Connected && _cloud.UpdateAvailable)
-            Add("info", "⬆️", "update", Settings("cloud"), D("updateViaCloud"), null, _cloud.LatestVersion ?? "", _version.Current);
+            Add("info", "ti-arrow-up-circle", "update", Settings("cloud"), D("updateViaCloud"), null, _cloud.LatestVersion ?? "", _version.Current);
         // Plugins with a newer version in the MatCMS Store — from what the site last heard (MatcmsStoreUpdates), never a remote call here.
         if (_services.GetService<MatcmsStoreClient>() is { } store && await store.UpdatesAsync(ct) is { Count: > 0 } updates)
         {

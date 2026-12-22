@@ -2,6 +2,7 @@
 @model MatCMS.Cloud.Pages.Admin.Profiles.ComponentModel
 @{
     ViewData["Title"] = Model.IsNew ? T["profiles.addComponent"] : Model.Item.Name;
+    ViewData["CrumbParent"] = Model.Owner.Name; ViewData["CrumbParentUrl"] = Url.Page("Edit", new { id = Model.Owner.Id });
     var ec = Model.Item;
 
     // Der Adapter. Der Editor selbst steht EINMAL in MatCMS.Shared.Web/Pages/Shared/_ComponentEditor

@@ -117,7 +117,7 @@ public sealed class AttentionService
             if (lastBackup.TryGetValue(i.Id, out var lb) && now - lb > StaleBackup)
                 AddI(i, "warn", "backupStale", "ti-device-floppy", Inst(i, "backup"), D("lastBackup", Local(lb)), (int)(now - lb).TotalDays);
             if (_releases.IsUpdateAvailableFor(i.Version))
-                AddI(i, "info", "update", "⬆️", Inst(i, HostingActionsService.CanAct(i) ? "hosting" : "overview"), HostingActionsService.CanAct(i) ? D("updateHere") : D("updateRemote"), _releases.LatestVersion ?? "", i.Version ?? "?");
+                AddI(i, "info", "update", "ti-arrow-up-circle", Inst(i, HostingActionsService.CanAct(i) ? "hosting" : "overview"), HostingActionsService.CanAct(i) ? D("updateHere") : D("updateRemote"), _releases.LatestVersion ?? "", i.Version ?? "?");
         }
         if (fleet)
         {

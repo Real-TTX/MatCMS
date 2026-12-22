@@ -10,6 +10,10 @@
 }
 else
 {
+    @if (Model.Heading is { } heading)
+    {
+        <div class="page-head"><h1>@heading</h1></div>
+    }
     @if (Model.Tabs.Count > 0)
     {
         <div class="tabs" role="tablist">

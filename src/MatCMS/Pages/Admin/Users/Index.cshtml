@@ -30,7 +30,7 @@
             @foreach (var u in Model.Items)
             {
                 <tr>
-                    <td><strong>@(string.IsNullOrWhiteSpace(u.Email) ? u.Username : u.Email)</strong> @(u.Username == me ? T["users.you"] : "")</td>
+                    <td><a class="row-title" asp-page="Edit" asp-route-id="@u.Id">@(string.IsNullOrWhiteSpace(u.Email) ? u.Username : u.Email)</a> @(u.Username == me ? T["users.you"] : "")</td>
                     <td>@(string.IsNullOrWhiteSpace(u.DisplayName) ? "—" : u.DisplayName)</td>
                     <td>@u.Role</td>
                     <td>
@@ -43,7 +43,7 @@
                             <span class="badge badge-off">@T["twofactor.off"]</span>
                         }
                     </td>
-                    <td class="muted">@u.CreatedAt.ToString("dd.MM.yyyy")</td>
+                    <td class="muted">@u.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy")</td>
                     <td>
                         <div class="actions">
                             <a class="btn btn-sm btn-ghost" asp-page="Edit" asp-route-id="@u.Id" title="@T["action.edit"]"><i class="ti ti-pencil" aria-hidden="true"></i> <span class="btn-label">@T["action.edit"]</span></a>
@@ -63,45 +63,8 @@
 
 @* ===== Mitglieder (öffentlicher Login) ===== *@
 <div class="tab-panel" data-panel="members" hidden>
-    <p class="help">Konten für den geschützten Bereich der öffentlichen Website. Getrennt von den Backoffice-Benutzern.</p>
-    <table class="data">
-        <thead>
-            <tr>
-                <th>Benutzername</th>
-                <th>Anzeigename</th>
-                <th>Rollen</th>
-                <th>Status</th>
-                <th></th>
-            </tr>
-        </thead>
-        <tbody>
-            @if (Model.Members.Count == 0)
-            {
-                <tr><td colspan="99" class="muted"><em>Noch keine Mitglieder.</em></td></tr>
-            }
-            @foreach (var m in Model.Members)
-            {
-                <tr>
-                    <td><strong>@m.Username</strong></td>
-                    <td class="muted">@(string.IsNullOrWhiteSpace(m.DisplayName) ? "—" : m.DisplayName)</td>
-                    <td class="muted">@(string.IsNullOrWhiteSpace(m.RolesCsv) ? "—" : m.RolesCsv.Replace(",", ", "))</td>
-                    <td>@(m.IsActive ? Html.Raw("<span class=\"badge badge-on\">aktiv</span>") : Html.Raw("<span class=\"badge badge-off\">deaktiviert</span>"))</td>
-                    <td>
-                        <div class="actions">
-                            <a class="btn btn-sm btn-ghost" asp-page="/Admin/Members/Edit" asp-route-id="@m.Id" title="@T["action.edit"]"><i class="ti ti-pencil" aria-hidden="true"></i> <span class="btn-label">@T["action.edit"]</span></a>
-                            <form class="inline-form" method="post" asp-page-handler="DeleteMember" asp-route-memberId="@m.Id" data-confirm="Dieses Mitglied löschen?">
-                                <button type="submit" class="btn btn-sm btn-danger btn-icon" title="@T["action.delete"]" aria-label="@T["action.delete"]"><partial name="_IconTrash" /></button>
-                            </form>
-                        </div>
-                    </td>
-                </tr>
-            }
-        </tbody>
-    </table>
-    <div class="list-actions">
-        <a class="btn" asp-page="/Admin/Members/Edit">Mitglied anlegen</a>
-        <a class="btn btn-ghost" asp-page="/Admin/Roles/Index">Rollen verwalten</a>
-    </div>
+    <p class="help">@T["members.intro"]</p>
+    <partial name="/Pages/Admin/Members/_List.cshtml" model="new MatCMS.Pages.Admin.Members.MembersList(Model.Members, Heading: false)" />
 </div>
 
 @section Scripts {

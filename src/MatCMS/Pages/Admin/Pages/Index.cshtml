@@ -34,9 +34,9 @@
                 var primaryVer = g.Versions.FirstOrDefault(v => v.Id == p.Id) ?? g.Versions[0];
                 var children = g.Versions.Where(v => v.Id != p.Id).ToList();
                 var gid = "g" + p.Id;
-                var search = p.Title + " " + string.Join(" ", g.Versions.Select(v => v.Locale + (p.OwnerPlugin is null ? " " + v.Url : "")));
+                var search = p.Title + " " + string.Join(" ", g.Versions.Select(v => v.Title + " " + v.Locale + (p.OwnerPlugin is null ? " " + v.Url : "")));
                 <tr data-search="@search">
-                    <td><strong>@p.Title</strong></td>
+                    <td><a class="row-title" asp-page="Editor" asp-route-id="@p.Id">@p.Title</a></td>
                     <td>
                         <span class="badge badge-on mono">@primaryVer.Locale.ToUpperInvariant()</span>
                         <span class="muted" style="font-size:12px;">@Localizer.DisplayName(primaryVer.Locale) · Original</span>
@@ -77,7 +77,7 @@
                 @foreach (var v in children)
                 {
                     <tr class="pg-child" data-pg-child="@gid" data-search="@search">
-                        <td><span class="pg-branch" aria-hidden="true">↳</span></td>
+                        <td><span class="pg-branch" aria-hidden="true">↳</span> <a class="row-title" asp-page="Editor" asp-route-id="@v.Id">@v.Title</a></td>
                         <td>
                             <span class="badge badge-off mono">@v.Locale.ToUpperInvariant()</span>
                             <span class="muted" style="font-size:12px;">@Localizer.DisplayName(v.Locale)</span>
@@ -117,6 +117,6 @@
 
 <style>
     /* Language versions are always shown as indented child rows (no collapse). */
-    tr.pg-child > td:first-child { text-align: right; color: var(--muted, #6b7078); padding-left: 28px; }
-    tr.pg-child { background: #fafbfc; }
+    tr.pg-child > td:first-child { color: var(--text-muted); padding-left: 28px; }
+    tr.pg-child .row-title { font-weight: 400; }
 </style>

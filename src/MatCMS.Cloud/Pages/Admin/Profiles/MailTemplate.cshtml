@@ -2,6 +2,7 @@
 @model MatCMS.Cloud.Pages.Admin.Profiles.MailTemplateModel
 @{
     ViewData["Title"] = Model.IsNew ? T["mailtpl.add"] : Model.Item.Name;
+    ViewData["CrumbParent"] = Model.Owner.Name; ViewData["CrumbParentUrl"] = Url.Page("Edit", new { id = Model.Owner.Id });
     var m = Model.Item;
 }
 @* Heading only: every action on this page sits in ONE row at the bottom, in the CMS's order

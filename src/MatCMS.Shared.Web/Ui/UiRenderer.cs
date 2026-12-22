@@ -197,8 +197,8 @@ public static class UiRenderer
 
         private void PageHead(UiPageHead h)
         {
-            // In the admin the topbar names the page (the h1 is hidden): without a subtitle the title block would only be an empty flex child that pushes
-            // the actions off the content edge, and a head with nothing to show left a 24 px hole in the stack.
+            // In the admin the host writes the page's title (Admin/P/Index, above the plugin's tabs, or into this head when it only carries actions): with a
+            // subtitle title and subtitle stand here together, without one only the actions do, and a head with nothing to show is left out.
             var showTitle = Admin ? !string.IsNullOrWhiteSpace(h.Subtitle) : !string.IsNullOrWhiteSpace(h.Title) || !string.IsNullOrWhiteSpace(h.Subtitle);
             if (!showTitle && h.Actions.Count == 0) return;
             _sb.Append("<div class=\"page-head\">");

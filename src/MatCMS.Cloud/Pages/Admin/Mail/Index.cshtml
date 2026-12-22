@@ -7,6 +7,24 @@
 <div data-list data-list-page-size="50">
     <div class="page-head">
         <h1>@T["spool.title"]</h1>
+    </div>
+
+    <div class="stat-grid">
+        <a class="stat" asp-page="Index" asp-route-instance="@Model.FilteredInstance" asp-route-status="queued">
+            <div class="n">@Model.QueuedCount</div>
+            <div class="l">@T["spool.queued"]</div>
+        </a>
+        <a class="stat @(Model.FailedCount > 0 ? "is-err" : "")" asp-page="Index" asp-route-instance="@Model.FilteredInstance" asp-route-status="failed">
+            <div class="n">@Model.FailedCount</div>
+            <div class="l">@T["spool.failed"]</div>
+        </a>
+        <a class="stat" asp-page="Index" asp-route-instance="@Model.FilteredInstance" asp-route-status="sent">
+            <div class="n">@Model.SentCount</div>
+            <div class="l">@T["spool.sent"]</div>
+        </a>
+    </div>
+
+    <div class="page-head">
         <div class="list-toolbar">
             <input type="search" class="list-search" data-list-search placeholder="@T["action.search"]" aria-label="@T["action.search"]" autocomplete="off" />
             @* Server-side, both of them: the list is capped at 200 rows, so a client-side filter would
@@ -28,21 +46,6 @@
                 <option value="@Url.Page("Index", new { instance = Model.FilteredInstance, status = "sent" })"
                         selected="@(Model.FilteredStatus == SpoolStatus.Sent ? "selected" : null)">@T["spool.sent"]</option>
             </select>
-        </div>
-    </div>
-
-    <div class="spool-cards">
-        <div class="card">
-            <div class="kv-label">@T["spool.queued"]</div>
-            <div class="spool-count">@Model.QueuedCount</div>
-        </div>
-        <div class="card">
-            <div class="kv-label">@T["spool.failed"]</div>
-            <div class="spool-count@(Model.FailedCount > 0 ? " is-bad" : "")">@Model.FailedCount</div>
-        </div>
-        <div class="card">
-            <div class="kv-label">@T["spool.sent"]</div>
-            <div class="spool-count">@Model.SentCount</div>
         </div>
     </div>
 

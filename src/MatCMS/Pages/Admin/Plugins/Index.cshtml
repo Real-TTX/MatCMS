@@ -55,7 +55,7 @@
                         else if (kind == MatCMS.Models.PluginKind.Native)
                         {
                             <span class="badge badge-new">@T["plugins.kind.native"]</span>
-                            @if (Model.Signed.Contains(p.Key)) { <span class="badge badge-new" title="@T["plugins.native.signedHelp"]"><i class="ti ti-rosette-discount-check"></i> @T["plugins.native.signed"]</span> }
+                            @if (Model.Signed.Contains(p.Key)) { <span class="badge badge-new" title="@T["plugins.native.signedHelp"]"><i class="ti ti-discount-check" aria-hidden="true"></i> @T["plugins.native.signed"]</span> }
                             @if (Model.Lingering(p.Key)) { <span class="badge badge-warn">@T["plugins.native.restart"]</span> }
                         }
                         else
@@ -90,7 +90,7 @@
                     }
                 </div>
                 @* Fixed slots, so the buttons line up from row to row: the toggle (its width changes with the word) on the left, then edit,
-                   then settings and delete as icons — a plugin without one keeps an invisible stand-in of the same size. *@
+                   then settings and delete as icons — a plugin without one keeps an invisible stand-in of the same size (when any row has settings at all). *@
                 <div class="actions">
                     @if (Model.Updates.TryGetValue(p.Key, out var upd))
                     {
@@ -107,7 +107,7 @@
                     {
                         <a class="btn btn-sm btn-ghost btn-icon" href="/admin/p/@p.Key/_settings" title="@T["plugins.settings.tab"]" aria-label="@T["plugins.settings.tab"]"><i class="ti ti-adjustments" aria-hidden="true"></i></a>
                     }
-                    else
+                    else if (Model.WithSettings.Count > 0)
                     {
                         <span class="btn btn-sm btn-ghost btn-icon" aria-hidden="true" style="visibility:hidden"><i class="ti ti-adjustments"></i></span>
                     }

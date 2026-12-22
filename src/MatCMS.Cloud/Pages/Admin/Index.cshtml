@@ -9,9 +9,7 @@
 }
 <div class="page-head">
     <h1>@T["dashboard.title"]</h1>
-    <div class="list-toolbar">
-        <span class="muted">@T["dashboard.welcome"] <strong>@dashUser</strong></span>
-    </div>
+    <span class="muted">@T["dashboard.welcome"] <strong>@dashUser</strong></span>
 </div>
 
 @* ---- Tiles: the numbers first, each one leading to where it is dealt with. ---- *@
@@ -29,7 +27,7 @@
     <a class="stat @(Model.UpdateCount > 0 ? "is-warn" : "")" asp-page="@(Model.IsAdmin ? "/Admin/Hosting/Updates" : "/Admin/Instances/Index")" asp-route-filter="@(Model.IsAdmin ? null : "update")">
         <div class="n">@Model.UpdateCount</div>
         <div class="l">@T["dashboard.updates"]</div>
-        <div class="s">@T["dashboard.latest", Model.LatestVersion ?? "—"]</div>
+        <div class="s">@T["dashboard.latest", (Model.LatestVersion ?? "—").Split('-')[0]]</div>
     </a>
     <a class="stat @(Model.SyncErrorCount > 0 ? "is-err" : Model.OutOfSyncCount > 0 ? "is-warn" : "")" asp-page="/Admin/Instances/Index" asp-route-filter="@(Model.SyncErrorCount > 0 ? "syncfailed" : Model.OutOfSyncCount > 0 ? "drift" : null)">
         <div class="n">@(Model.Instances.Count - Model.OutOfSyncCount - Model.SyncErrorCount)</div>
@@ -208,7 +206,7 @@
 
 <div data-list>
     <div class="page-head">
-        <h2>@T["dashboard.recentEvents"]</h2>
+        <h2 class="list-title">@T["dashboard.recentEvents"]</h2>
         <div class="list-toolbar">
             <input type="search" class="list-search" data-list-search placeholder="@T["action.search"]" aria-label="@T["action.search"]" autocomplete="off" />
         </div>
@@ -240,8 +238,4 @@
         </tbody>
     </table>
     <div class="list-empty" data-list-empty hidden>@T["list.noResults"]</div>
-</div>
-
-<div class="list-actions">
-    <a class="btn" asp-page="/Admin/Instances/Create">@T["instances.add"]</a>
 </div>

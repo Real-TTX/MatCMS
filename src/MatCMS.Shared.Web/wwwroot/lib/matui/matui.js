@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Version 0.11.0 of the toolkit MatUi (what changed in each version: CHANGELOG.md; how to update an app: docs/VERSIONING.md).
+   Version 0.18.1 of the toolkit MatUi (what changed in each version: CHANGELOG.md; how to update an app: docs/VERSIONING.md).
    `node tools/bump.js` writes the version here, in matui.boot.js and in MatUiVersion (Directory.Build.props); window.MatUi.version has it.
    MatUi · behaviour
    Dependency-free. Everything is wired by delegated listeners and data-attributes, so server-rendered and dynamically added
@@ -17,6 +17,10 @@
      data-theme-set="system|light|dark"     a button of a segmented control in the settings that chooses the theme (aria-pressed follows)
      data-scheme-set="paper|contrast|oled|standard"   a button of a segmented control that chooses the colour scheme, data-scheme on <html> (COLOR-09; aria-pressed follows);
                                             data-scheme-save-url (on the button or its group) posts scheme=<name or standard> like the theme. MatUi.scheme.get() / .set(name)
+     data-look="depth|airy" (on <html>)     a look (COLOR-12): the script writes the colour of the header bar into <meta name="theme-color"> (the status bar of a phone, the bar of a
+                                            browser), at the start and after a change of the theme, the scheme, the accent or the colours of the system
+     data-theme-color="own" (on <html>)     the page keeps <meta name="theme-color"> itself (a shell of its own that paints its own bar, such as a home screen): under a
+                                            look the script leaves the metas alone; taken away, the script writes the colour at once
      data-nav-toggle / data-nav-close       open / close the menu drawer (phones)
      data-nav-branch="key"                  the parent of a submenu in the menu (aria-expanded; the choice is remembered per app)
      data-nav-set="id" / data-nav-panel="id"  the menu switcher: an entry of its menu shows the panel of items with the same id; an entry that is a link
@@ -44,12 +48,14 @@
      data-itemlist                         a list of rows (.mat-itemlist of .mat-item, LIST-15): the script adds sliding actions (a row with .mat-item__options: a swipe, the More
                                             button or the arrow keys; an option sends mat:item-action, data-item-action names it) and, with data-reorder, reordering by a
                                             .mat-item__handle (pointer, or Space + arrow keys; mat:reorder, data-item-key names a row). The texts: data-il-<name> on <html>
+                                            Until the list is-ready (the first frame, before the script) the CSS draws no options and keeps the room of the More button
      data-item-filter="id"                  a search field that hides the rows of the list with that id which do not contain its text (.mat-itemlist__empty is shown when none is left;
                                             data-item-search on a row replaces the text that is searched; mat:item-filter)
      data-stepper                           a number field with a button for less and one for more (FORM-20): <div class="mat-stepper" data-stepper> around an input type=number
                                             (min, max, step). data-unit="GB" shows a suffix, data-precision="2" the number of decimals shown. The texts: data-stp-<name> on <html>
      data-picker="select|date|daterange|time|timerange|colour|tags|slot"
-                                            a field that is filled in a panel (FORM-15); the real input inside is .mat-picker__input. Options of the wrapper:
+                                            a field that is filled in a panel (FORM-15); the real input inside is .mat-picker__input. The wrapper is-ready once the script
+                                            drew it; until then (the first frame) the CSS draws an empty field of its size in its place. Options of the wrapper:
                                             data-placeholder, data-clearable (a button that clears the value), data-min / data-max / data-week-start / data-flex (dates),
                                             data-step / data-hour12 (times), data-swatches (colours), data-search / data-multiple / data-sep (select; the options are
                                             .mat-picker__option with data-value), data-select-all (select with data-multiple: a first row "Select all" with a box in three
@@ -63,7 +69,8 @@
                                             is shown and not known fires mat:slots-needed (detail: month "2026-10", from, to, picker) and the page answers with
                                             MatUi.picker.setSlots(picker, data, month). data-min / data-max (a date, today, tomorrow, +2d), data-min-notice ("2h", "30m", "1d":
                                             what starts sooner is not offered), data-unavailable="mark|hide" (days and times that are not free: dimmed and struck, or absent),
-                                            data-group (morning, afternoon, evening), data-duration (minutes)
+                                            data-group (morning, afternoon, evening), data-duration (minutes). Without a value the panel opens on the month of the
+                                            first free appointment (on the last day of a month that is the next month), with a value on the month of the value
                                             A select can create and suggest (FORM-16): data-create-url="/x" (POST name=<text>, the answer { value, name, description? }: a first row "Create <text>"
                                             for a text that is not an option; data-create-label is its text) and data-suggest-url="/y" (GET, the answer [ { value } | { name } ] or { items }:
                                             "Suggestions" above "All" while nothing is chosen). MatUi.picker.set(wrapper, value), .addOption(wrapper, { value, name, description, tags })
@@ -129,10 +136,18 @@
                                             data-search-url="/api/search" (GET ?q=text&limit=8, the answer { groups: [ { name, items: [ { title, text, href, icon, kind, id } ] } ] }) or
                                             data-items='[...]' (the same as local data), data-min (the least number of characters, 1), data-delay (ms before a question is sent, 120),
                                             data-limit (8), data-results-url="/Search" (the last row "All results for ..." goes to <url>?q=text), data-recent="key" (the last five choices are
-                                            remembered per app and key and shown while the field is empty and focused), data-key="/,mod+k" (keys that focus the field; mod is Ctrl or Cmd; a plain key
-                                            that another element has as data-shortcut stays that element's). In the header bar (.mat-topbar__search, SHELL-20) a phone gets an icon button; on a phone
+                                            remembered per app and key and shown while the field is empty and focused), data-key="/" (plain keys that focus the field, quietly: no key is drawn in it,
+                                            no Ctrl or Cmd; a key that another element has as data-shortcut stays that element's). In the header bar (.mat-topbar__search, SHELL-20) a phone gets an icon button; on a phone
                                             the focused field is a full-screen panel with an X. Events: mat:search-select (cancelable), mat:search-results. API: MatUi.search.init / setItems /
                                             open / close / clear / focus / value. The texts: data-sr-<name> on <html>
+     data-app-menu                      on a <template> with JSON inside: the menus a shell (MatOS) shows in its bar while the page is in its window in front (docs/PLATFORM.md "The menus of the
+                                            window in front"). data-app-shell="origins" names the shells it answers besides its own origin. A command item clicks [data-app-command="command"],
+                                            data-app-command-when="changed" keeps it disabled until its form changed. Event: mat:app-command. API: MatUi.appMenu.set / item / update
+     data-wizard                            an assistant that leads through steps in one page (FORM-26): <form class="mat-form mat-wizard" data-wizard novalidate> of several .mat-wizard__step, the bar
+                                            .mat-steps, [data-wizard-status] ("Step 3 of 5: Contact") and the buttons [data-wizard-next], [data-wizard-back], [data-wizard-skip] and [data-wizard-submit]. The script shows
+                                            one step, checks it before Continue (FORM-05), marks the bar, moves the focus to the title of the step and says the step in a live region. data-optional on a step offers
+                                            Skip, data-label names it, data-start="2" is the first one shown (a step with an error is shown first). A wizard of one page per step is plain markup and needs no
+                                            script. Event: mat:wizard-step (cancelable). API: MatUi.wizard.init / go / next / back / current. The texts: data-wz-<name> on <html>
 
    Events (CustomEvents named after the control and what happened; this is all of them, docs/ADOPTING.md section 3b has the same list as a table and a test holds both to the code).
    Each is sent on the element it is about and bubbles, so one listener on document hears them all, except the first four: they are sent on <html> and do not bubble
@@ -160,6 +175,8 @@
      mat:upload-refused   .mat-upload      { refused, source }: files that were not taken, each with its reason
      mat:search-results   .mat-search      { query, count, source }: suggestions were drawn (source: local, server or error)
      mat:search-select    .mat-search      { item, group, query, source }: an option was chosen (source: result, recent or all); cancelable: preventDefault means the app takes over, nothing is followed
+     mat:wizard-step      .mat-wizard      { wizard, from, to, direction }: another step is about to be shown (steps count from 1, direction: forward or back); cancelable: preventDefault keeps the wizard on its step
+     mat:app-command      the template { command }: the shell (MatOS) passed on a chosen item of the menus of data-app-menu; sent on <body> when the menus came from MatUi.appMenu.set
    ========================================================================== */
 (function () {
   'use strict';
@@ -296,6 +313,60 @@
       if (token) { body.set('__RequestVerificationToken', token.value); }
       fetch(url, { method: 'POST', body: body, credentials: 'same-origin' }).catch(function () { /* the choice stays in this browser */ });
     }
+  }
+
+  // ---------------------------------------------------------------------------------------------- the colour of the status bar (COLOR-12)
+  // Under a look (data-look on <html>) the top of a page is tinted, so it is not the colour an app wrote into <meta name="theme-color">, which a phone paints behind its status bar
+  // (an installed app on iOS) and a browser behind its tabs or title bar. The script writes the colour the header bar has now (or the page, where there is no header bar) into
+  // every theme-color meta, at the start and after a change of the theme, the scheme, the accent or the colours of the system. A page without a look keeps the metas of its app,
+  // and so does a page that says it keeps them itself (data-theme-color="own" on <html>: a shell of its own whose bar is not the header bar of the toolkit). When that
+  // attribute goes, the script writes the colour at once; when it comes, the metas are left as they are, for the page to write.
+  var barCanvas = null;
+  // a computed colour can be oklab() or color(): painted into one pixel it is plain rgb; null for a colour that is not opaque
+  function barHex(colour) {
+    try {
+      barCanvas = barCanvas || doc.createElement('canvas');
+      barCanvas.width = 1; barCanvas.height = 1;
+      var ctx = barCanvas.getContext('2d', { willReadFrequently: true });
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = '#000';
+      ctx.fillStyle = colour;
+      ctx.fillRect(0, 0, 1, 1);
+      var p = ctx.getImageData(0, 0, 1, 1).data;
+      if (p[3] < 255) { return null; }
+      return '#' + [p[0], p[1], p[2]].map(function (n) { return (n < 16 ? '0' : '') + n.toString(16); }).join('');
+    } catch (e) { return null; }
+  }
+  function syncBarColour() {
+    if (!root.hasAttribute('data-look') || root.getAttribute('data-theme-color') === 'own') { return; }
+    var colour = null;
+    [$('.mat-topbar'), doc.body, root].some(function (el) {
+      colour = el ? barHex(getComputedStyle(el).backgroundColor) : null;
+      return !!colour;
+    });
+    if (!colour) { return; }
+    var metas = $$('meta[name="theme-color"]');
+    if (!metas.length && doc.head) {
+      var meta = doc.createElement('meta');
+      meta.setAttribute('name', 'theme-color');
+      doc.head.appendChild(meta);
+      metas = [meta];
+    }
+    metas.forEach(function (m) { if (m.getAttribute('content') !== colour) { m.setAttribute('content', colour); } });
+  }
+  // once now and once after the colours of the shell have finished their transition
+  function syncBarColourSoon() {
+    syncBarColour();
+    window.setTimeout(syncBarColour, 400);
+  }
+  ['mat:theme', 'mat:scheme', 'mat:accent'].forEach(function (name) { root.addEventListener(name, syncBarColourSoon); });
+  if (window.matchMedia) {
+    var barDark = window.matchMedia('(prefers-color-scheme: dark)');
+    if (barDark.addEventListener) { barDark.addEventListener('change', syncBarColourSoon); } else if (barDark.addListener) { barDark.addListener(syncBarColourSoon); }
+  }
+  // data-theme-color="own" taken away (or changed): the script takes the metas over again without waiting for the next change of the colours
+  if (window.MutationObserver) {
+    new MutationObserver(syncBarColour).observe(root, { attributes: true, attributeFilter: ['data-theme-color'] });
   }
 
   // ---------------------------------------------------------------------------------------------- menu drawer (phones)
@@ -1313,19 +1384,25 @@
     }
     box.hidden = bad.length === 0;
   }
+  // The fields of `scope` (the whole form, or one step of a wizard) are checked: a wrong one gets its message and an entry in the summary, a right one loses its message.
+  // The wrong ones come back (a group of radio buttons once); the first of them is for the focus.
+  function validateFields(form, scope) {
+    var fields = $$('input, select, textarea', scope);
+    var bad = fields.filter(function (i) { return !i.disabled && !i.checkValidity(); });
+    fields.forEach(function (i) { if (!bad.includes(i)) { showError(i, ''); } });
+    bad = bad.filter(function (i, n) { return i.type !== 'radio' || !i.name || bad.findIndex(function (o) { return o.type === 'radio' && o.name === i.name; }) === n; });
+    summarize(form, bad);
+    bad.forEach(function (i) { showError(i, messageFor(i)); });
+    return bad;
+  }
   doc.addEventListener('submit', function (e) {
     var form = e.target;
     if (!form.matches || !form.matches('form.mat-form, form[data-validate]') || e.defaultPrevented) { return; }
     // A submit button with formnovalidate (Delete, Save as draft) sends the form as it is, like the browser does: nothing is checked and no message is written.
     if (e.submitter && e.submitter.hasAttribute('formnovalidate')) { return; }
-    var bad = $$('input, select, textarea', form).filter(function (i) { return !i.disabled && !i.checkValidity(); });
-    $$('input, select, textarea', form).forEach(function (i) { if (!bad.includes(i)) { showError(i, ''); } });
-    // a group of radio buttons has one message
-    bad = bad.filter(function (i, n) { return i.type !== 'radio' || !i.name || bad.findIndex(function (o) { return o.type === 'radio' && o.name === i.name; }) === n; });
-    summarize(form, bad);
+    var bad = validateFields(form, form);
     if (bad.length) {
       e.preventDefault();
-      bad.forEach(function (i) { showError(i, messageFor(i)); });
       bad[0].focus();
     }
   }, true);
@@ -2298,6 +2375,8 @@
     input.setAttribute('autocomplete', 'off');
     if (spec.inline) {
       spec.init(p);
+      // drawn: the empty field that stood in for it in the first frame goes (matui.pickers.css)
+      wrap.classList.add('is-ready');
       syncPicker(wrap);
       return;
     }
@@ -2310,6 +2389,7 @@
     trigger.setAttribute('aria-expanded', 'false');
     trigger.innerHTML = '<span class="mat-picker__value" id="' + trigger.id + '-value"></span>' + icon(spec.icon);
     wrap.insertBefore(trigger, input.nextSibling);
+    wrap.classList.add('is-ready');
     p.trigger = trigger;
     var lab = $('label[for="' + input.id + '"]');
     if (lab) {
@@ -4033,7 +4113,7 @@
     var s = p.state, box = $('.mat-slots', p.body), el = $('.mat-slots__status', p.body);
     if (!box || !el) { return; }
     var st = slotMonth(p, isoOf(s.view).slice(0, 7)), html = '';
-    if (p.seek) { html = '<span class="mat-spinner mat-spinner--sm" aria-hidden="true"></span>' + esc(pkText('slotSeeking')); }
+    if (p.seek) { html = '<span class="mat-spinner mat-spinner--sm" aria-hidden="true"></span>' + esc(pkText(p.seek.show ? 'slotsLoading' : 'slotSeeking')); }
     else if (st === 'pending') { html = '<span class="mat-spinner mat-spinner--sm" aria-hidden="true"></span>' + esc(pkText('slotsLoading')); }
     else if (st === 'failed') { html = esc(pkText('slotsFailed')) + '<button type="button" class="mat-btn mat-btn--ghost mat-btn--sm" data-slots-retry>' + esc(pkText('retry')) + '</button>'; }
     else if (s.note) { html = esc(s.note); }
@@ -4138,8 +4218,16 @@
     }
   }
 
+  // the month of the first free appointment, with nothing chosen: where the panel opens
+  function slotShowDay(p, d) {
+    var s = p.state, active = doc.activeElement;
+    if (active && active.closest && active.closest('.mat-cal__months') && p.panel.contains(active)) { s.pendingFocus = true; }
+    s.focus = d; s.view = firstOf(d);
+    calRender(p, null);
+  }
+
   // The first day with a free time, from the first day that may be booked: in the months that are known, and for the months that are not (data-lazy) it asks for the
-  // next one and goes on when the answer is there.
+  // next one and goes on when the answer is there. The shortcut chooses that day and its first time; the opening of the panel (seek.show) only shows its month.
   function slotSeek(p) {
     var s = p.state, sk = p.seek, d = sk.from;
     for (var i = 0; d <= sk.limit && i < 800; i += 1, d = addDays(d, 1)) {
@@ -4147,16 +4235,17 @@
       if (st === 'unknown') { sk.from = d; slotRequest(p, key); slotPaintStatus(p); return; }
       if (st === 'pending') { sk.from = d; slotPaintStatus(p); return; }
       if (st === 'failed') {
+        // the month that could not be loaded is shown with its Try again (the focus goes with it: calRender keeps the day of the focus in view)
         p.seek = null;
-        s.view = firstOf(d);
+        s.focus = d; s.view = firstOf(d);
         calRender(p, null);
         return;
       }
       var free = slotLists(p, iso).free;
-      if (free.length) { p.seek = null; slotChoosePair(p, d, free[0]); return; }
+      if (free.length) { p.seek = null; if (sk.show) { slotShowDay(p, d); } else { slotChoosePair(p, d, free[0]); } return; }
     }
     p.seek = null;
-    s.note = pkText('slotNoneFound');
+    if (!sk.show) { s.note = pkText('slotNoneFound'); }
     slotPaintStatus(p);
   }
 
@@ -4184,7 +4273,14 @@
     if (!p || p.kind !== 'slot' || !month) { return; }
     delete p.slots.pending[month];
     p.slots.failed[month] = true;
-    if (pickerOpen === p && p.state) { p.seek = null; slotPaintStatus(p); calRender(p, null); }
+    if (pickerOpen === p && p.state) {
+      // a search that waited for this month stops there and shows it, with its Try again
+      var sk = p.seek;
+      p.seek = null;
+      if (sk && isoOf(sk.from).slice(0, 7) === month) { p.state.focus = sk.from; p.state.view = firstOf(sk.from); }
+      slotPaintStatus(p);
+      calRender(p, null);
+    }
   }
 
   function slotViewed(p) {
@@ -4267,6 +4363,10 @@
       setFoot(p, 'apply');
       p.foot.insertAdjacentHTML('afterbegin', '<p class="mat-slots__summary" role="status"></p>');
       calRender(p, null);
+      // Without a value the panel opens on the month of the first free appointment (as far as Next free appointment looks): on the last day of a month that is the
+      // next one, not a month in which nothing can be chosen any more. Data that is loaded per month is asked for month after month until there is one; a button the
+      // person presses first ends that.
+      if (!v) { p.seek = { from: min, limit: max || addMonths(min, 12), show: true }; slotSeek(p); }
       slotRenderDay(p);
       slotPaintChoice(p);
       return $(CAL_FOCUS, p.body) || $('[data-slots-next]', p.body);
@@ -4279,6 +4379,8 @@
     viewed: slotViewed,
     pick: slotPickDay,
     click: function (p, t, e) {
+      // the month the panel opens on is looked for only until the person does something
+      if (p.seek && p.seek.show && t.closest('button')) { p.seek = null; slotPaintStatus(p); }
       var slot = t.closest('.mat-slot');
       if (slot) { if (!slot.disabled) { slotChoose(p, slot.getAttribute('data-time')); } return; }
       if (t.closest('[data-slots-next]')) {
@@ -7509,7 +7611,8 @@
   // text, href, icon, kind, id } ] } ] }) or from local data (data-items, MatUi.search.setItems): an answer that arrives late is dropped (a counter and an AbortController), a failed request shows
   // a row and typing goes on, a slow one shows a loading row after 200 ms. The part of a title that matches the text is wrapped in mark.mat-search__hit made of DOM text nodes, never markup, and a
   // link is only followed when it is an http or https address. data-recent="key" keeps the last five choices in localStorage (per app and key) and shows them while the field is focused and empty.
-  // data-key="/,mod+k" focuses the field: a plain key that another element of the page has as data-shortcut stays that element's, mod is Ctrl or Cmd. On a phone the focused field is a
+  // data-key="/" focuses the field quietly (plain keys only, no badge in the field, no Ctrl+K: it is a search, not a command palette); a key that another element of the page has as
+  // data-shortcut stays that element's. On a phone the focused field is a
   // full-screen panel with the field on top and an X at the top right; in the header bar (.mat-topbar__search) it is an icon button there. Events on the wrapper: mat:search-select (cancelable;
   // detail.item, group, query, source) and mat:search-results (detail.query, count, source). API: MatUi.search.init / setItems / open / close / clear / focus / value.
   var SRCH_TEXT = {
@@ -7517,13 +7620,13 @@
       label: 'Search', clear: 'Clear the search', close: 'Close the search', open: 'Search',
       suggestions: 'Suggestions', recentList: 'Recent searches', recent: 'Recent searches', clearRecent: 'Clear recent', recentCleared: 'Recent searches cleared',
       count: '{0} suggestions', countOne: '1 suggestion', none: 'No results for “{0}”', noneShort: 'No results', loading: 'Searching …',
-      error: 'Search is not available', errorHint: 'You can still press Enter to search.', all: 'All results for “{0}”', hintKey: 'Press {0} to search'
+      error: 'Search is not available', errorHint: 'You can still press Enter to search.', all: 'All results for “{0}”'
     },
     de: {
       label: 'Suchen', clear: 'Suche leeren', close: 'Suche schließen', open: 'Suchen',
       suggestions: 'Vorschläge', recentList: 'Letzte Suchen', recent: 'Letzte Suchen', clearRecent: 'Verlauf löschen', recentCleared: 'Letzte Suchen gelöscht',
       count: '{0} Vorschläge', countOne: '1 Vorschlag', none: 'Keine Treffer für „{0}“', noneShort: 'Keine Treffer', loading: 'Suche läuft …',
-      error: 'Die Suche ist nicht verfügbar', errorHint: 'Mit der Eingabetaste lässt sich trotzdem suchen.', all: 'Alle Treffer für „{0}“', hintKey: '{0} drücken, um zu suchen'
+      error: 'Die Suche ist nicht verfügbar', errorHint: 'Mit der Eingabetaste lässt sich trotzdem suchen.', all: 'Alle Treffer für „{0}“'
     }
   };
 
@@ -7922,23 +8025,17 @@
     if (s.input.select) { s.input.select(); }
   }
 
-  // ---- the keys that focus a field (data-key="/,mod+k") and the hint that says which one works here
+  // ---- the plain keys that focus a field (data-key="/"): nothing is drawn for them, and a key with a modifier is not one
   function srKeyList(s) {
-    return (s.wrap.getAttribute('data-key') || '').split(',').map(function (part) {
-      var p = part.trim().toLowerCase(), mod = /^(mod|ctrl|cmd)\+/.test(p);
-      return { mod: mod, key: mod ? p.replace(/^[a-z]+\+/, '') : p };
-    }).filter(function (k) { return k.key.length > 0; });
+    return (s.wrap.getAttribute('data-key') || '').split(',').map(function (part) { return part.trim().toLowerCase(); })
+      .filter(function (k) { return k.length > 0 && !/.\+./.test(k); });
   }
   function srKeyTaken(s, key) {
     return $$('[data-shortcut]').some(function (el) { return el.getAttribute('data-shortcut') === key && !s.wrap.contains(el); });
   }
   function srKeysSync(s) {
-    var mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || '');
-    var keys = srKeyList(s).filter(function (k) { return k.mod || !srKeyTaken(s, k.key); });
-    s.hint.hidden = !keys.length;
-    s.hint.textContent = keys.length ? (keys[0].mod ? (mac ? '⌘' : 'Ctrl ') + keys[0].key.toUpperCase() : keys[0].key) : '';
-    var shortcuts = keys.map(function (k) { return k.mod ? 'Control+' + k.key.toUpperCase() + ' Meta+' + k.key.toUpperCase() : k.key; });
-    if (shortcuts.length) { s.input.setAttribute('aria-keyshortcuts', shortcuts.join(' ')); } else { s.input.removeAttribute('aria-keyshortcuts'); }
+    var keys = srKeyList(s).filter(function (k) { return !srKeyTaken(s, k); });
+    if (keys.length) { s.input.setAttribute('aria-keyshortcuts', keys.join(' ')); } else { s.input.removeAttribute('aria-keyshortcuts'); }
   }
   function srShortcut(e) {
     if (e.defaultPrevented || e.repeat || !e.key) { return; }
@@ -7947,8 +8044,8 @@
     var key = e.key.toLowerCase();
     var found = $$('.mat-search[data-key]').filter(function (w) {
       var s = w._matSearch;
-      return s && !s.input.disabled && w.getClientRects().length > 0 && srKeyList(s).some(function (k) {
-        return k.key === key && (k.mod ? (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey : !e.ctrlKey && !e.metaKey && !e.altKey && !srKeyTaken(s, k.key));
+      return s && !s.input.disabled && w.getClientRects().length > 0 && !e.ctrlKey && !e.metaKey && !e.altKey && srKeyList(s).some(function (k) {
+        return k === key && !srKeyTaken(s, k);
       });
     })[0];
     if (found) { e.preventDefault(); srFocus(found._matSearch); }
@@ -7983,9 +8080,6 @@
     s.clear.title = srText('clear');
     s.clear.innerHTML = icon('x');
     s.clear.hidden = true;
-    s.hint = srEl('kbd', 'mat-search__key');
-    s.hint.setAttribute('aria-hidden', 'true');
-    s.hint.hidden = true;
     s.close = srEl('button', 'mat-btn mat-btn--ghost mat-btn--icon mat-search__close');
     s.close.type = 'button';
     s.close.setAttribute('aria-label', srText('close'));
@@ -7996,7 +8090,6 @@
     s.field.appendChild(s.lens);
     s.field.appendChild(input);
     s.field.appendChild(s.clear);
-    s.field.appendChild(s.hint);
     s.bar.appendChild(s.close);
     // in the header bar a phone gets an icon button instead of the field
     if (s.hdr) {
@@ -8181,6 +8274,249 @@
   }
   var search = { init: initSearches, setItems: srSetItems, open: srApiOpen, close: srApiClose, clear: srApiClear, focus: function (ref) { var s = srOf(ref); if (s) { srFocus(s); } }, value: srApiValue };
 
+  // ------------------------------------------------------------------------------------------------ wizard (FORM-26, matui.controls.css)
+  // An assistant that leads through steps. There are two ways to build one. Server-driven, one page per step, it is plain markup (.mat-wizard, the bar .mat-steps, one .mat-wizard__step, the
+  // buttons as links) and needs no script. All in one page it is <form class="mat-form mat-wizard" data-wizard novalidate> with several .mat-wizard__step; this is the script that makes it
+  // one: it shows one step at a time (the others are hidden, their fields stay in the form), draws the bar (is-done, is-active with aria-current="step", the hidden text of every step),
+  // writes "Step 3 of 5: Contact" into [data-wizard-status], and moves the focus to the title of the step that comes up. The live region says the same politely. Continue
+  // ([data-wizard-next]) checks the fields of the step that is shown, like a form is checked when it is sent (FORM-05), and stays where it is when one is wrong. Back ([data-wizard-back])
+  // never checks. Skip ([data-wizard-skip]) is offered on a step that has data-optional and does not check. Enter in a field is Continue until the last step; the last step shows the real
+  // submit button ([data-wizard-submit]), which sends the form (and takes the person back to a step whose field is wrong, if one of the earlier ones is). The buttons start hidden in the
+  // markup (without the script every step is shown, one under the other, and only the submit button works). A step the server sends back with an error is the one that is shown first;
+  // otherwise data-start="2" or the first one. A step is named by its data-label, or else by the text of its title. Every move sends mat:wizard-step (cancelable: the wizard stays).
+  // The words the script writes (the bar, the status, the announcement) are WZ_TEXT, English and German; data-wz-<name> on <html> changes one. API: MatUi.wizard.init / go / next / back / current,
+  // a step is a number from 1.
+  var WZ_TEXT = {
+    en: { progress: 'Setup progress', step: 'Step {0}', stepNamed: 'Step {0}, {1}', done: 'done', current: 'current', status: 'Step {0} of {1}', statusNamed: 'Step {0} of {1}: {2}' },
+    de: { progress: 'Fortschritt der Einrichtung', step: 'Schritt {0}', stepNamed: 'Schritt {0}, {1}', done: 'erledigt', current: 'aktuell', status: 'Schritt {0} von {1}', statusNamed: 'Schritt {0} von {1}: {2}' }
+  };
+
+  function wzText(key, a, b, c) {
+    var table = WZ_TEXT[(root.lang || 'en').slice(0, 2).toLowerCase()] || WZ_TEXT.en;
+    var s = root.getAttribute('data-wz-' + key.toLowerCase()) || table[key] || WZ_TEXT.en[key] || key;
+    // a function as the replacement: a label may hold a "$&"
+    return s.replace('{0}', function () { return a === undefined ? '' : a; }).replace('{1}', function () { return b === undefined ? '' : b; }).replace('{2}', function () { return c === undefined ? '' : c; });
+  }
+  function wzOf(ref) {
+    var el = typeof ref === 'string' ? (doc.getElementById(ref) || $(ref)) : ref;
+    var r = el && el.closest ? el.closest('[data-wizard]') : null;
+    return r && r._matWizard ? r._matWizard : null;
+  }
+  function wzLabel(step) {
+    var own = step.getAttribute('data-label');
+    if (own) { return own; }
+    var title = $('.mat-wizard__title', step);
+    return title ? title.textContent.replace(/\s+/g, ' ').trim() : '';
+  }
+  function wzStatus(w) {
+    var n = w.steps.length, label = wzLabel(w.steps[w.index]);
+    return label ? wzText('statusNamed', w.index + 1, n, label) : wzText('status', w.index + 1, n);
+  }
+  // the bar: an existing ol.mat-steps is kept, one is made when there is none, and it has one item for every step
+  function wzBar(w) {
+    var bar = $('.mat-steps', w.root);
+    if (!bar) {
+      bar = doc.createElement('ol');
+      bar.className = 'mat-steps';
+      bar.setAttribute('aria-label', wzText('progress'));
+      w.steps[0].parentNode.insertBefore(bar, w.steps[0]);
+    }
+    while (bar.children.length < w.steps.length) { bar.appendChild(doc.createElement('li')); }
+    while (bar.children.length > w.steps.length) { bar.removeChild(bar.lastElementChild); }
+    return bar;
+  }
+  function wzRender(w, announce) {
+    var n = w.steps.length, cur = w.index, last = cur === n - 1;
+    w.steps.forEach(function (s, i) { s.hidden = i !== cur; });
+    $$('li', wzBar(w)).forEach(function (li, i) {
+      li.classList.toggle('is-done', i < cur);
+      li.classList.toggle('is-active', i === cur);
+      if (i === cur) { li.setAttribute('aria-current', 'step'); } else { li.removeAttribute('aria-current'); }
+      var hidden = $('.mat-sr-only', li);
+      if (!hidden) { hidden = doc.createElement('span'); hidden.className = 'mat-sr-only'; li.appendChild(hidden); }
+      var label = wzLabel(w.steps[i]);
+      var text = label ? wzText('stepNamed', i + 1, label) : wzText('step', i + 1);
+      hidden.textContent = i < cur ? text + ', ' + wzText('done') : (i === cur ? text + ', ' + wzText('current') : text);
+    });
+    var status = wzStatus(w);
+    if (w.status) { w.status.textContent = status; }
+    if (w.next) { w.next.hidden = last; }
+    if (w.submit) { w.submit.hidden = !last; }
+    if (w.back) { w.back.hidden = cur === 0; }
+    if (w.skip) { w.skip.hidden = last || !w.steps[cur].hasAttribute('data-optional'); }
+    if (announce) { w.live.textContent = status; }
+  }
+  // to a step (1 to the number of steps); false when it is the one that is shown, or when mat:wizard-step was cancelled. silent = true sends no event (an app that answers it itself)
+  function wzGo(ref, step, silent) {
+    var w = wzOf(ref);
+    var to = Math.round(Number(step)) - 1;
+    if (!w || !(to >= 0 && to < w.steps.length) || to === w.index) { return false; }
+    if (silent !== true && !w.root.dispatchEvent(new CustomEvent('mat:wizard-step', { bubbles: true, cancelable: true, detail: { wizard: w.root, from: w.index + 1, to: to + 1, direction: to > w.index ? 'forward' : 'back' } }))) { return false; }
+    w.index = to;
+    wzRender(w, true);
+    var title = $('.mat-wizard__title', w.steps[to]) || w.steps[to];
+    if (!title.hasAttribute('tabindex')) { title.setAttribute('tabindex', '-1'); }
+    title.focus();
+    return true;
+  }
+  function wzNext(ref) {
+    var w = wzOf(ref);
+    if (!w || w.index >= w.steps.length - 1) { return false; }
+    var bad = validateFields(w.form || w.root, w.steps[w.index]);
+    if (bad.length) { bad[0].focus(); return false; }
+    return wzGo(w.root, w.index + 2);
+  }
+  function wzBack(ref) { var w = wzOf(ref); return w ? wzGo(w.root, w.index) : false; }
+  function wzSkip(ref) { var w = wzOf(ref); return w && w.index < w.steps.length - 1 ? wzGo(w.root, w.index + 2) : false; }
+
+  function wzInit(el) {
+    var steps = $$('.mat-wizard__step', el).filter(function (s) { return s.closest('[data-wizard]') === el; });
+    if (!steps.length) { return; }
+    var w = el._matWizard;
+    var first = !w;
+    if (first) {
+      w = el._matWizard = { root: el, index: 0 };
+      w.live = doc.createElement('div');
+      w.live.className = 'mat-sr-only';
+      w.live.setAttribute('role', 'status');
+      w.live.setAttribute('aria-live', 'polite');
+      el.appendChild(w.live);
+    }
+    w.steps = steps;
+    w.form = el.matches('form') ? el : (el.closest('form') || $('form', el));
+    if (w.form) { w.form._matWizard = w; }
+    w.status = $('[data-wizard-status]', el);
+    w.next = $('[data-wizard-next]', el);
+    w.back = $('[data-wizard-back]', el);
+    w.skip = $('[data-wizard-skip]', el);
+    w.submit = $('[data-wizard-submit]', el);
+    if (first) {
+      var start = parseInt(el.getAttribute('data-start'), 10) - 1;
+      steps.some(function (s, i) { if ($('[aria-invalid="true"], .is-invalid', s)) { start = i; return true; } return false; });
+      w.index = start >= 0 && start < steps.length ? start : 0;
+    }
+    w.index = Math.min(w.index, steps.length - 1);
+    wzRender(w, false);
+  }
+  function initWizards(scope) {
+    if (scope && scope.matches && scope.matches('[data-wizard]')) { wzInit(scope); }
+    $$('[data-wizard]', scope).forEach(wzInit);
+  }
+  doc.addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('[data-wizard-next], [data-wizard-back], [data-wizard-skip]') : null;
+    var w = b && wzOf(b);
+    if (!w) { return; }
+    e.preventDefault();
+    if (b.hasAttribute('data-wizard-next')) { wzNext(w.root); } else if (b.hasAttribute('data-wizard-back')) { wzBack(w.root); } else { wzSkip(w.root); }
+  });
+  // Sending the form before the last step (Enter in a field) is Continue. This listener is on the window, so it runs before the check of the form, which is not made then.
+  window.addEventListener('submit', function (e) {
+    var w = e.target && e.target._matWizard;
+    if (!w || w.index >= w.steps.length - 1 || (e.submitter && e.submitter.hasAttribute('formnovalidate'))) { return; }
+    e.preventDefault();
+    e.stopPropagation();
+    wzNext(w.root);
+  }, true);
+  // Sent from the last step and refused by the check of the form: a field of an earlier step is wrong, so that step is shown (the check ran first: this listener was added after it)
+  doc.addEventListener('submit', function (e) {
+    var w = e.target && e.target._matWizard;
+    if (!w || !e.defaultPrevented) { return; }
+    var field = $$('input, select, textarea', e.target).filter(function (i) { return i.getAttribute('aria-invalid') === 'true' && i.closest('.mat-wizard__step'); })[0];
+    var at = field ? w.steps.indexOf(field.closest('.mat-wizard__step')) : -1;
+    if (at >= 0 && at !== w.index && wzGo(w.root, at + 1)) { field.focus(); }
+  }, true);
+  var wizard = { init: initWizards, go: wzGo, next: wzNext, back: wzBack, current: function (ref) { var w = wzOf(ref); return w ? w.index + 1 : 0; } };
+
+  // ------------------------------------------------------------------------------- the menus of a page in a shell's bar
+  // docs/PLATFORM.md "The menus of the window in front": a page that a shell (MatOS) shows in a frame declares its menus in <template data-app-menu> (JSON). When the frame
+  // has loaded, the shell says hello (mat-shell-hello); the page answers with its menus (mat-app-menu), only to a shell it trusts (its own origin or one of data-app-shell),
+  // and takes a chosen command (mat-app-command) only from window.parent and that origin: the event mat:app-command, and a click on [data-app-command="<command>"].
+  // data-app-command-when="changed" keeps such an item disabled until its form has changed. Outside a frame nothing happens. API: MatUi.appMenu.set / item / update.
+  var AM_COMMAND = /^[A-Za-z0-9._:-]{1,64}$/;
+  var am = { origin: null, menus: null, sent: false, changed: [] };
+  function amTemplate() { return $('template[data-app-menu]'); }
+  function amTrusts(origin) {
+    if (origin === location.origin) { return true; }
+    var t = amTemplate();
+    return !!t && (t.getAttribute('data-app-shell') || '').split(/\s+/).indexOf(origin) >= 0;
+  }
+  function amRead() {
+    var t = amTemplate();
+    if (!t) { return null; }
+    try {
+      var data = JSON.parse((t.content || t).textContent || '');
+      return data && Array.isArray(data.menus) ? data.menus : [];
+    } catch (e) { return []; }
+  }
+  function amTarget(command) { return AM_COMMAND.test(command) ? $('[data-app-command="' + command + '"]') : null; }
+  function amWaits(el) {
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') { return true; }
+    return el.getAttribute('data-app-command-when') === 'changed' && am.changed.indexOf(el.form || el.closest('form')) < 0;
+  }
+  // a copy of the menus with the state of their elements: an item of a command whose element waits (disabled, or its form unchanged) is disabled, unless the page said otherwise
+  function amState(items) {
+    return items.map(function (it) {
+      if (!it || typeof it !== 'object') { return it; }
+      var copy = {};
+      Object.keys(it).forEach(function (k) { copy[k] = it[k]; });
+      if (Array.isArray(it.items)) { copy.items = amState(it.items); }
+      var el = typeof it.command === 'string' && it.disabled === undefined ? amTarget(it.command) : null;
+      if (el) { copy.disabled = amWaits(el); }
+      return copy;
+    });
+  }
+  function amMenus() { return am.menus || amRead(); }
+  function amSend() {
+    var menus = amMenus();
+    if (!am.origin || (!menus && !am.sent)) { return; }
+    am.sent = true;
+    window.parent.postMessage({ type: 'mat-app-menu', version: 1, menus: amState(menus || []) }, am.origin);
+  }
+  function amHas(items, command) {
+    return items.some(function (it) { return it && !it.hidden && !it.disabled && (it.command === command || (Array.isArray(it.items) && amHas(it.items, command))); });
+  }
+  function amRun(command) {
+    var menus = amMenus();
+    if (!menus || !AM_COMMAND.test(command) || !amHas(amState(menus), command)) { return; }
+    (amTemplate() || doc.body).dispatchEvent(new CustomEvent('mat:app-command', { bubbles: true, detail: { command: command } }));
+    var el = amTarget(command);
+    if (el && !amWaits(el)) { el.click(); }
+  }
+  if (window.parent !== window) {
+    window.addEventListener('message', function (e) {
+      if (e.source !== window.parent || !e.data || typeof e.data !== 'object') { return; }
+      if (e.data.type === 'mat-shell-hello' && amTrusts(e.origin)) { am.origin = e.origin; amSend(); return; }
+      if (e.data.type === 'mat-app-command' && am.origin && e.origin === am.origin && typeof e.data.command === 'string') { amRun(e.data.command); }
+    });
+    // a form with an element that waits for a change: the first change offers its item
+    var amChange = function (e) {
+      var form = e.target && e.target.form;
+      if (!form || am.changed.indexOf(form) >= 0 || !$('[data-app-command-when="changed"]', form)) { return; }
+      am.changed.push(form);
+      amSend();
+    };
+    doc.addEventListener('input', amChange, true);
+    doc.addEventListener('change', amChange, true);
+  }
+  function amFind(items, command, fn) {
+    items.forEach(function (it) {
+      if (!it || typeof it !== 'object') { return; }
+      if (it.command === command) { fn(it); }
+      if (Array.isArray(it.items)) { amFind(it.items, command, fn); }
+    });
+  }
+  var appMenu = {
+    set: function (menus) { am.menus = Array.isArray(menus) ? menus : null; amSend(); },
+    item: function (command, props) {
+      if (!am.menus) { am.menus = amRead() || []; }
+      amFind(am.menus, command, function (it) {
+        ['disabled', 'checked', 'hidden', 'label'].forEach(function (k) { if (props && Object.prototype.hasOwnProperty.call(props, k)) { it[k] = props[k]; } });
+      });
+      amSend();
+    },
+    update: function () { am.menus = null; amSend(); }
+  };
+
   // ------------------------------------------------------------------------------------------------------- init
   // a meter is filled by data: <div class="mat-meter__fill" data-value="63"> (no inline style in the markup)
   function fillMeters(scope) {
@@ -8220,6 +8556,7 @@
     initTrees();
     initUploads();
     initSearches();
+    initWizards();
     // the saved state of the submenus is applied without animating them
     root.classList.add('mat-nav-init');
     restoreBranches();
@@ -8246,7 +8583,7 @@
   if (doc.readyState === 'loading') { doc.addEventListener('DOMContentLoaded', init); } else { init(); }
 
   window.MatUi = {
-    version: '0.11.0',
+    version: '0.18.1',
     dialog: { open: openDialog, close: closeDialog },
     confirm: confirmDialog,
     alert: alertDialog,
@@ -8269,6 +8606,8 @@
     tree: tree,
     upload: { init: initUploads, files: upFiles, add: upAddFiles, remove: upRemoveFile, clear: upClearFiles, setProgress: upSetProgress, setError: upSetError },
     search: search,
-    refresh: function (scope) { refreshDependents(scope); fillMeters(scope); initForms(scope); applyColours(scope); initPickers(scope); initOtps(scope); initCalendars(scope); initCarousels(scope); initSchedules(scope); initItemLists(scope); initRatings(scope); initTables(scope); initTrees(scope); initUploads(scope); initSearches(scope); restoreGroups(scope); }
+    wizard: wizard,
+    appMenu: appMenu,
+    refresh: function (scope) { refreshDependents(scope); fillMeters(scope); initForms(scope); applyColours(scope); initPickers(scope); initOtps(scope); initCalendars(scope); initCarousels(scope); initSchedules(scope); initItemLists(scope); initRatings(scope); initTables(scope); initTrees(scope); initUploads(scope); initSearches(scope); initWizards(scope); restoreGroups(scope); }
   };
 })();

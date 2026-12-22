@@ -242,6 +242,11 @@ body.nav-open .admin-menu-toggle span:nth-child(3) { transform: translateY(-6px)
 .admin-content { padding: 32px; max-width: 1840px; width: 100%; }
 /* Keep single text inputs readable on wide screens (lists/tables still use full width). */
 .card .form-field > input:not([type=color]),
+.card .form-field > .mat-picker,
+.card .form-field > .image-field,
+.card .form-field > textarea:not(.code):not(.code-area):not(.ai-prompt):not([data-code]):not([spellcheck=false]),
+.card .form-field > :is(.help, .muted),
+.card .checkbox-row + :is(.help, .muted),
 .card .form-field > .color-field,
 .card .form-field > .optcolor,
 .card .form-field > select { max-width: 760px; }
@@ -253,14 +258,10 @@ body.nav-open .admin-menu-toggle span:nth-child(3) { transform: translateY(-6px)
 .page-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px; gap: 16px; flex-wrap: wrap; }
 .page-head h1 { font-size: 26px; margin: 0; }
 
-/* The page title already appears in the top bar, so the per-page <h1> is redundant: hide it (keeping
-   any action buttons in the header row), and collapse the whole row when the title was its only child. */
-.admin-content .page-head > h1, .admin-content .page-head > div > h1 { display: none; }   /* the topbar already names the page */
-.admin-content .page-head:not(:has(> :not(h1))) { display: none; margin: 0; }
-
-/* Same for the <h2> above a list: the tab or the page title already names it, so repeating it right
+/* The page's <h1> is shown (MatUi SHELL-09; drawn in admin-matui.css). The <h2> above a list stays hidden: the tab or the page title already names it, so repeating it right
    in front of the toolbar says nothing. Scoped to [data-list] so section headings elsewhere stay. */
-.admin-content [data-list] > .page-head > h2 { display: none; }
+.admin-content [data-list] > .page-head > h2:not(.list-title) { display: none; }
+.admin-content [data-list] > .page-head:not(:has(> :not(h2)), :has(> .list-title)) { display: none; }
 
 /* Clickable list rows (menu list) */
 .block-item-link { text-decoration: none; color: inherit; cursor: pointer; }
@@ -283,7 +284,7 @@ body.nav-open .admin-menu-toggle span:nth-child(3) { transform: translateY(-6px)
 .label-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .slot-detect { margin-top: 8px; font-size: 13px; }
 .slot-detect.muted { color: var(--muted); }
-.slot-detect.has-slots { color: #2b6a2b; }
+.slot-detect.has-slots { color: var(--ok-fg, #2b6a2b); }
 .slot-detect code { background: var(--ok-bg); padding: 2px 7px; border-radius: 5px; margin-right: 4px; }
 
 /* Component field rows */
@@ -329,10 +330,10 @@ textarea.cp-sample-inp { resize: vertical; min-height: 0; }
 .cp-debug { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 14px; font-size: 13px; }
 .cp-dbg-row { display: flex; gap: 12px; align-items: baseline; padding: 4px 0; flex-wrap: wrap; }
 .cp-dbg-row > span { color: var(--muted); min-width: 210px; }
-.cp-dbg-row .cp-warn { color: #b3261e; }
+.cp-dbg-row .cp-warn { color: var(--err-fg, #b3261e); }
 .cp-debug code { background: var(--surface-2); padding: 2px 8px; border-radius: 5px; font-size: 12.5px; margin: 0 2px 2px 0; display: inline-block; }
 .cp-debug code.cp-bad { background: var(--err-bg); color: var(--err-fg); }
-.cp-dbg-ok { color: #2b6a2b; padding: 6px 0; }
+.cp-dbg-ok { color: var(--ok-fg, #2b6a2b); padding: 6px 0; }
 .cp-dbg-out { margin-top: 10px; }
 .cp-dbg-out-label { color: var(--muted); margin-bottom: 5px; }
 .cp-dbg-out pre { background: #0f1115; color: #d6d6d6; border-radius: 8px; padding: 12px 14px; overflow-x: auto; max-height: 220px; font-family: ui-monospace, monospace; font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; margin: 0; }
@@ -577,7 +578,7 @@ table.data td .form-grid > .field > label { position: absolute; width: 1px; heig
 .icon-tile { display: inline-flex; align-items: center; justify-content: center; height: 46px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); cursor: pointer; color: var(--ink); }
 .icon-tile .ti { font-size: 22px; }
 .icon-tile:hover { border-color: var(--accent); }
-.icon-tile.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, #fff); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.icon-tile.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 /* Die erste Kachel: „kein Symbol“. Gleiche Größe, gleiche Stelle, gleiches Verhalten wie jede
    andere — unterschieden allein durch die gedämpfte Fläche (--bg-alt, die es im Admin schon gibt)
    und das X. Die Auswahlmarkierung .icon-tile.sel wiegt schwerer (zwei Klassen gegen eine) und
@@ -599,7 +600,7 @@ button.icon-current-preview:focus-visible { outline: 2px solid var(--accent); ou
 button.icon-current-preview.is-empty { background: var(--bg-alt); color: var(--muted); }
 /* Ein gespeicherter Name, den die Schrift nicht kennt. Er BLEIBT stehen — die Farbe sagt nur, dass
    er nichts zeichnen wird. */
-.icon-current-name.is-unknown { color: #b45309; }
+.icon-current-name.is-unknown { color: var(--warn-fg, #b45309); }
 /* Das Rohfeld: sichtbar, solange kein Skript läuft. Danach setzt das Skript [hidden]. */
 .icon-picker .icon-raw { max-width: 320px; }
 
@@ -687,9 +688,9 @@ textarea.code { font-family: var(--font-mono, ui-monospace, monospace); font-siz
 .code-block { background: #0f1115; color: #e6e6e6; border-radius: 8px; padding: 12px 14px; overflow-x: auto; margin: 8px 0 0; }
 .code-block code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 13px; }
 .update-result { margin-left: 12px; font-weight: 600; }
-.update-result.ok { color: #16a34a; }
+.update-result.ok { color: var(--ok-fg, #16a34a); }
 .update-result.update { color: var(--accent); }
-.update-result.warn { color: #b45309; }
+.update-result.warn { color: var(--warn-fg, #b45309); }
 
 .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; margin-bottom: 8px; }
 .stat { background: var(--surface); border: 1px solid var(--line); padding: 22px; min-width: 0; overflow-wrap: anywhere; }
@@ -823,6 +824,12 @@ table.data .btn { white-space: nowrap; }
 /* Live preview: the real public page rendered with this template, scaled down to a thumbnail. */
 .tpl-preview { display: block; height: 180px; overflow: hidden; border-bottom: 1px solid var(--line); position: relative; background: #fff; }
 .tpl-iframe { position: absolute; top: 0; left: 0; width: 1280px; height: 960px; border: 0; transform: scale(0.2); transform-origin: top left; pointer-events: none; background: #fff; }
+/* a phone: one card per row over the full width, the preview as wide as the card (375% x 0.2667 = 100%) */
+@media (max-width: 600px) {
+    .tpl-grid { grid-template-columns: minmax(0, 1fr); }
+    .tpl-card { width: auto; }
+    .tpl-preview .tpl-iframe { width: 375%; transform: scale(.26667); }
+}
 .tpl-card-foot { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
 .tpl-name { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .tpl-name .muted-font { color: var(--muted); font-weight: 400; font-size: 12px; }
@@ -852,7 +859,10 @@ a.tab { display: inline-block; text-decoration: none; }
    form by the form= attribute. */
 .form-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
 .form-actions .inline-form { display: block; margin: 0; }
-.backup-group { border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px; }
+/* One list of areas with a line between them, not eleven frames with a gap. */
+.backup-group { border-bottom: 1px solid var(--line); padding: 2px 4px; }
+.backup-group:last-of-type { border-bottom: 0; }
+.form-grid:has(> .backup-group) { gap: 0; }
 .backup-group > summary { display: flex; align-items: center; gap: 10px; list-style: none; cursor: pointer; padding: 8px 4px; }
 .backup-group > summary::-webkit-details-marker { display: none; }
 .backup-group > summary::before { content: "▸"; color: var(--muted); font-size: 12px; transition: transform .15s; }
@@ -1020,7 +1030,7 @@ a.tab { display: inline-block; text-decoration: none; }
 .le-sidebar .block-item:hover { border-color: var(--accent); }
 .le-sidebar .drag-handle { padding: 0 2px; }
 .b-open { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; text-decoration: none; color: inherit; }
-.le-sidebar .b-icon { width: 34px; height: 34px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; background: #eaf0fe; color: var(--accent); flex-shrink: 0; }
+.le-sidebar .b-icon { width: 34px; height: 34px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent); flex-shrink: 0; }
 .le-sidebar .b-icon svg { width: 18px; height: 18px; }
 .b-info { display: flex; flex-direction: column; min-width: 0; }
 .b-type { font-weight: 600; font-size: 14px; }
@@ -1075,10 +1085,6 @@ a.tab { display: inline-block; text-decoration: none; }
 .le-pagepick .mat-rs-trigger .mat-rs-opt-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .le-pagepick .mat-rs-trigger .mat-rs-opt-title { font-size: 14px; }
 .le-pagepick .mat-rs-trigger .mat-rs-opt-desc { font-size: 12px; }
-/* Trigger is a .btn-ghost, which inverts on hover — badge and path have to come along or they
-   disappear into the black. */
-.le-pagepick .mat-rs-trigger:hover .badge { background: rgba(255, 255, 255, .18); color: #fff; }
-.le-pagepick .mat-rs-trigger:hover .mat-rs-opt-desc { color: rgba(255, 255, 255, .75); }
 .le-pagepick .mat-rs-menu { min-width: 340px; }
 .le-pagepick .ps-search { padding: 10px 10px 4px; }
 .le-pagepick .mat-rs-scroll { max-height: min(60vh, 460px); }
@@ -1612,7 +1618,7 @@ a.tab { display: inline-block; text-decoration: none; }
 .pf-ctx-item { width: 100%; text-align: left; background: none; border: 0; cursor: pointer;
     padding: 8px 10px; border-radius: 7px; font: inherit; font-size: 13px; color: var(--black, #111); }
 .pf-ctx-item:hover, .pf-ctx-item:focus-visible { background: var(--surface-2); }
-.pf-ctx-item.is-danger { color: #dc2626; }
+.pf-ctx-item.is-danger { color: var(--err-fg, #dc2626); }
 .pf-ctx-item.is-danger:hover, .pf-ctx-item.is-danger:focus-visible { background: var(--err-bg); }
 
 .pf-main { display: flex; flex-direction: column; min-width: 0; }
@@ -1671,8 +1677,8 @@ a.tab { display: inline-block; text-decoration: none; }
 .ai-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .ai-col .ai-lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; opacity: .6; margin-bottom: 4px; }
 .ai-col .ai-text { white-space: pre-wrap; word-break: break-word; font-size: 14px; }
-.ai-before .ai-text { color: #b91c1c; }
-.ai-after .ai-text { color: #15803d; }
+.ai-before .ai-text { color: var(--err-fg, #b91c1c); }
+.ai-after .ai-text { color: var(--ok-fg, #15803d); }
 .ai-swatch { display: inline-block; width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--line); vertical-align: -3px; margin-right: 6px; }
 .ai-pagegen-list { max-height: 46vh; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
 .ai-pagegen-item { display: grid; grid-template-columns: auto auto 1fr; align-items: baseline; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
@@ -1783,12 +1789,12 @@ a.tab { display: inline-block; text-decoration: none; }
 .stats-chart { display: block; width: 100%; height: 170px; }
 .stats-chart .hit { fill: transparent; }
 .stats-chart g:hover .hit { fill: rgba(0, 0, 0, .035); }
-.stats-chart .views { fill: color-mix(in srgb, var(--accent) 30%, #fff); }
+.stats-chart .views { fill: color-mix(in srgb, var(--accent) 30%, var(--surface)); }
 .stats-chart .visitors { fill: var(--accent); }
 .stats-chart .axis { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .stats-chart-axis { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 12.5px; margin-top: 6px; }
 .stats-legend i { display: inline-block; width: 10px; height: 10px; margin: 0 4px 0 10px; vertical-align: -1px; }
-.stats-legend i.views { background: color-mix(in srgb, var(--accent) 30%, #fff); }
+.stats-legend i.views { background: color-mix(in srgb, var(--accent) 30%, var(--surface)); }
 .stats-legend i.visitors { background: var(--accent); }
 .stats-chart-card { margin-top: 16px; }
 .stats-chart-empty { display: flex; align-items: center; justify-content: center; height: 170px; margin: 0; }
@@ -1802,14 +1808,11 @@ table.stats-table td.stats-key { overflow: hidden; text-overflow: ellipsis; whit
 .dash-bars.stats-spark { width: 160px; margin-top: 0; gap: 2px; }
 table.data th.num, table.data td.num { text-align: right; }
 
-/* Dashboard cards of one row are the same height: each shows a fixed number of rows and ends in its "Alle anzeigen"
-   footer, so a busy card does not stretch its row and a quiet one does not leave a hole. On a phone they stack and
-   simply grow; an expanded card (in-place "Alle anzeigen") grows too. */
-/* A MINIMUM height, never a fixed one: the list cards are cut to CardRows lines anyway, but a card of facts (Website, with an
-   update badge and a few wrapped lines) grew past a fixed 530 px and its content ran out over the bottom edge. Cards in a row
-   stretch to the tallest, so the row stays even. */
+/* Dashboard cards of one row are the same height: the grid stretches them to the tallest, and each list card is cut to CardRows lines
+   and ends in its "Alle anzeigen" footer. No height of their own: a fixed or minimum one (it was 530 px) left half of a quiet card
+   empty. On a phone they stack and simply grow; an expanded card (in-place "Alle anzeigen") grows too. */
 .dash-grid:has(> .card.dash-card) { align-items: stretch; }
-.dash-grid > .card.dash-card { display: flex; flex-direction: column; min-height: 530px; }
+.dash-grid > .card.dash-card { display: flex; flex-direction: column; }
 .dash-card .kv-label { flex-basis: 130px; }   /* a card is narrower than a page: the 200 px label column left the values too little */
 /* …but on a phone a .kv is a COLUMN (label above value), where a flex-basis is a HEIGHT: the 130 px left a 130 px gap
    under every label of a dashboard card (the cloud's "System" card). This rule is more specific than the phone rule's
@@ -1819,13 +1822,14 @@ table.data th.num, table.data td.num { text-align: right; }
 /* One line per row in a card (the full text is on the list page), so six rows always fit. */
 .dash-card table.data:not(.dash-attention) { table-layout: fixed; width: 100%; }
 .dash-card table.data:not(.dash-attention) td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A cell that is only an icon: the cell's own padding left it 6 px of its 34, and the icon became "…". */
+.dash-card table.data:not(.dash-attention) td:first-child:has(> .ti:only-child) { padding-left: 0; padding-right: 0; text-align: center; text-overflow: clip; }
 /* table.data narrows its last column to fit row buttons; a card's last column is content and takes its share. */
 .dash-card table.data:not(.dash-attention) td:last-child, .dash-card table.data:not(.dash-attention) th:last-child { width: auto; }
 .dash-card > .dash-card-body { flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .dash-card > .dash-card-foot { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; margin-top: auto; border-top: 1px solid var(--line); }
-.dash-grid > .card.dash-card.expanded { height: auto; min-height: 530px; }
 .dash-card.expanded > .dash-card-body { overflow: visible; }
-@media (max-width: 860px) { .dash-grid > .card.dash-card, .dash-grid > .card.dash-card.expanded { height: auto; min-height: 0; } .dash-card > .dash-card-body { overflow: visible; } }
+@media (max-width: 860px) { .dash-card > .dash-card-body { overflow: visible; } }
 /* A long message in a dashboard card stays one line (six rows must fit); the full text is on the list page. */
 .dash-card .dash-clip { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 
@@ -1905,7 +1909,7 @@ body.fe-mobile-page > .pf-ctx .pf-ctx-item { padding: 14px 20px; font-size: 16px
 /* Braucht Aufmerksamkeit, full list: what, and what it comes down to. On a phone the cause goes under the line. */
 table.attention-list col.attention-detail-col { width: 42%; }
 table.data.attention-list td.attention-why { white-space: normal; overflow-wrap: anywhere; font-size: 13.5px; }
-.attention-err { color: #b91c1c; font-size: 12.5px; margin-top: 2px; }
+.attention-err { color: var(--err-fg, #b91c1c); font-size: 12.5px; margin-top: 2px; }
 /* On a phone the rows stop being a table (its fixed layout would keep the column widths) and stack. */
 @media (max-width: 860px) {
     table.data.attention-list, table.attention-list tbody { display: block; white-space: normal; }

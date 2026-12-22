@@ -47,12 +47,14 @@
                 var tags = (el.getAttribute('data-tags') || '').toLowerCase().split(/\s+/);
                 return tags.indexOf(tag) !== -1;
             });
-            var pages = pageSize ? Math.max(1, Math.ceil(matched.length / pageSize)) : 1;
+            // A row that belongs to the one above it (data-pg-child: a page's other language) is counted and paged with it, never alone at the top of the next page.
+            var no = -1, place = matched.map(function (el) { if (no < 0 || !el.hasAttribute('data-pg-child')) no++; return no; });
+            var pages = pageSize ? Math.max(1, Math.ceil((no + 1) / pageSize)) : 1;
             if (page >= pages) page = pages - 1;
             if (page < 0) page = 0;
             all.forEach(function (el) { el.hidden = true; });
             matched.forEach(function (el, i) {
-                el.hidden = pageSize ? (i < page * pageSize || i >= (page + 1) * pageSize) : false;
+                el.hidden = pageSize ? (place[i] < page * pageSize || place[i] >= (page + 1) * pageSize) : false;
             });
             if (emptyEl) emptyEl.hidden = matched.length !== 0;
             // Grouped tables (a header row data-list-group="g" above its rows data-list-in="g"): a header stays only
@@ -64,6 +66,11 @@
             });
             renderPager(pages);
         }
+        // The page scrolls inside MatUi's .mat-main, not in the window: back to the list's start there.
+        function toTop() {
+            var top = root.getBoundingClientRect().top;
+            if (top < 0) root.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        }
         function renderPager(pages) {
             if (!pager) return;
             pager.innerHTML = '';
@@ -72,7 +79,7 @@
                 var b = document.createElement('button');
                 b.type = 'button'; b.className = 'pager-btn' + (i === page ? ' active' : '');
                 b.textContent = i + 1;
-                b.addEventListener('click', function () { page = i; apply(); window.scrollTo({ top: 0, behavior: 'smooth' }); });
+                b.addEventListener('click', function () { page = i; apply(); toTop(); });
                 pager.appendChild(b);
             })(i);
         }
@@ -162,7 +169,8 @@
         if (to !== null) bar.scrollTo({ left: to, behavior: smooth ? 'smooth' : 'auto' });
     }
     document.querySelectorAll('.tabs').forEach(function (bar) {
-        reveal(bar, bar.querySelector('.tab.active'), false);
+        // once the page's own script has run: it is the one that marks the tab of ?tab=… active
+        document.addEventListener('DOMContentLoaded', function () { reveal(bar, bar.querySelector('.tab.active'), false); });
         bar.addEventListener('click', function (e) {
             var t = e.target.closest('.tab');
             if (t) setTimeout(function () { reveal(bar, t, true); }, 0);

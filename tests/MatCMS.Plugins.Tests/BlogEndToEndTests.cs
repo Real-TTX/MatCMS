@@ -124,7 +124,7 @@ public class BlogEndToEndTests : IClassFixture<AppFactory>
         using (var scope = _app.Services.CreateScope())
             id = (await scope.ServiceProvider.GetRequiredService<AppDbContext>().Plugins.FirstAsync(p => p.Key == "blog")).Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var plugins = await admin.GetStringAsync("/admin/plugins");
-        Assert.Contains("ti-rosette-discount-check", plugins);
+        Assert.Contains("ti-discount-check", plugins);   // rosette-discount-check is not in the shipped icon set: the badge stood there without its icon
 
         async Task Toggle() => await AppFactory.PostAsync(admin, "/admin/plugins?handler=Toggle&id=" + id,
             new() { ["__RequestVerificationToken"] = AppFactory.Token(await admin.GetStringAsync("/admin/plugins"))! });

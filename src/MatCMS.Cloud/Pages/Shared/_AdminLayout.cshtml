@@ -33,11 +33,23 @@
     if (string.IsNullOrEmpty(currentCulture)) currentCulture = MatCMS.Cloud.Services.Localizer.FallbackCulture;
     var returnUrl = Context.Request.Path + Context.Request.QueryString;
     var bare = ViewData["NoSidebar"] is true;
+    // The breadcrumb names the list a page belongs to ("Profile / Standard") — by its folder, unless the page names its own parent.
+    var crumbParent = ViewData["CrumbParent"] as string;
+    var crumbUrl = ViewData["CrumbParentUrl"] as string;
+    if (crumbParent is null && (ViewContext.RouteData.Values["page"] as string)?.Split('/') is { Length: 4 } crumbPage && crumbPage[3] != "Index")
+    {
+        crumbParent = crumbPage[2] switch
+        {
+            "Instances" => T["nav.instances"], "Profiles" => T["nav.profiles"], "Store" => T["nav.store"], "Users" => T["nav.users"], "Settings" => T["nav.settings"],
+            "OAuthClients" => T["oauthclients.title"], "ApiKeys" => T["apikeys.title"], "Cleanup" => T["cleanup.title"], _ => null,
+        };
+        crumbUrl = crumbPage[2] == "ApiKeys" ? "/admin/settings?tab=api" : "/admin/" + crumbPage[2].ToLowerInvariant();
+    }
 }
 <!DOCTYPE html>
 @* The same MatUi shell as the CMS's back office (MatCMS.Shared.Web: lib/matui/matui.css, css/admin-matui.css,
    js/admin-shell.js) — the two admins look and work alike. The cloud keeps its instance switcher in the bar. *@
-<html lang="@currentCulture" data-app="matcms" data-theme="@theme" data-density="compact" data-dlg-ok="@T["dialog.ok"]" data-dlg-cancel="@T["action.cancel"]" data-dlg-close="@T["action.close"]" data-dlg-confirm="@T["dialog.confirm"]" data-dlg-notice="@T["dialog.notice"]" data-dlg-input="@T["dialog.input"]" data-mat-sprite="@Url.Content("~/_content/MatCMS.Shared.Web/lib/matui/matui-icons.svg")">
+<html lang="@currentCulture" data-app="matcms" data-theme="@theme" data-density="compact" data-look="airy" data-dlg-ok="@T["dialog.ok"]" data-dlg-cancel="@T["action.cancel"]" data-dlg-close="@T["action.close"]" data-dlg-confirm="@T["dialog.confirm"]" data-dlg-notice="@T["dialog.notice"]" data-dlg-input="@T["dialog.input"]" data-mat-sprite="@Url.Content("~/_content/MatCMS.Shared.Web/lib/matui/matui-icons.svg")">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -156,6 +168,10 @@
                         }
                         else
                         {
+                            if (!string.IsNullOrEmpty(crumbParent) && crumbParent != title)
+                            {
+                                <li class="mat-hide-sm"><a href="@(crumbUrl ?? "/admin")">@crumbParent</a></li>
+                            }
                             <li aria-current="page">@title</li>
                         }
                     </ol>
@@ -187,14 +203,7 @@
             </header>
 
             <main class="mat-page mat-page--wide admin-content" id="main">
-                @if (TempData["Flash"] is string flash && !string.IsNullOrWhiteSpace(flash))
-                {
-                    <div class="alert alert-success">@flash</div>
-                }
-                @if (TempData["FlashError"] is string flashError && !string.IsNullOrWhiteSpace(flashError))
-                {
-                    <div class="alert alert-error">@flashError</div>
-                }
+                @MatCMS.Shared.Web.FlashMessage.Render(TempData["Flash"], TempData["FlashError"])
                 @RenderBody()
             </main>
         </div>

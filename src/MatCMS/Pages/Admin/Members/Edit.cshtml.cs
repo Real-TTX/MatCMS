@@ -13,7 +13,8 @@ public class EditModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly MemberService _members;
-    public EditModel(AppDbContext db, MemberService members) { _db = db; _members = members; }
+    private readonly Localizer _t;
+    public EditModel(AppDbContext db, MemberService members, Localizer t) { _db = db; _members = members; _t = t; }
 
     [BindProperty] public InputModel Input { get; set; } = new();
     public List<string> AllRoles { get; private set; } = new();
@@ -39,7 +40,7 @@ public class EditModel : PageModel
         if (id is int mid)
         {
             var m = await _db.SiteMembers.FindAsync(mid);
-            if (m is null) return RedirectToPage("Index");
+            if (m is null) return RedirectToPage("/Admin/Users/Index", new { tab = "members" });
             Input = new InputModel
             {
                 Id = m.Id, Username = m.Username, DisplayName = m.DisplayName, Email = m.Email,
@@ -54,9 +55,9 @@ public class EditModel : PageModel
     public async Task<IActionResult> OnPostResetTwoFactorAsync(int id, [FromServices] MemberTwoFactorService twoFactor)
     {
         var m = await _db.SiteMembers.FindAsync(id);
-        if (m is null) return RedirectToPage("Index");
+        if (m is null) return RedirectToPage("/Admin/Users/Index", new { tab = "members" });
         await twoFactor.DisableAsync(m);
-        TempData["Flash"] = "Die Zwei-Faktor-Anmeldung von " + (string.IsNullOrWhiteSpace(m.DisplayName) ? m.Username : m.DisplayName) + " ist ausgeschaltet.";
+        TempData["Flash"] = _t["members.twofaResetDone", string.IsNullOrWhiteSpace(m.DisplayName) ? m.Username : m.DisplayName];
         return RedirectToPage(new { id });
     }
 
@@ -67,24 +68,24 @@ public class EditModel : PageModel
         var username = (Input.Username ?? "").Trim();
         if (username.Length == 0)
         {
-            Error = "Benutzername ist erforderlich.";
+            Error = _t["members.errUsername"];
             return Page();
         }
         if (await _db.SiteMembers.AnyAsync(m => m.Username == username && m.Id != Input.Id))
         {
-            Error = $"Der Benutzername „{username}“ ist bereits vergeben.";
+            Error = _t["members.errUsernameTaken", username];
             return Page();
         }
 
         var email = MemberService.NormalizeEmail(Input.Email);
         if (email.Length > 0 && !MemberService.IsValidEmail(email))
         {
-            Error = "Die E-Mail-Adresse ist ungültig.";
+            Error = _t["members.errEmail"];
             return Page();
         }
         if (email.Length > 0 && await _db.SiteMembers.AnyAsync(m => m.Email == email && m.Id != Input.Id))
         {
-            Error = $"Die E-Mail-Adresse „{email}“ gehört schon zu einem anderen Konto.";
+            Error = _t["members.errEmailTaken", email];
             return Page();
         }
 
@@ -96,7 +97,7 @@ public class EditModel : PageModel
         {
             if (string.IsNullOrEmpty(Input.Password))
             {
-                Error = "Ein Passwort ist beim Anlegen erforderlich.";
+                Error = _t["members.errPassword"];
                 return Page();
             }
             _db.SiteMembers.Add(new SiteMember
@@ -113,7 +114,7 @@ public class EditModel : PageModel
         else
         {
             var m = await _db.SiteMembers.FindAsync(Input.Id);
-            if (m is null) return RedirectToPage("Index");
+            if (m is null) return RedirectToPage("/Admin/Users/Index", new { tab = "members" });
             m.Username = username;
             m.DisplayName = (Input.DisplayName ?? "").Trim();
             if (m.Email != email) { m.Email = email; m.EmailConfirmedAt = email.Length > 0 ? DateTime.UtcNow : null; }
@@ -124,7 +125,7 @@ public class EditModel : PageModel
         }
 
         await _db.SaveChangesAsync();
-        TempData["Flash"] = IsNew ? "Mitglied angelegt." : "Mitglied gespeichert.";
-        return RedirectToPage("Index");
+        TempData["Flash"] = _t["members.saved"];
+        return RedirectToPage("/Admin/Users/Index", new { tab = "members" });
     }
 }

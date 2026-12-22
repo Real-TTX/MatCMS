@@ -6,21 +6,21 @@
     var h = Model.Host;
     var name = Hosts.Name(n);
     ViewData["Title"] = name;
+    // A host is a page of its own under Hosting → Hosts: the way back is the breadcrumb, not a second row of tabs above its own.
+    ViewData["CrumbParent"] = T["hosting.navHosts"]; ViewData["CrumbParentUrl"] = Url.Page("/Admin/Hosting/Nodes/Index");
     var now = DateTime.UtcNow;
     var on = n?.IsOnline(now) ?? (h?.Online ?? false);
     // "Dieser Host": proxy and port settings only matter while the module provisions and routes sites.
     var showProxy = n is not null || Model.ModuleEnabled;
 }
-<partial name="_HostingTabs" model='"nodes"' />
-
 <div class="page-head">
-    <h1>@Hosts.Html(n)</h1>
-    <div class="list-toolbar">
+    <h1>
+        @Hosts.Html(n)
         @if (n?.Revoked == true) { <span class="badge badge-err">@T["nodes.revoked"]</span> }
         else if (n is not null && n.LastSeenAt is null) { <span class="badge badge-new">@T["nodes.neverSeen"]</span> }
         else if (n is null && !(h?.Online ?? false)) { <span class="badge badge-err">@T["settings.dockerUnreachable"]</span> }
         else { <span class="badge @(on ? "badge-on" : "badge-err")">@(on ? T["nodes.online"] : T["nodes.offline"])</span> }
-    </div>
+    </h1>
 </div>
 
 @* The one moment the token is visible (after creating or rotating) — it is stored as a hash only. *@

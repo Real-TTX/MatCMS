@@ -25,6 +25,8 @@ public static partial class GuideAdmin
             .Page("entries/{id}", null, EntryAsync)
             .Page("translations", null, TranslationsAsync)
             .Page("translations/{kind}/{id}", null, TranslateAsync)
+            .Page("fields", null, FieldsAsync)
+            .Page("fields/{id}", null, FieldAsync)
             .Page("languages", null, LanguagesAsync)
             .Page("print", null, PrintAsync)
             .Link("guestguide.home.title", "start", "ti-layout-dashboard")
@@ -39,6 +41,7 @@ public static partial class GuideAdmin
             .Link(GuestGuidePlugin.GroupLook, SettingsUrl(GuestGuidePlugin.GroupLook), "ti-device-mobile", "guestguide.nav.settings")
             .Link(GuestGuidePlugin.GroupStay, SettingsUrl(GuestGuidePlugin.GroupStay), "ti-clock")
             .Link(GuestGuidePlugin.GroupCards, SettingsUrl(GuestGuidePlugin.GroupCards), "ti-qrcode")
+            .Link("guestguide.admin.fields", "fields", "ti-forms", null, false, "fields/{id}")
             .Link("guestguide.admin.languages", "languages", "ti-world");
         b.Admin.Tile(TileAsync);
         b.Admin.Attention(AttentionAsync);

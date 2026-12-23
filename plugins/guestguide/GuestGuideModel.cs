@@ -28,7 +28,11 @@ public sealed record Unit(long Id, string Slug, string Name, string Summary, str
 {
     /// <summary>The secret part is protected by the QR key (default) — the other way is "open": everybody with the address sees it.</summary>
     public bool Open => SecretMode == "open";
-    public bool HasSecrets => WifiPass.Length > 0 || Access.Length > 0;
+    /// <summary>0.9: the host's own fields with a value, as the visitor sees them (<see cref="GuideFields"/>) — filled only by <see cref="GuideView.LoadAsync"/>.</summary>
+    public IReadOnlyList<Extra> Extras { get; init; } = Array.Empty<Extra>();
+    public bool HasSecrets => WifiPass.Length > 0 || Access.Length > 0 || Extras.Any(e => e.Secret);
+    /// <summary>One of the secret fields holds a value entered for this guest alone.</summary>
+    public bool HasOwnSecretExtras => Extras.Any(e => e.Secret && e.Own);
 }
 
 /// <summary>One tile of the guide's home page.</summary>

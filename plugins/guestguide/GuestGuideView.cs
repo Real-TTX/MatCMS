@@ -31,12 +31,13 @@ public sealed class GuideView
         var texts = locale == def ? GuideTexts.None : await store.TextsAsync(locale, ct);
         var guest = await GuestAsync(ctx, ct);
         var own = link ?? guest;
+        var extras = await GuideFields.OverlayAsync(ctx.Data, texts, locale, own, ct);
         return new GuideView
         {
             Locale = locale,
             // the times a guest sees: the house's, the unit's own or none (GuideChoices) — from here on every page reads Unit.CheckIn/CheckOut as shown;
             // 0.8: and the guest's own way in and Wi-Fi in place of the unit's, so every page that shows them (unit page, sections, steps) shows the guest's
-            Units = (await store.UnitsAsync(ct)).Where(u => u.Active).Select(u => GuideGuests.ForGuest(GuideChoices.WithTimes(ctx, texts.For(u, locale)), own)).ToList(),
+            Units = (await store.UnitsAsync(ct)).Where(u => u.Active).Select(u => extras(GuideGuests.ForGuest(GuideChoices.WithTimes(ctx, texts.For(u, locale)), own))).ToList(),
             Sections = (await store.SectionsAsync(ct)).Where(s => s.Active).Select(s => texts.For(s, locale)).ToList(),
             Entries = (await store.AllEntriesAsync(ct)).Where(e => e.Active).Select(e => texts.For(e, locale)).ToList(),
             Guest = guest,

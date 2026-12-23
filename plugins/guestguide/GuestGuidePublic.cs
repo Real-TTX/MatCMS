@@ -266,6 +266,10 @@ public static partial class GuidePublic
             case SectionKind.Apartment when unit is not null:
             {
                 if (unit.WifiName.Length > 0 || unit.WifiPass.Length > 0) sb.Append(WifiCard(ctx, unit, unlocked, compact: false));
+                // 0.9: the host's own fields (parking space, gate code …) next to the Wi-Fi; a secret one only with the card's key or in the guest's window
+                foreach (var e in unit.Extras)
+                    sb.Append("<div class=\"gg-card gg-secret\"><i class=\"ti ").Append(H(e.Icon)).Append("\" aria-hidden=\"true\"></i><div><small>").Append(H(e.Name)).Append("</small>")
+                      .Append(unlocked || !e.Secret ? "<div class=\"gg-text\">" + Render(e.Value) + "</div>" : Locked(ctx)).Append("</div></div>");
                 if (unit.CheckIn.Length > 0 || unit.CheckOut.Length > 0)
                 {
                     sb.Append("<div class=\"gg-pair\">");

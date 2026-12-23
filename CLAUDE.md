@@ -371,6 +371,10 @@ members (`AddAdminMenu`, `AddBlock`, …) stay for the plugins already written a
   0.8 (docs §22): a guest link may carry its OWN `access`/`wifi_name`/`wifi_pass` (a door code per stay); `GuideGuests.ForGuest` lays a filled field over
   the unit's, field by field, for that unit only — through `GuideView.LoadAsync(ctx, ct, link)` (the link's page) or the guest cookie (window only).
   With own values the link's page shows secrets only in the window, even for an `open` unit or a card key. Admin list says "Eigener Zugang", never the code.
+  0.9 (docs §23): the host's OWN fields (`GuideFields`, tables `fields` + `field_values`, admin page `fields`): name, icon, secret; a value per unit and per
+  guest link (the link's over the unit's). `GuideView.LoadAsync` puts them on `Unit.Extras` — a `Unit` read straight from the store has none. In forms and in
+  `texts` (a unit's translated value) a field is named `field_{id}`; its values are secrets for every operation (`field.values`/`field.set_values` =
+  PersonalData), so a unit's state and its undo leave them out.
 - **The media library for plugins** (API 2.3, `IPluginSite.ReadMediaAsync/FindMediaAsync/AddMediaAsync`, implemented in `PluginSiteFacade`): read a stored
   `/uploads/{name}` file, find a byte-identical one, add one. ONE set of upload rules (`Services/MediaUpload.cs`: types, sizes, SafeSvg, random name, row,
   warmed thumbs) for the admin's `/admin/api/upload` and plugins — a plugin can never bring what an upload could not. `AddMediaAsync` reuses an identical

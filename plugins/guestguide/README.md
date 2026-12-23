@@ -46,6 +46,13 @@ In der deutschen Oberfläche heißt es „Gästemappe“. Entwurf und Entscheidu
 - **Name des Gastgebers** im Abschnitt Hilfe & Notfall (`host_name`): Schnellleiste „Ihr Kontakt · Andrea“, Knöpfe „Andrea anrufen“, „Nachricht an Andrea“.
 - Der Karten-Link eines Ortes ohne eigenen Link sucht nach **Name + Adresse** (Google öffnet das Lokal selbst, mit Bewertungen).
 
+**Neu in 0.9 — Eigene Felder** (`docs/guestguide-plugin.md` §23)
+
+- Gästemappe → Einstellungen → **Eigene Felder**: Felder selbst festlegen, z. B. Parkplatz, Tor-Code, Fahrradraum (Name, Symbol, geheim oder für alle, Reihenfolge).
+- Der Wert steht bei der Unterkunft (auch unter „WLAN & Zugang“); beim Gästelink lässt er sich für einen Gast ersetzen, leer = wie bei der Unterkunft.
+- Gäste sehen die Felder im Schritt „Vor Ort“ und unter „Ihr Apartment“, Geheimes nur mit der QR-Karte oder ab dem Tag vor der Anreise. Namen und Werte sind übersetzbar.
+- „Als Gast ansehen“ zeigt jetzt auch den eigenen Türcode und das eigene WLAN des Gastes (0.8 zeigte dort die der Unterkunft).
+
 **Neu in 0.8 — Eigener Zugang pro Gästelink** (`docs/guestguide-plugin.md` §22)
 
 - Jeder persönliche Gästelink kann einen **eigenen Türcode** (Zugang) und ein **eigenes WLAN** bekommen — zum Beispiel einen Code nur für diesen

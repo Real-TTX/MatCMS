@@ -30,6 +30,20 @@ public static partial class GuideAdmin
 
     // the fields each editor shows in another language (GuideStore.Translatable, narrowed to the ones the section's kind has)
 
+    internal static TrItem ItemFor(IPluginContext ctx, ExtraField f) => new("field", f.Id, f.Name, ctx.T("guestguide.admin.kind.field"), FieldUrl(f.Id),
+        Present(Fld(ctx, "name", "guestguide.field.name", f.Name)));
+
+    /// <summary>The unit with its values of the host's own fields: only the ones that are words (a bare code is the same in every language); a secret one never goes to an AI.</summary>
+    internal static TrItem ItemFor(IPluginContext ctx, Unit u, IReadOnlyList<ExtraField> fields, IReadOnlyDictionary<long, string>? values)
+    {
+        var item = ItemFor(ctx, u);
+        if (values is null) return item;
+        return item with
+        {
+            Fields = item.Fields.Concat(fields.Where(f => f.Active && GuideFields.IsWords(values.GetValueOrDefault(f.Id) ?? "")).Select(f => new TrField(f.Key, f.Name, values[f.Id], false, f.Secret))).ToList()
+        };
+    }
+
     internal static TrItem ItemFor(IPluginContext ctx, Unit u) => new("unit", u.Id, u.Name, ctx.T("guestguide.admin.kind.unit"), UnitUrl(u.Id), Present(
         Fld(ctx, "name", "guestguide.field.name", u.Name), Fld(ctx, "summary", "guestguide.field.summary", u.Summary),
         Fld(ctx, "checkout_notes", "guestguide.field.checkoutNotes", u.CheckoutNotes, true), Fld(ctx, "appliances", "guestguide.field.appliances", u.Appliances, true),
@@ -58,7 +72,10 @@ public static partial class GuideAdmin
     internal static async Task<IReadOnlyList<TrItem>> ItemsAsync(IPluginContext ctx, GuideStore store, CancellationToken ct)
     {
         var list = new List<TrItem>();
-        list.AddRange((await store.UnitsAsync(ct)).Where(u => u.Active).Select(u => ItemFor(ctx, u)));
+        var fields = await GuideFields.ActiveAsync(ctx.Data, ct);
+        var values = await GuideFields.AllValuesAsync(ctx.Data, GuideFields.OwnerUnit, ct);
+        list.AddRange((await store.UnitsAsync(ct)).Where(u => u.Active).Select(u => ItemFor(ctx, u, fields, values.GetValueOrDefault(u.Id))));
+        list.AddRange(fields.Select(f => ItemFor(ctx, f)));
         var entries = (await store.AllEntriesAsync(ct)).Where(e => e.Active).ToList();
         foreach (var s in (await store.SectionsAsync(ct)).Where(s => s.Active).OrderBy(s => s.Sort).ThenBy(s => s.Id))
         {
@@ -150,7 +167,7 @@ public static partial class GuideAdmin
             table = table with
             {
                 Filter = Ui.ListFilter(ctx.T("guestguide.field.kind"), ("", ctx.T("guestguide.tr.filterAll")), ("unit", ctx.T("guestguide.admin.units")),
-                    ("section", ctx.T("guestguide.admin.sections")), ("entry", ctx.T("guestguide.admin.entries")))
+                    ("section", ctx.T("guestguide.admin.sections")), ("entry", ctx.T("guestguide.admin.entries")), ("field", ctx.T("guestguide.admin.fields")))
             };
         return PluginResult.Page(Ui.Stack(tabs, table), ctx.T("guestguide.admin.translations"));
     }
@@ -162,7 +179,10 @@ public static partial class GuideAdmin
     {
         switch (kind)
         {
-            case "unit": return await store.UnitAsync(id, ct) is { } u ? ItemFor(ctx, u) : null;
+            case "unit":
+                return await store.UnitAsync(id, ct) is { } u
+                    ? ItemFor(ctx, u, await GuideFields.ActiveAsync(ctx.Data, ct), await GuideFields.ValuesAsync(ctx.Data, GuideFields.OwnerUnit, id, ct)) : null;
+            case "field": return await GuideFields.GetAsync(ctx.Data, id, ct) is { } f ? ItemFor(ctx, f) : null;
             case "section": return await store.SectionAsync(id, ct) is { } s ? ItemFor(ctx, s) : null;
             case "entry":
                 return await store.EntryAsync(id, ct) is { } e && await store.SectionAsync(e.SectionId, ct) is { } es ? ItemFor(ctx, e, es) : null;
@@ -210,6 +230,7 @@ public static partial class GuideAdmin
                 {
                     "unit" => await GuideActions.SaveUnitAsync(ctx, item.Id, posted, lang, ct),
                     "section" => await GuideActions.SaveSectionAsync(ctx, item.Id, null, posted, lang, ct),
+                    "field" => await GuideFields.SaveAsync(ctx, item.Id, posted, lang, ct),
                     _ => await GuideActions.SaveEntryAsync(ctx, item.Id, 0, posted, lang, ct)
                 };
                 if (r.Error is null)

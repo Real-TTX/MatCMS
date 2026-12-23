@@ -312,9 +312,11 @@ public static class GuideGuests
             row.TryAdd("checkin", 0L);
             row.TryAdd("name_set", 0L);
             var newId = await table.InsertAsync(row, ct);
+            await GuideFields.SetAsync(ctx.Data, GuideFields.OwnerGuest, newId, values, ct);
             return new Saved(await GetAsync(ctx.Data, newId, ct), null);
         }
         await table.UpdateAsync(existing.Id, row, ct);
+        await GuideFields.SetAsync(ctx.Data, GuideFields.OwnerGuest, existing.Id, values, ct);     // 0.9: only the fields named among the values
         return new Saved(await GetAsync(ctx.Data, existing.Id, ct), null);
     }
 
@@ -328,6 +330,7 @@ public static class GuideGuests
     public static async Task DeleteAsync(IPluginData data, long id, CancellationToken ct = default)
     {
         await data.Table(TKeys).DeleteWhereAsync(DataQuery.Everything.Eq("guest_id", id), ct);
+        await GuideFields.DeleteOwnerAsync(data, GuideFields.OwnerGuest, id, ct);
         await data.Table(TGuests).DeleteAsync(id, ct);
     }
 
@@ -349,6 +352,8 @@ public static class GuideGuests
         var ids = (await AllAsync(ctx.Data, ct)).Select(g => g.Id).ToHashSet();
         foreach (var k in await ctx.Data.Table(TKeys).QueryAsync(DataQuery.Everything, ct))
             if (!ids.Contains(k.Int("guest_id"))) await ctx.Data.Table(TKeys).DeleteAsync(k.Id, ct);
+        foreach (var owner in (await GuideFields.AllValuesAsync(ctx.Data, GuideFields.OwnerGuest, ct)).Keys.Where(x => !ids.Contains(x)))
+            await GuideFields.DeleteOwnerAsync(ctx.Data, GuideFields.OwnerGuest, owner, ct);
         return gone;
     }
 

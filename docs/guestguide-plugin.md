@@ -498,3 +498,26 @@ einen Aufenthalt gilt (ein Code pro Gast), und gegebenenfalls ein eigenes WLAN.
   den Kartenschlüssel hat: hat der Link eigene Angaben, ist die Seite des Links vor dem Fenster gesperrt (`unlocked` nur mit `open`).
 - Operationen: `guest.create`/`guest.update` nehmen `access`, `wifi_name`, `wifi_pass` (`""` = wieder die der Unterkunft), `guest.list`/`read`
   nennen sie — alle `PersonalData`; Rückgängig stellt sie wieder her. Die Karten-PDFs der Unterkunft bleiben, wie sie sind (sie gehören keinem Gast).
+
+## 23. 0.9 — Eigene Felder (23.12.2026)
+
+Wunsch von Matthias: „Kann man das grundsätzlich flexibel halten … die „Custom“-Felder oder so?“ — nicht für jede Angabe eine neue Version, sondern
+Felder, die der Gastgeber selbst festlegt.
+
+- **Einmal festlegen** (Einstellungen → Eigene Felder, `fields` und `fields/{id}`): Name, Symbol, geheim ja/nein, sichtbar ja/nein, Reihenfolge. Tabelle
+  `fields`. Löschen fragt nach und nimmt alle Werte mit; Ausblenden behält sie.
+- **Wert je Unterkunft und je Gästelink** (Tabelle `field_values`: `field_id`, `owner` = unit|guest, `owner_id`, `value`, höchstens 300 Zeichen). Im Formular
+  heißt ein Feld `field_{id}`; nicht gesendet = nicht geändert, leer = entfernt. Eingabe auf der Seite der Unterkunft, unter „WLAN & Zugang“ und beim
+  Gästelink (Platzhalter = der Wert der Unterkunft).
+- **Was der Gast sieht** (`GuideFields.Merge`): der Wert des Gastes, sonst der der Unterkunft; ohne Wert erscheint das Feld nicht. `GuideView.LoadAsync` legt
+  das Ergebnis auf `Unit.Extras`. Gezeigt im Schritt „Vor Ort“ unter WLAN und Zugang (ist der Schritt aus: bei der Schlüsselübergabe, wie der Zugang) und im
+  Abschnitt „Ihr Apartment“.
+- **Geheim** folgt der Regel des Türcodes: Kartenschlüssel, „offene“ Unterkunft oder Fenster des Gästelinks. Ein geheimer Wert NUR für einen Gast wartet immer
+  auf das Fenster (`Unit.HasOwnSecretExtras`), auch wenn die Unterkunft offen ist. Nicht Geheimes steht sofort da.
+- **Sprachen**: der Name als Text der Art `field`; der Wert einer Unterkunft als Text der Unterkunft unter `field_{id}`. Die Übersetzungsliste nennt nur Werte
+  aus Wörtern (`IsWords`) — „4711“ ist in jeder Sprache gleich. Geheime Werte gehen nie an eine KI. Der Wert eines Gastes gilt in jeder Sprache.
+- **Operationen**: `field.list/create/update/move/delete` (abschalten) ohne Werte; `field.values` und `field.set_values` sind `PersonalData`. Alle mit
+  Rückgängig. `unit.read` und das Rückgängig von `unit.update` enthalten die Werte und ihre Übersetzungen nie.
+- Werte verschwinden mit der Unterkunft, dem Feld und dem Gästelink (auch über den täglichen Lösch-Job).
+- Nebenbei behoben: „Als Gast ansehen“ zeigte seit 0.8 die Angaben der Unterkunft statt der eigenen des Gastes und sperrte dessen Code bei einer offenen
+  Unterkunft nicht vor dem Fenster.

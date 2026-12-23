@@ -45,7 +45,7 @@ public static partial class GuidePublic
         if (!ctx.User.IsAdmin && GuideGuests.ByPerson(ctx.Request)) await GuideGuests.MarkOpenedAsync(ctx.Data, g, ct);
         var open = GuideGuests.SecretsOpen(g, today);
         // 0.8: a door code of the guest's own is this stay's — it shows only in the window, even where the unit's would show to everybody (open, card)
-        var unlocked = (open || !g.HasOwnSecrets || ctx.User.IsAdmin) && GuideAccess.Unlocked(ctx, unit, open ? g : null);
+        var unlocked = (open || !g.HasOwnSecrets && !unit.HasOwnSecretExtras || ctx.User.IsAdmin) && GuideAccess.Unlocked(ctx, unit, open ? g : null);
         var page = await DrawGuestAsync(ctx, view, unit, g, today, self, GuideGuests.Segment + "/" + token, unlocked, null, ct);
         // in the window the whole guide knows the guest (Wi-Fi on the unit's page too) — up to the end of the day of departure, never longer
         if (open) page = page.WithCookie(GuideGuests.Cookie, token, TimeSpan.FromDays(Math.Clamp(g.Departure.DayNumber - today.DayNumber + 1, 1, 30)));
@@ -87,16 +87,18 @@ public static partial class GuidePublic
         var req = ctx.Request;
         var query = req.Q("guest").Length > 0 ? "?guest=" + Uri.EscapeDataString(req.Q("guest")) : "?unit=" + Uri.EscapeDataString(req.Q("unit")) + "&phase=" + Uri.EscapeDataString(req.Q("phase"));
         if (req.IsPost) return PluginResult.Redirect(GuideGuests.LocalPath(ctx, GuideGuests.PreviewToken, ctx.Locale) + query);
-        var view = await GuideView.LoadAsync(ctx, ct);
+        // the link first: its own door code, Wi-Fi and fields stand in for the unit's here as on the guest's page
+        var wanted = long.TryParse(req.Q("guest"), NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? await GuideGuests.GetAsync(ctx.Data, id, ct) : null;
+        var view = await GuideView.LoadAsync(ctx, ct, wanted);
         if (!view.Languages.Contains(ctx.Locale)) return PluginResult.Redirect(GuideGuests.LocalPath(ctx, GuideGuests.PreviewToken, GuideView.DefaultLocale(ctx)) + query);
         var today = GuideGuests.Today;
         GuestLink? g;
         Unit? unit;
         var sample = false;
         var phase = PreviewPhases.Contains(req.Q("phase")) ? req.Q("phase") : PreviewPhases[0];
-        if (long.TryParse(req.Q("guest"), NumberStyles.None, CultureInfo.InvariantCulture, out var id))
+        if (id > 0)
         {
-            g = await GuideGuests.GetAsync(ctx.Data, id, ct);
+            g = wanted;
             unit = g is null ? null : view.Units.FirstOrDefault(u => u.Id == g.UnitId);
         }
         else
@@ -128,7 +130,7 @@ public static partial class GuidePublic
         banner.Append("</div>");
 
         // what THIS guest would see: the secrets only in the window (the admin's own right to see them does not count here)
-        var unlocked = unit.Open || !unit.HasSecrets || GuideGuests.SecretsOpen(g, today);
+        var unlocked = GuideGuests.SecretsOpen(g, today) || !g.HasOwnSecrets && !unit.HasOwnSecretExtras && (unit.Open || !unit.HasSecrets);
         var self = GuideGuests.LocalPath(ctx, GuideGuests.PreviewToken, ctx.Locale) + query;
         return (await DrawGuestAsync(ctx, view, unit, g, today, self, GuideGuests.Segment + "/" + GuideGuests.PreviewToken + query, unlocked, banner.ToString(), ct))
             .WithHeader("Cache-Control", "no-store");
@@ -232,6 +234,9 @@ public static partial class GuidePublic
         var accessHtml = unit.Access.Trim().Length == 0 ? "" :
             "<div class=\"gg-secret-in\"><small><i class=\"ti ti-key\" aria-hidden=\"true\"></i> " + H(ctx.T("guestguide.pub.access")) + "</small>" +
             (unlocked ? "<div class=\"gg-text\">" + Render(unit.Access) + "</div>" : lockedText) + "</div>";
+        // 0.9: the host's own fields right below it, by the same rule — a secret one waits for the window, the others always show
+        accessHtml += string.Concat(unit.Extras.Select(e => "<div class=\"gg-secret-in\"><small><i class=\"ti " + H(e.Icon) + "\" aria-hidden=\"true\"></i> " + H(e.Name) + "</small>" +
+            (unlocked || !e.Secret ? "<div class=\"gg-text\">" + Render(e.Value) + "</div>" : lockedText) + "</div>"));
         var accessOnSite = wanted.Contains(GuideChoices.StepStay);
 
         // 4. the keys: where and when (never secret), the code only when "on site" does not show it

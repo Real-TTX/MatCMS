@@ -120,6 +120,7 @@ public static partial class GuideOps
         b.Operation(EntryRemove, H((c, a, t) => RemoveAsync(c, "entry", a, t)));
         b.Operation(EntryRestore, H(RestoreAsync));
         RegisterGuests(b);
+        RegisterFields(b);
         b.Operation(OptionsRead, H(OptionsReadAsync));
         b.Operation(OptionsUpdate, H(OptionsUpdateAsync));
         b.Operation(OptionsRestore, H(OptionsRestoreAsync));
@@ -241,7 +242,7 @@ public static partial class GuideOps
     {
         var o = new JsonObject();
         foreach (var (l, fields) in await store.TextsOfAsync(kind, id, ct))
-            o[l] = new JsonArray(fields.Keys.Where(f => secrets || kind != "unit" || !GuideActions.SecretFields.Contains(f)).Select(f => (JsonNode)f).ToArray());
+            o[l] = new JsonArray(fields.Keys.Where(f => kind != "unit" || !GuideFields.IsKey(f) && (secrets || !GuideActions.SecretFields.Contains(f))).Select(f => (JsonNode)f).ToArray());
         return o;
     }
 
@@ -497,9 +498,9 @@ public static partial class GuideOps
 
     // ---- switch off, remove, restore --------------------------------------------------------------------------------
 
-    private static IDataTable TableOf(GuideStore store, string kind) => kind switch { "unit" => store.Units, "section" => store.Sections, _ => store.Entries };
+    private static IDataTable TableOf(GuideStore store, string kind) => kind switch { "unit" => store.Units, "section" => store.Sections, "field" => store.Fields, _ => store.Entries };
 
-    private static string RestoreName(string kind) => kind switch { "unit" => UnitRestore.Name, "section" => SectionRestore.Name, _ => EntryRestore.Name };
+    private static string RestoreName(string kind) => kind switch { "unit" => UnitRestore.Name, "section" => SectionRestore.Name, "field" => FieldRestore.Name, _ => EntryRestore.Name };
 
     private static async Task<JsonObject> SwitchOffAsync(IPluginContext ctx, string kind, JsonObject a, CancellationToken ct)
     {
@@ -528,6 +529,7 @@ public static partial class GuideOps
             {
                 case "unit": await GuideActions.DeleteUnitAsync(ctx, id, ct); break;
                 case "section": await GuideActions.DeleteSectionAsync(ctx, id, ct); break;
+                case "field": await GuideFields.DeleteAsync(ctx.Data, id, ct); break;
                 default: await GuideActions.DeleteEntryAsync(ctx, id, ct); break;
             }
             n++;
@@ -557,6 +559,15 @@ public static class GuideIcons
         ("ti-parking", "guestguide.icon.parking"), ("ti-key", "guestguide.icon.key"), ("ti-car", "guestguide.icon.car"), ("ti-plane", "guestguide.icon.plane"),
         ("ti-bus", "guestguide.icon.bus"), ("ti-ship", "guestguide.icon.ferry"), ("ti-door", "guestguide.icon.door"), ("ti-clock", "guestguide.icon.time"),
         ("ti-map-pin", "guestguide.icon.place"), ("ti-info-circle", "guestguide.icon.info")
+    };
+
+    /// <summary>For the host's own fields (0.9).</summary>
+    public static readonly (string Icon, string Key)[] Field =
+    {
+        ("ti-key", "guestguide.icon.key"), ("ti-lock", "guestguide.icon.lock"), ("ti-fence", "guestguide.icon.gate"), ("ti-door", "guestguide.icon.door"),
+        ("ti-parking", "guestguide.icon.parking"), ("ti-car", "guestguide.icon.car"), ("ti-bike", "guestguide.icon.bike"), ("ti-elevator", "guestguide.icon.elevator"),
+        ("ti-building-warehouse", "guestguide.icon.storage"), ("ti-bell", "guestguide.icon.bell"), ("ti-wifi", "guestguide.icon.wifi"), ("ti-swimming", "guestguide.icon.pool"),
+        ("ti-recycle", "guestguide.icon.waste"), ("ti-clock", "guestguide.icon.time"), ("ti-map-pin", "guestguide.icon.place"), ("ti-info-circle", "guestguide.icon.info")
     };
 
     public static readonly (string Icon, string Key)[] Review =

@@ -143,6 +143,9 @@ public static partial class GuideAdmin
         var (lang, def, isDefault) = Language(ctx, langs);
         if (unit is null) (lang, isDefault) = (def, true);
         var unitTexts = unit is null || langs.Count < 2 ? GuideTexts.None : await store.TextsAsync(null, ct);
+        // 0.9: the host's own fields with this unit's values
+        var fields = await GuideFields.ActiveAsync(ctx.Data, ct);
+        var extras = await GuideFields.ValuesAsync(ctx.Data, GuideFields.OwnerUnit, unit?.Id ?? 0, ct);
         var req = ctx.Request;
         string? error = null;
         if (req.IsPost)
@@ -152,8 +155,8 @@ public static partial class GuideAdmin
                 case "save":
                 {
                     var values = isDefault
-                        ? Posted(ctx, GuideActions.UnitFieldNames, "wifi_qr", "active")
-                        : Posted(ctx, GuideStore.Translatable["unit"]);
+                        ? Posted(ctx, GuideActions.UnitFieldNames.Concat(FieldKeys(fields)), "wifi_qr", "active")
+                        : Posted(ctx, GuideStore.Translatable["unit"].Concat(FieldKeys(fields)));
                     var r = await GuideActions.SaveUnitAsync(ctx, unit?.Id ?? 0, values, lang, ct);
                     if (r.Error is null) return PluginResult.Redirect(UnitUrl(r.Id) + (isDefault ? "" : "?lang=" + lang), ctx.T("guestguide.admin.saved"));
                     error = r.Error;
@@ -194,7 +197,7 @@ public static partial class GuideAdmin
             // the same cards as the default language's form, with only what is translated in them
             var translated = Ui.Form(
                 alert, Ui.Hidden("lang", lang),
-                LanguageTabs(ctx, langs, UnitUrl(unit.Id), lang, def, l => Untranslated(unitTexts, "unit", unit.Id, l, TextsOf(unit))),
+                LanguageTabs(ctx, langs, UnitUrl(unit.Id), lang, def, l => Untranslated(unitTexts, "unit", unit.Id, l, TextsOf(unit, fields, extras))),
                 Ui.Alert(ctx.T("guestguide.admin.translateHelp", GuideLanguages.Name(lang))),
                 Ui.Card(ctx.T("guestguide.admin.cardGeneral"),
                     Ui.Input("name", ctx.T("guestguide.field.name"), T("name")) with { MaxLength = 120, Placeholder = unit.Name },
@@ -205,6 +208,10 @@ public static partial class GuideAdmin
                     Ui.TextArea("appliances", ctx.T("guestguide.field.appliances"), T("appliances"), 5) with { Placeholder = unit.Appliances }),
                 Ui.Card(ctx.T("guestguide.admin.secrets"),
                     Ui.TextArea("access", ctx.T("guestguide.field.access"), T("access"), 3) with { Placeholder = unit.Access }),
+                // only the fields with a value: without one there is nothing to translate
+                fields.Any(f => extras.ContainsKey(f.Id))
+                    ? Ui.Card(ctx.T("guestguide.admin.fields"), FieldInputs(fields.Where(f => extras.ContainsKey(f.Id)).ToList(), f => T(f.Key), f => extras[f.Id]))
+                    : null,
                 Ui.Card(ctx.T("guestguide.admin.onboardingCard"),
                     Ui.TextArea("ob_travel", ctx.T("guestguide.field.obTravel"), T("ob_travel"), 3) with { Placeholder = unit.ObTravel },
                     Ui.TextArea("ob_checkin", ctx.T("guestguide.field.obCheckin"), T("ob_checkin"), 2) with { Placeholder = unit.ObCheckin },
@@ -221,7 +228,7 @@ public static partial class GuideAdmin
             : (houseIn.Length > 0 ? houseIn : "…") + " – " + (houseOut.Length > 0 ? houseOut : "…");
         var main = new UiNode?[]
         {
-            unit is null ? null : LanguageTabs(ctx, langs, UnitUrl(unit.Id), lang, def, l => Untranslated(unitTexts, "unit", unit.Id, l, TextsOf(unit))),
+            unit is null ? null : LanguageTabs(ctx, langs, UnitUrl(unit.Id), lang, def, l => Untranslated(unitTexts, "unit", unit.Id, l, TextsOf(unit, fields, extras))),
             Ui.Card(ctx.T("guestguide.admin.cardGeneral"),
                 Ui.Input("name", ctx.T("guestguide.field.name"), V("name", unit?.Name ?? "")) with { Required = true, MaxLength = 120, Placeholder = ctx.T("guestguide.field.namePlaceholder") },
                 Ui.Input("summary", ctx.T("guestguide.field.summary"), V("summary", unit?.Summary ?? "")) with { MaxLength = 300, Help = ctx.T("guestguide.field.summaryHelp") },
@@ -249,6 +256,7 @@ public static partial class GuideAdmin
                     Ui.Input("wifi_pass", ctx.T("guestguide.field.wifiPass"), V("wifi_pass", unit?.WifiPass ?? "")) with { MaxLength = 100 }),
                 Ui.Checkbox("wifi_qr", ctx.T("guestguide.field.wifiQr"), B("wifi_qr", unit?.WifiQr ?? true)) with { Help = ctx.T("guestguide.unit.wifiQrHelp") },
                 Ui.TextArea("access", ctx.T("guestguide.field.access"), V("access", unit?.Access ?? ""), 3) with { Help = ctx.T("guestguide.field.accessHelp") }),
+            FieldsCard(ctx, fields, f => V(f.Key, extras.GetValueOrDefault(f.Id) ?? "")),
             Ui.Card(ctx.T("guestguide.admin.onboardingCard"),
                 Ui.Link(ctx.T("guestguide.unit.stepsLink"), Section + "/onboarding"),
                 Ui.TextArea("ob_travel", ctx.T("guestguide.field.obTravel"), V("ob_travel", unit?.ObTravel ?? ""), 3) with { Help = ctx.T("guestguide.field.obTravelHelp") },
@@ -319,7 +327,8 @@ public static partial class GuideAdmin
     private static async Task<string?> SaveFirstAsync(IPluginContext ctx, Unit unit, CancellationToken ct)
     {
         if (!ctx.Request.Form.ContainsKey("name")) return null;
-        var r = await GuideActions.SaveUnitAsync(ctx, unit.Id, Posted(ctx, GuideActions.UnitFieldNames, "wifi_qr", "active"), GuideView.DefaultLocale(ctx), ct);
+        var r = await GuideActions.SaveUnitAsync(ctx, unit.Id, Posted(ctx,
+            GuideActions.UnitFieldNames.Concat(FieldKeys(await GuideFields.ActiveAsync(ctx.Data, ct))), "wifi_qr", "active"), GuideView.DefaultLocale(ctx), ct);
         return r.Error;
     }
 
@@ -372,15 +381,17 @@ public static partial class GuideAdmin
     public static async Task<PluginResult> AccessAsync(IPluginContext ctx, CancellationToken ct)
     {
         var store = new GuideStore(ctx.Data);
+        var fields = await GuideFields.ActiveAsync(ctx.Data, ct);
         var req = ctx.Request;
         if (req.IsPost && req.Action == "save" && long.TryParse(req.F("id"), out var id) && await store.UnitAsync(id, ct) is { } unit)
         {
-            var values = Posted(ctx, new[] { "wifi_name", "wifi_pass", "access" });
+            var values = Posted(ctx, new[] { "wifi_name", "wifi_pass", "access" }.Concat(FieldKeys(fields)));
             values["wifi_qr"] = On(req.F("wifi_qr")) ? "1" : "0";
             var r = await GuideActions.SaveUnitAsync(ctx, unit.Id, values, GuideView.DefaultLocale(ctx), ct);
             return PluginResult.Redirect(Section + "/access?u=" + I(unit.Id), r.Error ?? ctx.T("guestguide.admin.savedUnit", unit.Name), r.Error is not null);
         }
         var units = await store.UnitsAsync(ct);
+        var extras = await GuideFields.AllValuesAsync(ctx.Data, GuideFields.OwnerUnit, ct);
         var first = long.TryParse(req.Q("u"), NumberStyles.None, CultureInfo.InvariantCulture, out var f) && units.Any(u => u.Id == f) ? f : 0;
         var ordered = units.OrderBy(u => u.Id == first ? 0 : 1).ToList();
         var nodes = new List<UiNode?>();
@@ -399,6 +410,7 @@ public static partial class GuideAdmin
                         Ui.Input("wifi_pass", ctx.T("guestguide.field.wifiPass"), u.WifiPass) with { MaxLength = 100, Id = "wp" + I(u.Id) }),
                     Ui.Checkbox("wifi_qr", ctx.T("guestguide.field.wifiQr"), u.WifiQr) with { Id = "wq" + I(u.Id) },
                     Ui.TextArea("access", ctx.T("guestguide.field.access"), u.Access, 3) with { Id = "ac" + I(u.Id) },
+                    FieldInputs(fields, x => extras.GetValueOrDefault(u.Id)?.GetValueOrDefault(x.Id) ?? "", idSuffix: "u" + I(u.Id)),
                     Ui.FormActions(Ui.Submit(ctx.T("guestguide.admin.save"), name: "action", value: "save"),
                         Ui.Button(ctx.T("guestguide.admin.openUnit"), UnitUrl(u.Id), UiButtonKind.Ghost, "ti-pencil")))));
         }

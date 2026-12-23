@@ -16,7 +16,8 @@ public sealed class GuideStore
     {
         ["unit"] = new[] { "name", "summary", "access", "checkout_notes", "appliances", "ob_travel", "ob_checkin", "ob_keys" },
         ["section"] = new[] { "title", "intro", "body" },
-        ["entry"] = new[] { "name", "text", "category", "hours", "distance", "discount" }
+        ["entry"] = new[] { "name", "text", "category", "hours", "distance", "discount" },
+        ["field"] = new[] { "name" }
     };
 
     private readonly IPluginData _data;
@@ -27,6 +28,7 @@ public sealed class GuideStore
     public IDataTable Entries => _data.Table(TEntries);
     public IDataTable Texts => _data.Table(TTexts);
     public IDataTable Options => _data.Table(TOptions);
+    public IDataTable Fields => _data.Table(GuideFields.TFields);
 
     /// <summary>One of the guide's own options ("" while never written).</summary>
     public async Task<string> OptionAsync(string key, CancellationToken ct = default) =>
@@ -129,7 +131,8 @@ public sealed class GuideStore
         if (!Translatable.TryGetValue(kind, out var fields)) return;
         foreach (var (field, value) in values)
         {
-            if (!fields.Contains(field)) continue;
+            // a unit's value of one of the host's own fields (0.9) is translated under the field's key
+            if (!fields.Contains(field) && !(kind == "unit" && GuideFields.IsKey(field))) continue;
             var where = DataQuery.Everything.Eq("kind", kind).Eq("item_id", id).Eq("locale", locale).Eq("field", field);
             var row = await Texts.FindAsync(where, ct);
             if (value.Trim().Length == 0)

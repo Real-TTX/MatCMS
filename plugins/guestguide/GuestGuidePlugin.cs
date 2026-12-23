@@ -18,6 +18,7 @@ public sealed class GuestGuidePlugin : IPlugin
         GuideStrings.Register(b);
         GuideStore.Declare(b.Data);
         GuideGuests.Declare(b.Data);
+        GuideFields.Declare(b.Data);
         // the settings in three groups — the host draws them as a sub-menu of the settings page, the section's menu links each; a group runs from the
         // setting that names it to the next one that names another, so the ORDER below decides the groups. The keys are the ones of before 0.5.
         b.Settings.Add(new SettingSpec(GuidePublic.ChromeKey, "guestguide.set.chrome", SettingKind.Choice)

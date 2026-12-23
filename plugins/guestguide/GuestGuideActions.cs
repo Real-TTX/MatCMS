@@ -102,6 +102,9 @@ public static class GuideActions
         var translate = lang != def && existing is not null;
         var row = new Dictionary<string, object?>();
         var texts = new Dictionary<string, string>();
+        // 0.9: the values of the host's own fields — their own table in the default language, a translation of the unit in another
+        var extras = values.Where(v => GuideFields.IsKey(v.Key)).ToDictionary(v => v.Key, v => v.Value ?? "");
+        if (translate) foreach (var (key, raw) in extras) texts[key] = Line(raw, GuideFields.ValueMax);
         foreach (var (key, raw) in values)
         {
             if (!UnitFields.TryGetValue(key, out var rule) || key == "slug") continue;
@@ -139,6 +142,7 @@ public static class GuideActions
                     ? GuideChoices.TimesOwn : GuideChoices.TimesHouse;
             row["sort"] = await GuideStore.NextSortAsync(store.Units, DataQuery.Everything, ct);
             var newId = await store.Units.InsertAsync(row, ct);
+            await GuideFields.SetAsync(ctx.Data, GuideFields.OwnerUnit, newId, extras, ct);
             return new Saved(newId, null);
         }
         if (row.TryGetValue("name", out var nm) && ((string)nm!).Length == 0) return new Saved(0, ctx.T("guestguide.err.nameMissing"));
@@ -146,6 +150,7 @@ public static class GuideActions
             row["slug"] = await store.FreeSlugAsync(store.Units, wanted, existing.Id, true, ct);
         if (row.Count > 0) await store.Units.UpdateAsync(existing.Id, row, ct);
         if (texts.Count > 0) await store.SetTextsAsync("unit", existing.Id, lang, texts, ct);
+        if (!translate) await GuideFields.SetAsync(ctx.Data, GuideFields.OwnerUnit, existing.Id, extras, ct);
         return new Saved(existing.Id, null);
     }
 
@@ -175,6 +180,7 @@ public static class GuideActions
                 await table.UpdateAsync(r.Id, change, ct);
             }
         await store.DeleteTextsAsync("unit", id, ct);
+        await GuideFields.DeleteOwnerAsync(ctx.Data, GuideFields.OwnerUnit, id, ct);
         await store.Units.DeleteAsync(id, ct);
     }
 
@@ -406,7 +412,9 @@ public static class GuideActions
         foreach (var (locale, fields) in await store.TextsOfAsync(kind, id, ct))
         {
             var o = new JsonObject();
-            foreach (var (f, v) in fields) if (kind != "unit" || secrets || !SecretFields.Contains(f)) o[f] = v;
+            foreach (var (f, v) in fields)
+                // the values of the host's own fields are never part of a unit's state: they have operations (and an undo) of their own
+                if (kind != "unit" || !GuideFields.IsKey(f) && (secrets || !SecretFields.Contains(f))) o[f] = v;
             texts[locale] = o;
         }
         return new JsonObject { ["kind"] = kind, ["id"] = id, ["row"] = row, ["texts"] = texts };
@@ -425,6 +433,7 @@ public static class GuideActions
         {
             "unit" => UnitFields.Keys.Append("qr_key").Append("sort").Append("source"),
             "section" => SectionFields.Keys.Append("data").Append("sort"),
+            "field" => new[] { "name", "icon", "secret", "active", "sort" },
             _ => EntryFields.Keys.Append("section_id").Append("sort")
         };
         var allowed = columns.ToHashSet();
@@ -437,7 +446,7 @@ public static class GuideActions
         {
             var secretsKept = kind == "unit" && !texts.Any(t => t.Value is JsonObject o && SecretFields.Any(o.ContainsKey));
             foreach (var r in await store.Texts.QueryAsync(DataQuery.Everything.Eq("kind", kind).Eq("item_id", id), ct))
-                if (!(secretsKept && SecretFields.Contains(r.Text("field")))) await store.Texts.DeleteAsync(r.Id, ct);
+                if (!(secretsKept && SecretFields.Contains(r.Text("field"))) && !(kind == "unit" && GuideFields.IsKey(r.Text("field")))) await store.Texts.DeleteAsync(r.Id, ct);
             foreach (var (locale, fields) in texts)
                 if (fields is JsonObject o)
                     await store.SetTextsAsync(kind, id, locale, o.ToDictionary(p => p.Key, p => p.Value?.ToString() ?? ""), ct);
@@ -445,7 +454,7 @@ public static class GuideActions
         return true;
     }
 
-    private static IDataTable TableOf(GuideStore store, string kind) => kind switch { "unit" => store.Units, "section" => store.Sections, _ => store.Entries };
+    private static IDataTable TableOf(GuideStore store, string kind) => kind switch { "unit" => store.Units, "section" => store.Sections, "field" => store.Fields, _ => store.Entries };
 
     // ---- the start --------------------------------------------------------------------------------------------------
 

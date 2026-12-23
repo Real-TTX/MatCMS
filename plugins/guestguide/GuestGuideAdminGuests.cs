@@ -58,11 +58,14 @@ public static partial class GuideAdmin
             ? new[] { GuestTabCurrent, GuestTabPast, GuestTabRevoked }.SelectMany(t => GuestOrder(all.Where(g => GuestTabOf(g, today) == t), t)).ToList()
             : GuestOrder(all.Where(g => GuestTabOf(g, today) == tab), tab).ToList();
 
+        // the links with a value of their own in a secret field count as "own access" too
+        var secret = (await GuideFields.ActiveAsync(ctx.Data, ct)).Where(f => f.Secret).Select(f => f.Id).ToHashSet();
+        var ownFields = (await GuideFields.AllValuesAsync(ctx.Data, GuideFields.OwnerGuest, ct)).Where(x => x.Value.Keys.Any(secret.Contains)).Select(x => x.Key).ToHashSet();
         var rows = shown.Select(g => Ui.RowFor(g.Name + " " + (units.GetValueOrDefault(g.UnitId)?.Name ?? "") + " " + GuideGuests.Shown(g.Arrival, AdminLang),
             // the name is the way to the link; a direct booking's link says where it came from right under it
             g.FromBooking ? Ui.Stack(Ui.Link(g.Name, GuestUrl(g.Id)), Ui.Muted(ctx.T("guestguide.admin.guestFromBooking"))) : Ui.Link(g.Name, GuestUrl(g.Id)),
             // 0.8: a link with a door code of its own says so (never the code itself — a list is read over a shoulder)
-            g.HasOwnSecrets
+            g.HasOwnSecrets || ownFields.Contains(g.Id)
                 ? Ui.Stack(Ui.Text(units.GetValueOrDefault(g.UnitId)?.Name ?? "—"), Ui.Muted(ctx.T("guestguide.admin.guestOwnSecrets")))
                 : Ui.Text(units.GetValueOrDefault(g.UnitId)?.Name ?? "—") with { Inline = true },
             Ui.Stack(Ui.Text(GuideGuests.Shown(g.Arrival, AdminLang) + " – " + GuideGuests.Shown(g.Departure, AdminLang)), GuestState(ctx, g, today, days)),
@@ -152,6 +155,8 @@ public static partial class GuideAdmin
         if (id > 0 && guest is null) return PluginResult.Redirect(Section + "/guests");
         var units = (await new GuideStore(ctx.Data).UnitsAsync(ct)).Where(u => u.Active || u.Id == guest?.UnitId).ToList();
         if (units.Count == 0) return PluginResult.Redirect(Section + "/units", ctx.T("guestguide.admin.guestNeedsUnit"), true);
+        var fields = await GuideFields.ActiveAsync(ctx.Data, ct);
+        var ownExtras = await GuideFields.ValuesAsync(ctx.Data, GuideFields.OwnerGuest, guest?.Id ?? 0, ct);
         var fromBooking = guest is { FromBooking: true };
         var req = ctx.Request;
         string? error = null;
@@ -164,7 +169,7 @@ public static partial class GuideAdmin
                     // a direct booking's link follows its booking (dates and unit come from there): only the name and the language are the host's
                     // 0.8: the guest's own door code and Wi-Fi are the host's in both cases
                     var values = Posted(ctx, (fromBooking ? new[] { "first_name", "locale" } : new[] { "first_name", "unit_id", "arrival", "departure", "locale" })
-                        .Concat(GuideGuests.SecretFields).ToArray());
+                        .Concat(GuideGuests.SecretFields).Concat(FieldKeys(fields)).ToArray());
                     if (guest is null)
                     {
                         // the same form sent again (a reload of the answer, the browser's "send again?"): no second link — the one it made gets a fresh token
@@ -222,6 +227,7 @@ public static partial class GuideAdmin
         var nights = guest is null ? 0 : guest.Departure.DayNumber - guest.Arrival.DayNumber;
         // the unit's own values as the empty fields' placeholder — what the guest gets while nothing is filled in
         var guestUnit = guest is null ? (units.Count == 1 ? units[0] : null) : units.FirstOrDefault(u => u.Id == guest.UnitId);
+        var unitExtras = await GuideFields.ValuesAsync(ctx.Data, GuideFields.OwnerUnit, guestUnit?.Id ?? 0, ct);
         var form = Ui.Form(
             error is null ? null : Ui.Alert(error, UiTone.Error),
             guest is null ? Ui.Hidden("once", V("once", GuideGuests.NewOnce())) : null,
@@ -243,6 +249,7 @@ public static partial class GuideAdmin
             Ui.Grid(200,
                 Ui.Input("wifi_name", ctx.T("guestguide.field.wifiName"), V("wifi_name", guest?.WifiName ?? "")) with { MaxLength = GuideGuests.WifiMax, Placeholder = OwnPlaceholder(ctx, guestUnit?.WifiName) },
                 Ui.Input("wifi_pass", ctx.T("guestguide.field.wifiPass"), V("wifi_pass", guest?.WifiPass ?? "")) with { MaxLength = GuideGuests.WifiMax, Placeholder = OwnPlaceholder(ctx, guestUnit?.WifiPass) }),
+            FieldInputs(fields, f => V(f.Key, ownExtras.GetValueOrDefault(f.Id) ?? ""), f => OwnPlaceholder(ctx, unitExtras.GetValueOrDefault(f.Id))),
             Ui.FormActions(
                 Ui.Submit(guest is null ? ctx.T("guestguide.admin.createGuest") : ctx.T("guestguide.admin.save"), name: "action", value: "save", icon: guest is null ? "ti-link" : null),
                 Ui.Button(ctx.T("guestguide.admin.guestCancel"), Section + "/guests", UiButtonKind.Ghost)),

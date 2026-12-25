@@ -1,0 +1,127 @@
+name: Module for MatHosting
+
+# The package MatCMS.HostingModule: what MatHosting has to know to run a MatCMS Cloud and its websites (src/MatCMS.HostingModule).
+# Its tests start both real apps with exactly what stands in the module. So this runs for every change of either app as well: a variable
+# that is called differently, or a health address that is gone, is noticed here and not on the server of a customer.
+# A push to main publishes a version that is not published yet and tags its commit. A published version never changes: a changed module
+# without a new version fails, in the pull request already.
+on:
+  push:
+    branches: [main, dev]
+    paths:
+      - "src/**"
+      - "tests/MatCMS.HostingModule.Tests/**"
+      - "Directory.Build.props"
+      - ".github/workflows/hosting-module.yml"
+  pull_request:
+    branches: [main, dev]
+    paths:
+      - "src/**"
+      - "tests/MatCMS.HostingModule.Tests/**"
+      - "Directory.Build.props"
+      - ".github/workflows/hosting-module.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MODULE: src/MatCMS.HostingModule
+  PACKAGE: MatCMS.HostingModule
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      published: ${{ steps.version.outputs.published }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # with the tags of the published versions
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      # First, because it takes a second and the rest takes minutes.
+      - name: Is this version published already?
+        id: version
+        run: |
+          version=$(dotnet msbuild "$MODULE/$PACKAGE.csproj" -getProperty:Version | tr -d '[:space:]')
+          tag="$PACKAGE/v$version"
+          published=no
+          if git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+            published=yes
+            if ! git diff --quiet "$tag" HEAD -- "$MODULE"; then
+              echo "::error::The module has changed since $tag. Raise <Version> in $MODULE/$PACKAGE.csproj, a published version never changes."
+              exit 1
+            fi
+          fi
+          { echo "version=$version"; echo "published=$published"; } >> "$GITHUB_OUTPUT"
+          printf '### %s %s\n\nPublished already: %s\n' "$PACKAGE" "$version" "$published" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Test
+        run: dotnet test "tests/$PACKAGE.Tests" -c Release --logger "console;verbosity=normal"
+
+      - name: Pack
+        run: dotnet pack "$MODULE" -c Release -o out
+
+      - name: Keep the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PACKAGE }}
+          path: out/*.nupkg
+          if-no-files-found: error
+
+  # A job of its own, so that nothing which runs for a pull request may write anywhere.
+  publish:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.test.outputs.published == 'no'
+    concurrency: { group: hosting-module-publish, cancel-in-progress: false }   # two pushes within minutes: one after the other
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write   # the tag
+      packages: write   # GitHub Packages
+    env:
+      VERSION: ${{ needs.test.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Take the package that was tested
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.PACKAGE }}
+          path: out
+
+      # The tag comes first, because it says which commit this version is. A package that is there although nobody has tagged it is an error to look at.
+      - name: Tag and publish
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="$PACKAGE/v$VERSION" again=()
+          if git fetch --quiet --depth 1 origin "refs/tags/$tag:refs/tags/$tag" 2> /dev/null; then
+            if [ "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA" ]; then
+              again=(--skip-duplicate)   # this run is started again, and its package may have arrived the first time
+            elif git diff --quiet "$tag" "$GITHUB_SHA" -- "$MODULE"; then
+              echo "An earlier run has published $tag in the meantime, with the same module."
+              exit 0
+            else
+              echo "::error::An earlier run has published $tag in the meantime, with another module. Raise <Version> in $MODULE/$PACKAGE.csproj."
+              exit 1
+            fi
+          else
+            git tag "$tag" "$GITHUB_SHA"
+            git push --quiet origin "refs/tags/$tag"
+          fi
+          dotnet nuget push "out/$PACKAGE.$VERSION.nupkg" --source "https://nuget.pkg.github.com/$GITHUB_REPOSITORY_OWNER/index.json" --api-key "$TOKEN" "${again[@]}"

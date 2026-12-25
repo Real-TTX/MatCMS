@@ -111,12 +111,15 @@ MatCMS.slnx                      # dotnet build MatCMS.slnx builds everything (a
 .github/workflows/
   release.yml  dev.yml           # → matcms        (paths: src/MatCMS/** + src/MatCMS.Shared/**)
   cloud-release.yml  cloud-dev.yml  # → matcms-cloud (paths: src/MatCMS.Cloud/** + …Shared/**)
+  hosting-module.yml             # tests the module for MatHosting against both apps (paths: src/**), publishes its package from main
 Directory.Build.props            # promotes MSB9008 (missing ProjectReference) to an error
 src/MatCMS.Shared/               # the cloud↔instance contract, referenced by both
 src/MatCMS.Shared.Web/           # the shared admin shell (RCL): css, admin-list.js, vendor libs
 src/MatCMS.Plugin.Abstractions/  # the API plugins are written against (CMS image only; no ASP.NET, no EF)
+src/MatCMS.HostingModule/        # what MatHosting has to know to run both apps (a NuGet package, in neither image)
 tests/MatCMS.Plugins.Tests/      # plugin system tests; tests/Fixtures/RefPlugin = the reference plugin (native)
 tests/MatCMS.Cloud.Tests/        # cloud tests (profile inheritance, effective config, mail relay) — in-memory SQLite
+tests/MatCMS.HostingModule.Tests/  # starts BOTH apps as programs with what stands in the module: booked, connected, signed in
 tools/StoreSign/                 # signs MatCMS Store packages on the operator's machine (the private key never leaves it)
 src/MatCMS/                      # each app keeps its own Dockerfile, compose,
 src/MatCMS.Cloud/                #   run-*.ps1, VERSION and appdata/ volume
@@ -820,6 +823,30 @@ the database, so no backup, restore or rollout carries or overwrites them.
   "Max@Example.de" next to "max@example.de".
 - Tests: `MatPlatformSiteTests` (no variables; MatSMTP against a fake SMTP server; the SMTP tab; MatIdentity down; sign-in by `sub`, link
   only after the password, back-channel by `sid` and `sub`, a foreign role refused; the case-insensitive lookup).
+
+## Run by a hoster: start values, health, the module for MatHosting
+
+**MatHosting** (own private repo) runs MatCMS for companies: they book a cloud and websites, it makes container, address and password. What it has to
+know stands HERE, in `src/MatCMS.HostingModule/MatCmsModule.cs` — a description, no code that runs in either app.
+- **What whoever runs the container may tell a NEW site** (`Data/DbSeeder.cs`, read only while there is no account): `MATCMS_ADMIN_PASSWORD` (else
+  "admin"; taken as it is, blanks included) and `MATCMS_SITE_NAME` (site name + footer; else "MatCMS"). A site a hoster starts is on the internet at
+  once: with the well-known password it would belong to whoever comes first. The cloud's twin is `MATCMSCLOUD_ADMIN_PASSWORD`.
+  The footer made from the name is nobody's own text (mark `footer:…` in `seed.offered`, `DbSeeder.IsStartFooter`): a cloud profile that only fills in
+  what is missing puts the company's in its place. A site restored into one with a start password keeps that password, and the restore's answer says so.
+- **`GET|HEAD /api/health`** (`Services/SiteHealth.cs`) says whether the site answers and its database can be READ (200/503, form of the platform
+  contract). It is a middleware right behind the forwarded headers, not an endpoint: everything after it reads the settings on every request (with a
+  broken database a bare 500, never the 503 with its reason), a site in maintenance is alive (answered with 503 its container would be restarted for
+  ever), and the checks stay out of the request log and the statistics (and out of the container's log: it asks the database past EF, which logs every
+  command and every failure). Open to everybody, so it names NO version and not what exactly went wrong.
+  The rest of the platform's `/api` is still not mapped on a site.
+- **What stands in MatHosting's database never changes**: the ids of module and blueprints, the names of volumes, settings and secrets.
+- **When an app learns something a server must know** (a new variable, another port, more memory), raise its `VERSION` and add a SECOND blueprint with the
+  same id and `FromVersion` = that version. The first stays for the services that still run the older app; MatHosting refuses a version no blueprint fits.
+- **The contract `MatHosting.Modules` lies in `contract/` as the package it is**, because its repository is private and everybody must be able to
+  build this one. A newer contract is a second file beside it, never the same version with other contents.
+- **The package has its own version** (`<Version>` in the csproj, SemVer). A push to `main` publishes it (GitHub Packages, tag
+  `MatCMS.HostingModule/v…`); published ones never change, so the workflow fails for a changed module without a new version.
+- `dotnet test tests/MatCMS.HostingModule.Tests` — run it after touching a start value, `/api/health`, `CloudBinding` or the cloud's bindings.
 
 ## Domain routing (one site, several domains)
 

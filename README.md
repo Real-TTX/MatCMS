@@ -235,6 +235,7 @@ Two applications, one repo, a shared stack – developed in lockstep:
 | [`src/MatCMS.Shared`](src/MatCMS.Shared) | The cloud ↔ site contract, 2FA, AI clients, statistics | – | – |
 | [`src/MatCMS.Shared.Web`](src/MatCMS.Shared.Web) | The shared back office: MatUi, CSS, scripts, editors, PWA | – | – |
 | [`src/MatCMS.Plugin.Abstractions`](src/MatCMS.Plugin.Abstractions) | The API plugins are written against | – | – |
+| [`src/MatCMS.HostingModule`](src/MatCMS.HostingModule) | What MatHosting has to know to run both apps for a company (a NuGet package) | – | – |
 | [`plugins/`](plugins) | Sources of the store plugins | – | – |
 
 ### Build & run

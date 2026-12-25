@@ -18,6 +18,7 @@
         @Hosts.Html(n)
         @if (n?.Revoked == true) { <span class="badge badge-err">@T["nodes.revoked"]</span> }
         else if (n is not null && n.LastSeenAt is null) { <span class="badge badge-new">@T["nodes.neverSeen"]</span> }
+        else if (n is null && h?.Error == "off") { <span class="badge badge-off">@T["settings.dockerOff"]</span> }
         else if (n is null && !(h?.Online ?? false)) { <span class="badge badge-err">@T["settings.dockerUnreachable"]</span> }
         else { <span class="badge @(on ? "badge-on" : "badge-err")">@(on ? T["nodes.online"] : T["nodes.offline"])</span> }
     </h1>

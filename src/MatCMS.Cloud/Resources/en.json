@@ -1448,6 +1448,7 @@
   "hostdash.sitesStopped": "{0} stopped",
   "hostdash.hostsOnline": "Hosts online",
   "hostdash.hostsSplit": "This host + {0} nodes",
+  "hostdash.hostsNodes": "{0} nodes",
   "hostdash.memory": "RAM in use",
   "hostdash.ofTotal": "of {0} total",
   "hostdash.disk": "Disk space",

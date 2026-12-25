@@ -6,7 +6,9 @@
     var d = Model.Data;
     var sites = d.Sites;
     var running = sites.Count(s => s.Running);
-    var hostsOnline = d.Hosts.Count(h => h.Online);
+    // A host without Docker is meant to have none (a hoster makes the sites): it is neither online nor missing.
+    var hosts = d.Hosts.Where(h => h.Error != "off").ToList();
+    var hostsOnline = hosts.Count(h => h.Online);
     var memUsed = d.Hosts.Sum(h => h.Mem);
     var memTotal = d.Hosts.Where(h => h.MemTotal is not null).Sum(h => h.MemTotal!.Value);
     var updates = Model.Candidates.Count + Model.OutdatedAgents.Count + (Model.CloudUpdateAvailable ? 1 : 0);
@@ -24,10 +26,10 @@
         <div class="l">@T["hostdash.sitesRunning"]</div>
         <div class="s">@T["hostdash.sitesStopped", sites.Count - running]</div>
     </a>
-    <a class="stat @(hostsOnline < d.Hosts.Count ? "is-err" : "")" asp-page="@(Model.ModuleEnabled ? "Nodes/Index" : "Docker")">
-        <div class="n">@hostsOnline<span class="of">/@d.Hosts.Count</span></div>
+    <a class="stat @(hostsOnline < hosts.Count ? "is-err" : "")" asp-page="@(Model.ModuleEnabled ? "Nodes/Index" : "Docker")">
+        <div class="n">@hostsOnline<span class="of">/@hosts.Count</span></div>
         <div class="l">@T["hostdash.hostsOnline"]</div>
-        <div class="s">@T["hostdash.hostsSplit", d.Hosts.Count - 1]</div>
+        <div class="s">@(hosts.Count < d.Hosts.Count ? T["hostdash.hostsNodes", hosts.Count] : T["hostdash.hostsSplit", d.Hosts.Count - 1])</div>
     </a>
     <div class="stat">
         <div class="n">@HostFmt.Bytes(memUsed)</div>

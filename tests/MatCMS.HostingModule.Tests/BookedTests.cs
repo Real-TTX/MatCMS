@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using MatHosting.Modules;
 using Microsoft.Data.Sqlite;
 using Xunit;
@@ -32,11 +33,13 @@ public sealed class BookedTests : IDisposable
         Assert.True(await cloud.SignInAsync("admin", CloudPassword));
 
         // it has no Docker of its own, and that is no fault the company would have to look after
-        foreach (var page in new[] { "/admin", "/admin/hosting", "/admin/hosting/nodes" })
+        foreach (var page in new[] { "/admin", "/admin/hosting", "/admin/hosting/nodes", "/admin/hosting/nodes/details", "/admin/hosting/nodes/details?handler=Images" })
         {
-            var text = await cloud.PageAsync(page);
+            var text = Regex.Replace(await cloud.PageAsync(page), "<script.*?</script>", "", RegexOptions.Singleline); // a script holds the words for a broken connection
             Assert.Contains("nicht konfiguriert", text, StringComparison.Ordinal);
             Assert.DoesNotContain("nicht erreichbar", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("stat is-err", text, StringComparison.Ordinal);
+            if (page != "/admin") Assert.DoesNotContain("badge-err", text, StringComparison.Ordinal); // that page rightly says that no mail goes out yet
         }
 
         // the server connects the website that is to come, as the agent of MatHosting does it

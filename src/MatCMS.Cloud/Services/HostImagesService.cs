@@ -32,6 +32,9 @@ public sealed class HostImagesService
     public sealed record Result(List<DockerHostService.ImageInfo>? Images, string? Error,
         Dictionary<string, string> Versions, HashSet<string> Reported)
     {
+        /// <summary>This host is meant to have no Docker (a hoster makes the sites): nothing is broken.</summary>
+        public bool Off { get; init; }
+
         /// <summary>What the cleanup would remove: untagged and used by no container.</summary>
         public List<DockerHostService.ImageInfo> Prunable => Images?.Where(i => i.Dangling && i.InUse == 0).ToList() ?? new();
     }
@@ -41,6 +44,7 @@ public sealed class HostImagesService
         List<DockerHostService.ImageInfo>? images;
         if (node is null)
         {
+            if (!_docker.Configured) return new(null, "Kein Docker-Zugriff konfiguriert.", new(), new()) { Off = true };
             if (!await _docker.IsReachableAsync(ct)) return new(null, "Docker-Daemon nicht erreichbar.", new(), new());
             images = await _docker.ListMatCmsImagesAsync(ct);
             if (images is null) return new(null, "Docker-Daemon nicht erreichbar.", new(), new());

@@ -385,6 +385,10 @@ public class CloudSyncService
 
     // --- Settings -----------------------------------------------------------
 
+    private async Task<bool> IsStartFooterAsync(SiteSetting row, CancellationToken ct) =>
+        row.Key == SettingKeys.FooterText
+        && DbSeeder.IsStartFooter(row.Value, (await _db.SiteSettings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == SettingKeys.SeedOffered, ct))?.Value);
+
     private async Task<int> ApplySettingsAsync(
         Dictionary<string, string?> settings, bool overwrite, CancellationToken ct)
     {
@@ -402,7 +406,7 @@ public class CloudSyncService
                 Report("setting", key, "installed");
                 count++;
             }
-            else if (overwrite || string.IsNullOrEmpty(row.Value))
+            else if (overwrite || string.IsNullOrEmpty(row.Value) || await IsStartFooterAsync(row, ct))
             {
                 // Only a real change counts — re-sending an identical value is not an update, and
                 // reporting it as one would make every revision look like it touched the whole site.

@@ -42,7 +42,7 @@ public static class SettingKeys
     public const string TranslateApiKey = "translate.apiKey";
     public const string TranslateUrl = "translate.url";
 
-    // The starter content the seeder has already offered this site, one `kind:name` per line (DbSeeder). A restore
+    // The starter content the seeder has already offered this site, one `kind:name` per line (DbSeeder), the footer made from its name among it. A restore
     // MERGES it with the backup's: an older backup without it must not make the next start put deleted templates back.
     public const string SeedOffered = "seed.offered";
 

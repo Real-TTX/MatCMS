@@ -14,6 +14,20 @@ namespace MatCMS.Data;
 /// </summary>
 public static class DbSeeder
 {
+    /// <summary>The password of the first account of an empty database (else "admin"). For whoever starts a site that is reachable from the internet at once.</summary>
+    public const string AdminPasswordVariable = "MATCMS_ADMIN_PASSWORD";
+
+    /// <summary>What a new site is called until somebody names it (else "MatCMS"). The cloud lists it under this name from the first heartbeat on: five new sites are not five times "Neue Instanz".</summary>
+    public const string SiteNameVariable = "MATCMS_SITE_NAME";
+
+    /// <summary>The kind of the mark in <see cref="SettingKeys.SeedOffered"/> that holds the footer a new site got from its name.</summary>
+    private const string FooterMark = "footer:";
+
+    /// <summary>Whether nobody has typed this footer: the site got it from its name. A profile that only fills in what is missing puts its own in its place.</summary>
+    /// <param name="offered">The value of <see cref="SettingKeys.SeedOffered"/>.</param>
+    public static bool IsStartFooter(string footer, string? offered) =>
+        (offered ?? "").Split('\n', StringSplitOptions.TrimEntries).Contains(FooterMark + footer, StringComparer.Ordinal);
+
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
@@ -23,6 +37,7 @@ public static class DbSeeder
     {
         var db = sp.GetRequiredService<AppDbContext>();
         var auth = sp.GetRequiredService<AuthService>();
+        var config = sp.GetRequiredService<IConfiguration>();
 
         // Legacy patcher for databases created before EF migrations existed here. Runs AFTER the
         // baseline in Program.cs, which is what makes that baseline safe: a drifted EnsureCreated()
@@ -32,30 +47,28 @@ public static class DbSeeder
         await BackfillPluginKeysAsync(db);
         await BackfillLanguagesAsync(db);
 
+        // What a new site begins with. Both variables are read only here: changing them later changes nothing.
+        string? startFooter = null;
         if (!await db.Users.AnyAsync())
         {
+            // The password is taken as it is, blanks included — whoever typed it must be able to sign in with it —, only the line break at the
+            // end of a file does not belong to it.
+            var initial = config[AdminPasswordVariable];
             db.Users.Add(new User
             {
                 Username = "admin",
-                PasswordHash = auth.HashPassword("admin"),
+                PasswordHash = auth.HashPassword(string.IsNullOrWhiteSpace(initial) ? "admin" : initial.TrimEnd('\r', '\n')),
                 Role = "Admin",
                 DisplayName = "Administrator"
             });
-        }
 
-        if (!await db.SiteSettings.AnyAsync())
-        {
-            db.SiteSettings.AddRange(
-                S(SettingKeys.SiteName, "MatCMS"),
-                S(SettingKeys.LogoUrl, "/img/logo.svg"),
-                S(SettingKeys.FaviconUrl, ""),
-                S(SettingKeys.TopBarLink1Text, ""),
-                S(SettingKeys.TopBarLink1Url, ""),
-                S(SettingKeys.TopBarLink2Text, ""),
-                S(SettingKeys.TopBarLink2Url, ""),
-                S(SettingKeys.FooterText, "© MatCMS"),
-                S(SettingKeys.ContactRecipient, "")
-            );
+            // What nobody said gets no row: SiteContext answers with the defaults ("MatCMS", "© MatCMS", the logo of MatCMS). Whether the table is empty
+            // says nothing about a new site — the back-fill above has left a row in it —, and a site whose accounts somebody deleted keeps its name.
+            if (config[SiteNameVariable]?.Trim() is { Length: > 0 } name)
+            {
+                if (!await db.SiteSettings.AnyAsync(x => x.Key == SettingKeys.SiteName)) db.SiteSettings.Add(S(SettingKeys.SiteName, name));
+                if (!await db.SiteSettings.AnyAsync(x => x.Key == SettingKeys.FooterText)) db.SiteSettings.Add(S(SettingKeys.FooterText, startFooter = "© " + name));
+            }
         }
 
         if (!await db.Templates.AnyAsync())
@@ -80,6 +93,7 @@ public static class DbSeeder
         var offered = new HashSet<string>((offeredRow?.Value ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), StringComparer.Ordinal);
         var offeredBefore = offered.Count;
         bool Offer(string mark) => offered.Add(mark);
+        if (startFooter is not null) Offer(FooterMark + startFooter);
 
         var modern = await db.Templates.FirstOrDefaultAsync(t => t.Name == ModernTemplateName);
         if (Offer("template:" + ModernTemplateName) && modern is null)

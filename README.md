@@ -163,6 +163,17 @@ Open **http://localhost:9101** and sign in with **`admin` / `admin`** – the se
 through the admin account, theme, e-mail and the first page. An update afterwards is just
 `docker compose pull && docker compose up -d`; the volume keeps content, settings and keys.
 
+**On a server that is reachable from the internet**, give the new site its own password before the first
+start. Both variables are read once, while the database is still empty:
+
+| Variable | Meaning |
+|---|---|
+| `MATCMS_ADMIN_PASSWORD` | the password of the account `admin` (else `admin`) |
+| `MATCMS_SITE_NAME` | the name of the site, in the title and the footer (else `MatCMS`) |
+
+`GET /api/health` answers `200` while the site runs and its database can be read, else `503` – for a health check
+or a monitor, during maintenance too.
+
 ## Cloud
 
 **MatCMS.Cloud** is the optional control plane for many self-hosted sites. A site connects to it, and

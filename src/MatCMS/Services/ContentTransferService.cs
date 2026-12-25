@@ -1471,6 +1471,7 @@ public class ContentTransferService
         {
             var existingUsers = await _db.Users.ToListAsync();
             var n = 0;
+            var kept = new List<string>();
             foreach (var u in dto.Users)
             {
                 var uname = (u.Username ?? "").Trim();
@@ -1502,12 +1503,15 @@ public class ContentTransferService
                     row.RecoveryCodes = u.RecoveryCodes;
                     if (u.CreatedAt != default) row.CreatedAt = u.CreatedAt;
                 }
+                // Said in the answer: whoever moves a site to a new one that was given a start password would try the old one,
+                // and take a second factor for granted that this account does not have.
+                else if (row.PasswordHash != u.PasswordHash || row.TwoFactorEnabled != u.TwoFactorEnabled) kept.Add(row.Username);
                 row.DisplayName = u.DisplayName;
                 row.Email = u.Email;
                 n++;
             }
             await _db.SaveChangesAsync();
-            summary.Add($"{n} Benutzer");
+            summary.Add($"{n} Benutzer" + (kept.Count == 0 ? "" : $" (Passwort und zweiter Faktor bleiben, wie sie hier sind: {string.Join("; ", kept.Take(5))}{(kept.Count > 5 ? " …" : "")})"));
         }
 
         await tx.CommitAsync();

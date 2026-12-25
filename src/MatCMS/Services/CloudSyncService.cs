@@ -385,6 +385,16 @@ public class CloudSyncService
 
     // --- Settings -----------------------------------------------------------
 
+    /// <summary>Whether the site still has the footer that was made from its name, and the profile has one to put in its place. This happens once: the mark goes with it.</summary>
+    private async Task<bool> TakesStartFooterAsync(SiteSetting row, string? value, CancellationToken ct)
+    {
+        if (row.Key != SettingKeys.FooterText || string.IsNullOrWhiteSpace(value)) return false;
+        var offered = await _db.SiteSettings.FirstOrDefaultAsync(s => s.Key == SettingKeys.SeedOffered, ct);
+        if (offered is null || !DbSeeder.IsStartFooter(row.Value, offered.Value)) return false;
+        if (!_dryRun) offered.Value = DbSeeder.WithoutStartFooter(offered.Value);
+        return true;
+    }
+
     private async Task<int> ApplySettingsAsync(
         Dictionary<string, string?> settings, bool overwrite, CancellationToken ct)
     {
@@ -402,7 +412,7 @@ public class CloudSyncService
                 Report("setting", key, "installed");
                 count++;
             }
-            else if (overwrite || string.IsNullOrEmpty(row.Value))
+            else if (overwrite || string.IsNullOrEmpty(row.Value) || await TakesStartFooterAsync(row, value, ct))
             {
                 // Only a real change counts — re-sending an identical value is not an update, and
                 // reporting it as one would make every revision look like it touched the whole site.

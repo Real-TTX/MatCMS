@@ -57,8 +57,8 @@
             </div>
             <div class="form-field">
                 <label>URL</label>
-                <input name="canonicalUrl" value="@Model.Get(SettingKeys.CanonicalUrl)" placeholder="https://cloud.beispiel.de" spellcheck="false" />
-                <div class="help">@T["settings.canonicalUrlHint"]</div>
+                <input name="canonicalUrl" value="@Model.Get(SettingKeys.CanonicalUrl)" placeholder="@(Model.GivenUrl ?? "https://cloud.beispiel.de")" spellcheck="false" />
+                <div class="help">@if (Model.GivenUrl is { } given) {<text>@T["settings.canonicalUrlGiven", given] </text>}@T["settings.canonicalUrlHint"]</div>
             </div>
             <label class="checkbox-row">
                 <input type="checkbox" name="forceHttps" value="true" checked="@(Model.Flag(SettingKeys.ForceHttpsUrls) ? "checked" : null)" />

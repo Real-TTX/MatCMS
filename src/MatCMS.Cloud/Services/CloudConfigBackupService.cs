@@ -288,7 +288,7 @@ public sealed class CloudConfigBackupService
         {
             CreatedAt = DateTime.UtcNow,
             Source = _cloud.Get(SettingKeys.CloudName) is { Length: > 0 } cn ? cn : "MatCMS Cloud",
-            SourceUrl = _cloud.Get(SettingKeys.CanonicalUrl),
+            SourceUrl = _cloud.PublicUrl,
             Version = _version.Current,
             Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim(),
             Sections = secs,

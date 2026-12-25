@@ -449,6 +449,9 @@ else if (knownProxy.Length > 0)
 }
 app.UseForwardedHeaders(fwd);
 
+// Is it alive? Asked by whoever runs the container — first, because everything below needs the database.
+app.UseSiteHealth();
+
 // Der Ersatz: frame-ancestors erlaubt die eigene Herkunft und, falls verbunden, die Cloud. Das ist
 // dieselbe Abwehr wie X-Frame-Options, nur benennt sie den einen Fall, den es geben soll, statt
 // pauschal alles zu verbieten. Ohne Cloud-Verbindung bleibt es bei 'self' — also beim alten Schutz.

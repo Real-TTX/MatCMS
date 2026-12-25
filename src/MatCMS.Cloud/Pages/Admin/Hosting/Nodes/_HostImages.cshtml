@@ -10,7 +10,8 @@
 @if (r.Images is not { } images)
 {
     <div class="card">
-        <span class="badge badge-err">@r.Error</span>
+        @if (r.Off) { <span class="badge badge-off">@T["settings.dockerOff"]</span> }
+        else { <span class="badge badge-err">@r.Error</span> }
         @if (Model.AgentOutdated) { <div class="help">@T["nodes.agentOutdated", Model.CloudVersion]</div> }
     </div>
 }

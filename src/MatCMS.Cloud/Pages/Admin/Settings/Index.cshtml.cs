@@ -88,6 +88,8 @@ public class IndexModel : PageModel
     }
 
     public string Get(string key) => _cloud.Get(key) ?? "";
+    /// <summary>The address that holds while the field is empty, given by whoever runs the container (MatOS, MatHosting). Null: nobody gave one.</summary>
+    public string? GivenUrl => _cloud.GivenUrl;
     public bool Flag(string key) => _cloud.Flag(key);
 
     /// <summary>The API tab: the operator keys (list + the one-time display of a just-created key).</summary>

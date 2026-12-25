@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    MatCMS as a module of MatHosting: what a server needs to run a MatCMS Cloud and its websites. A description, no code that runs in either app; MatHosting is built with the package.
+    The version is the module's own and follows SemVer. A published version never changes: a change here needs a new one (.github/workflows/hosting-module.yml sees to it).
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>MatCMS.HostingModule</RootNamespace>
+    <Version>1.0.0</Version>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <PackageId>MatCMS.HostingModule</PackageId>
+    <Authors>Matthias Schmoldt</Authors>
+    <Description>MatCMS Cloud and MatCMS websites as a module of MatHosting.</Description>
+    <RepositoryUrl>https://github.com/Real-TTX/MatCMS</RepositoryUrl>
+  </PropertyGroup>
+
+  <!--
+    The contract lies in this repository as the package it is (contract/), so everybody can build this without a token: its own repository is private. A newer one is put there as a
+    second file, never in place of the first: NuGet keeps what it once has unpacked. MatHosting brings the contract itself, so it is no dependency of the package.
+  -->
+  <PropertyGroup>
+    <RestoreAdditionalProjectSources>$(MSBuildThisFileDirectory)contract</RestoreAdditionalProjectSources>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="MatHosting.Modules" Version="1.0.0" PrivateAssets="all" />
+  </ItemGroup>
+
+</Project>

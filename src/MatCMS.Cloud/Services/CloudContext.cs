@@ -1,4 +1,5 @@
 using MatCMS.Cloud.Data;
+using MatPlatform;
 using Microsoft.EntityFrameworkCore;
 
 namespace MatCMS.Cloud.Services;
@@ -10,9 +11,14 @@ namespace MatCMS.Cloud.Services;
 public class CloudContext
 {
     private readonly AppDbContext _db;
+    private readonly MatPlatformSettings? _platform;
     private Dictionary<string, string?>? _settings;
 
-    public CloudContext(AppDbContext db) => _db = db;
+    public CloudContext(AppDbContext db, MatPlatformSettings? platform = null)
+    {
+        _db = db;
+        _platform = platform;
+    }
 
     private Dictionary<string, string?> Settings =>
         _settings ??= _db.CloudSettings.AsNoTracking()
@@ -43,14 +49,20 @@ public class CloudContext
     /// match the logo beside it; the cloud glyph is left to the installed app's icon (pwa/cloud-*).</summary>
     public string FaviconUrl => "/img/favicon.svg?v=bloecke";   // a new query, or browsers keep showing the cached cloud glyph
 
-    /// <summary>Absolute base URL for links in notification mails. Falls back to the current request,
-    /// which is only correct when not behind a scheme-changing proxy — hence the setting.</summary>
-    public string CanonicalBaseUrl(HttpRequest? request)
-    {
-        var configured = (Get(SettingKeys.CanonicalUrl) ?? "").Trim().TrimEnd('/');
-        if (!string.IsNullOrEmpty(configured)) return configured;
-        return request is null ? "" : $"{request.Scheme}://{request.Host}";
-    }
+    /// <summary>The address people open this cloud at: what an operator entered (Einstellungen → Allgemein), else what whoever runs the container
+    /// gave it (<see cref="GivenUrl"/>), else null. EVERYTHING that hands the address on — to a site, a node, a new container — asks here and never the
+    /// setting itself: a cloud that MatOS or MatHosting started has nothing in the setting, and its sites sent the people who press "Mit der Cloud
+    /// anmelden" to the address inside the Docker network. Only the settings page shows the stored value.</summary>
+    public string? PublicUrl => Get(SettingKeys.CanonicalUrl)?.Trim().TrimEnd('/') is { Length: > 0 } entered ? entered : GivenUrl;
+
+    /// <summary><c>MAT_PUBLIC_URL</c> of the platform contract, or null when it is missing or no address for a browser.</summary>
+    public string? GivenUrl =>
+        Uri.TryCreate(_platform?.AppPublicUrl, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps) ? _platform!.AppPublicUrl : null;
+
+    /// <summary><see cref="PublicUrl"/>, and where there is none the address of the current request, which is only
+    /// correct when not behind a scheme-changing proxy.</summary>
+    public string CanonicalBaseUrl(HttpRequest? request) =>
+        PublicUrl ?? (request is null ? "" : $"{request.Scheme}://{request.Host}");
 
     /// <summary>Writes a batch of settings and clears the per-request cache. Only the given keys are
     /// touched, so one settings form never wipes another's values.</summary>

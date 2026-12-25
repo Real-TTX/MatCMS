@@ -30,6 +30,7 @@ public class IndexModel : PageModel
     public Dictionary<int, int> Counts { get; private set; } = new();
     public int LocalCount { get; private set; }
     public bool LocalReachable { get; private set; }
+    public bool LocalConfigured => _docker.Configured;
 
     public async Task OnGetAsync()
     {

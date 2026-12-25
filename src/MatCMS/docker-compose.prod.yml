@@ -4,6 +4,10 @@ services:
     pull_policy: always
     ports:
       - 9101:8080
+    # Both are read once, while the database is still empty (a site that is on the internet at once should not begin with admin/admin):
+    # environment:
+    #   - MATCMS_ADMIN_PASSWORD=   # the password of "admin" (else admin)
+    #   - MATCMS_SITE_NAME=        # the name of the site (else MatCMS)
     volumes:
       - matcms-data:/app/appdata
     networks:

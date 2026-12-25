@@ -28,6 +28,11 @@ public static class DbSeeder
     public static bool IsStartFooter(string footer, string? offered) =>
         (offered ?? "").Split('\n', StringSplitOptions.TrimEntries).Contains(FooterMark + footer, StringComparer.Ordinal);
 
+    /// <summary>The marks without the one of the footer. A profile has put its own in its place, or a backup has brought another: the same words, typed after that, are somebody's own.</summary>
+    /// <param name="offered">The value of <see cref="SettingKeys.SeedOffered"/>.</param>
+    public static string WithoutStartFooter(string? offered) =>
+        string.Join('\n', (offered ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(x => !x.StartsWith(FooterMark, StringComparison.Ordinal)));
+
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping

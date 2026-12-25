@@ -7,7 +7,7 @@ namespace MatCMS.HostingModule;
 /// MatCMS in MatHosting: a company books a MatCMS Cloud and any number of websites that belong to it, and MatHosting makes containers, addresses and pages from what stands here.
 /// </summary>
 /// <remarks>
-/// <para>The ids, the volumes and the names of the settings and secrets stand in the database of MatHosting. They never change.</para>
+/// <para>The ids, the volumes and the names of the container, the settings, the secrets and the connection stand in the database of MatHosting. They never change.</para>
 /// <para>
 /// A blueprint counts from <see cref="Blueprint.FromVersion"/> on. When an app learns something that a server has to know, it gets a second blueprint with the same id, and the first
 /// one stays for the services that still run the older version.

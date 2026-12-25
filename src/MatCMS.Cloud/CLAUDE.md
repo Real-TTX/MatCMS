@@ -78,7 +78,7 @@ here). Every variable is optional: without them the cloud is exactly the app des
   `MailSpool` and the pages): MatSMTP's relay user may send only as the cloud's one sender and is reachable only on MatOS's Docker
   network, so it is never rolled out — and the stored SMTP rows it used to roll out are not what the cloud sends with any more.
   Without MatSMTP "global" rolls those rows out as before. Tests: `MatOsBindingTests`.
-- `DbSeeder` — `MATCMSCLOUD_ADMIN_PASSWORD` is the password of `admin` in an empty database, taken as it is (blanks included).
+- `DbSeeder` — `MATCMSCLOUD_ADMIN_PASSWORD` is the password of `admin` in an empty database, taken as it is (blanks included, but only blanks are none).
 - `CloudContext.PublicUrl` — where people open this cloud: the operator's setting, else `MAT_PUBLIC_URL` from whoever runs the container, else null.
   Everything that hands the address on (heartbeat answer, nodes, new containers, edge fallback) asks THIS and never
   `SettingKeys.CanonicalUrl` itself: a cloud started by MatOS or MatHosting has nothing in the setting, and its sites sent "Mit der Cloud anmelden" to

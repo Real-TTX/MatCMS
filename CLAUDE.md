@@ -829,7 +829,7 @@ the database, so no backup, restore or rollout carries or overwrites them.
 **MatHosting** (own private repo) runs MatCMS for companies: they book a cloud and websites, it makes container, address and password. What it has to
 know stands HERE, in `src/MatCMS.HostingModule/MatCmsModule.cs` — a description, no code that runs in either app.
 - **What whoever runs the container may tell a NEW site** (`Data/DbSeeder.cs`, read only while there is no account): `MATCMS_ADMIN_PASSWORD` (else
-  "admin"; taken as it is, blanks included) and `MATCMS_SITE_NAME` (site name + footer; else "MatCMS"). A site a hoster starts is on the internet at
+  "admin"; taken as it is, blanks included, but only blanks are none) and `MATCMS_SITE_NAME` (site name + footer; else "MatCMS"). A site a hoster starts is on the internet at
   once: with the well-known password it would belong to whoever comes first. The cloud's twin is `MATCMSCLOUD_ADMIN_PASSWORD`.
   The footer made from the name is nobody's own text (mark `footer:…` in `seed.offered`, `DbSeeder.IsStartFooter`): a cloud profile that only fills in
   what is missing puts the company's in its place. A site restored into one with a start password keeps that password, and the restore's answer says so.
@@ -839,7 +839,8 @@ know stands HERE, in `src/MatCMS.HostingModule/MatCmsModule.cs` — a descriptio
   ever), and the checks stay out of the request log and the statistics (and out of the container's log: it asks the database past EF, which logs every
   command and every failure). Open to everybody, so it names NO version and not what exactly went wrong.
   The rest of the platform's `/api` is still not mapped on a site.
-- **What stands in MatHosting's database never changes**: the ids of module and blueprints, the names of volumes, settings and secrets.
+- **What stands in MatHosting's database never changes**: the ids of module and blueprints, the names of volumes, settings, secrets and connections,
+  and that of the container the other services ask.
 - **When an app learns something a server must know** (a new variable, another port, more memory), raise its `VERSION` and add a SECOND blueprint with the
   same id and `FromVersion` = that version. The first stays for the services that still run the older app; MatHosting refuses a version no blueprint fits.
 - **The contract `MatHosting.Modules` lies in `contract/` as the package it is**, because its repository is private and everybody must be able to

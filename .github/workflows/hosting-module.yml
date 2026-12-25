@@ -124,4 +124,8 @@ jobs:
             git tag "$tag" "$GITHUB_SHA"
             git push --quiet origin "refs/tags/$tag"
           fi
-          dotnet nuget push "out/$PACKAGE.$VERSION.nupkg" --source "https://nuget.pkg.github.com/$GITHUB_REPOSITORY_OWNER/index.json" --api-key "$TOKEN" "${again[@]}"
+          if ! dotnet nuget push "out/$PACKAGE.$VERSION.nupkg" --source "https://nuget.pkg.github.com/$GITHUB_REPOSITORY_OWNER/index.json" --api-key "$TOKEN" "${again[@]}"; then
+            git push --quiet origin ":refs/tags/$tag"   # the next run asks only for the tag, and would take this version for published
+            echo "::error::The package did not get out, so its tag is gone again. Start this run again."
+            exit 1
+          fi

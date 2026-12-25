@@ -39,28 +39,57 @@ public class HosterTests
     public async Task The_footer_from_the_name_makes_way_for_the_one_of_the_company()
     {
         using var app = new AppFactory { Variables = new() { [DbSeeder.SiteNameVariable] = "Blumenladen" } };
+        Assert.Equal(("Blumenladen", "© Blumenladen"), await ApplyAsync(app, "")); // a profile with an empty footer has nothing to put in its place
         Assert.Equal(("Blumenladen", "© Muster GmbH"), await ApplyAsync(app, "© Muster GmbH"));
 
-        // what somebody has typed stays, also in a site that got a name
-        await SetAsync(app, SettingKeys.FooterText, "Seit 1950");
-        Assert.Equal(("Blumenladen", "Seit 1950"), await ApplyAsync(app, "© Muster GmbH"));
+        // what somebody has typed stays, also in a site that got a name, and also when it is the words it began with
+        foreach (var typed in new[] { "Seit 1950", "© Blumenladen" })
+        {
+            await SetAsync(app, SettingKeys.FooterText, typed);
+            Assert.Equal(("Blumenladen", typed), await ApplyAsync(app, "© Muster GmbH"));
+        }
 
         // and a site that is there already has typed all of it: there is no mark
         using var old = new AppFactory();
         await SetAsync(old, SettingKeys.SiteName, "Blumenladen");
         await SetAsync(old, SettingKeys.FooterText, "© Blumenladen");
         Assert.Equal(("Blumenladen", "© Blumenladen"), await ApplyAsync(old, "© Muster GmbH"));
+    }
 
-        static async Task<(string, string)> ApplyAsync(AppFactory app, string footer)
+    /// <summary>A site that moves in may bring the same words, typed by somebody: the mark of the new site says nothing about them. That of the backup does.</summary>
+    [Fact]
+    public async Task A_moved_site_keeps_the_footer_it_brings()
+    {
+        using var typed = new AppFactory();
+        await SetAsync(typed, SettingKeys.SiteName, "Blumenladen");
+        await SetAsync(typed, SettingKeys.FooterText, "© Blumenladen");
+        using var booked = new AppFactory { Variables = new() { [DbSeeder.SiteNameVariable] = "Blumenladen" } };
+        using var moved = new AppFactory { Variables = new() { [DbSeeder.SiteNameVariable] = "Blumenladen" } };
+
+        await MoveAsync(typed, moved);
+        Assert.Equal(("Blumenladen", "© Blumenladen"), await ApplyAsync(moved, "© Muster GmbH"));
+        await MoveAsync(booked, moved);
+        Assert.Equal(("Blumenladen", "© Muster GmbH"), await ApplyAsync(moved, "© Muster GmbH"));
+
+        static async Task MoveAsync(AppFactory from, AppFactory to)
         {
-            using var scope = app.Services.CreateScope();
-            var config = new InstanceConfig { Revision = 1, ProfileId = 1, ProfileName = "Firma", SettingsMode = "add", Settings = new() { [SettingKeys.FooterText] = footer } };
-            var result = await scope.ServiceProvider.GetRequiredService<CloudSyncService>().ApplyAsync(config, (_, _) => Task.FromResult<byte[]?>(null));
-            Assert.True(result.Ok, result.Error);
-            using var after = app.Services.CreateScope();
-            var site = after.ServiceProvider.GetRequiredService<SiteContext>();
-            return (site.SiteName, site.FooterText);
+            using var there = from.Services.CreateScope();
+            using var here = to.Services.CreateScope();
+            var backup = await there.ServiceProvider.GetRequiredService<ContentTransferService>().ExportAsync(new ContentTransferService.BackupOptions());
+            await here.ServiceProvider.GetRequiredService<ContentTransferService>().ImportAsync(backup);
         }
+    }
+
+    /// <summary>What a profile of the cloud does that fills in what is missing: the name and the footer of the site after it.</summary>
+    private static async Task<(string, string)> ApplyAsync(AppFactory app, string footer)
+    {
+        using var scope = app.Services.CreateScope();
+        var config = new InstanceConfig { Revision = 1, ProfileId = 1, ProfileName = "Firma", SettingsMode = "add", Settings = new() { [SettingKeys.FooterText] = footer } };
+        var result = await scope.ServiceProvider.GetRequiredService<CloudSyncService>().ApplyAsync(config, (_, _) => Task.FromResult<byte[]?>(null));
+        Assert.True(result.Ok, result.Error);
+        using var after = app.Services.CreateScope();
+        var site = after.ServiceProvider.GetRequiredService<SiteContext>();
+        return (site.SiteName, site.FooterText);
     }
 
     /// <summary>An account that has an owner keeps its password in every restore. Whoever moves a site has to hear it: they would try the password of there.</summary>

@@ -1097,7 +1097,8 @@ public class ContentTransferService
             var keep = await _db.SiteSettings
                 .Where(s => SettingKeys.Protected.Contains(s.Key) || s.Key.StartsWith(SettingKeys.AiChatGptTokensPrefix))
                 .ToDictionaryAsync(s => s.Key, s => s.Value, StringComparer.OrdinalIgnoreCase);
-            var offeredHere = (await _db.SiteSettings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == SettingKeys.SeedOffered))?.Value ?? "";
+            // without the mark of the footer: the one of here goes, and that of the backup may be the same words, typed by somebody
+            var offeredHere = DbSeeder.WithoutStartFooter((await _db.SiteSettings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == SettingKeys.SeedOffered))?.Value);
             var offeredThere = dto.Settings.FirstOrDefault(s => s.Key == SettingKeys.SeedOffered)?.Value ?? "";
             var offered = string.Join('\n', (offeredHere + "\n" + offeredThere)
                 .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));

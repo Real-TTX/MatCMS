@@ -163,7 +163,7 @@ public class HostingService
         {
             // Damit sie sich selbst anmeldet und ihr Profil bekommt. Auf einem Node muss diese Adresse von
             // DORT erreichbar sein — deshalb die öffentliche Adresse der Cloud, nie ein interner Name.
-            "MatCms__Cloud__Url=" + (_cloud.Get(SettingKeys.CanonicalUrl) ?? ""),
+            "MatCms__Cloud__Url=" + (_cloud.PublicUrl ?? ""),
             "MatCms__Cloud__JoinCode=" + req.JoinCode,
             // Sie startet hinter einem Proxy — ohne das baut sie http-Adressen und wäre in der Cloud weder
             // einbettbar noch richtig verlinkt.
@@ -206,7 +206,7 @@ public class HostingService
             return new(false, "Keine gültige Domain (nur ein Hostname, z. B. shop.example.de).");
         // The new container finds the cloud ONLY through this address (MatCms__Cloud__Url). Without it the
         // site runs but never enrolls — a container nobody sees, so refuse before creating it.
-        if (string.IsNullOrWhiteSpace(_cloud.Get(SettingKeys.CanonicalUrl)))
+        if (_cloud.PublicUrl is null)
             return new(false, "Die öffentliche Adresse der Cloud fehlt (Einstellungen → Allgemein) — ohne sie kann sich die neue Instanz nicht anmelden.");
 
         var result = await CreateAsync(new CreateRequest(name.Trim(), domain?.Trim(), imageTag ?? "", profile.JoinCode, nodeId), ct);

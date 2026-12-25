@@ -5,8 +5,8 @@ public static class SettingKeys
     /// <summary>Display name of this cloud (browser title, mail sender name fallback).</summary>
     public const string CloudName = "cloud.name";
 
-    /// <summary>Public base URL of the cloud, e.g. "https://cloud.example.com". Used for the links in
-    /// notification mails and for the pairing instructions. Empty = derived from the request.</summary>
+    /// <summary>Public base URL of the cloud, e.g. "https://cloud.example.com", as an operator entered it. Never read it to hand the address
+    /// on: <see cref="CloudContext.PublicUrl"/> knows what holds while this is empty.</summary>
     public const string CanonicalUrl = "cloud.canonicalUrl";
 
     /// <summary>How many GB of backups ONE instance may occupy. Beyond it the oldest is dropped, so

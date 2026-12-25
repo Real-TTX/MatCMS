@@ -19,7 +19,8 @@ public static class DbSeeder
         if (!await db.Users.AnyAsync())
         {
             // MATCMSCLOUD_ADMIN_PASSWORD (MatOS generates it and shows it with the app's credentials) replaces the well-known "admin" of a
-            // fresh install. Read only here, for an empty database: changing it later changes nothing.
+            // fresh install. Read only here, for an empty database: changing it later changes nothing. Taken as it is, blanks included — whoever typed
+            // it must be able to sign in with it —, only the line break at the end of a file does not belong to it.
             var initial = services.GetRequiredService<IConfiguration>()[AdminPasswordVariable];
             db.Users.Add(new User
             {
@@ -27,7 +28,7 @@ public static class DbSeeder
                 Email = "admin@localhost",
                 DisplayName = "Administrator",
                 Role = "Admin",
-                PasswordHash = auth.HashPassword(string.IsNullOrWhiteSpace(initial) ? "admin" : initial.Trim())
+                PasswordHash = auth.HashPassword(string.IsNullOrWhiteSpace(initial) ? "admin" : initial.TrimEnd('\r', '\n'))
             });
         }
 

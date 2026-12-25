@@ -30,7 +30,7 @@
                others, so it is listed first and has the same page. *@
             <tr data-search="@Hosts.Text(null, null)">
                 <td><a asp-page="Details"><strong>@Hosts.Html(null, null)</strong></a></td>
-                <td><span class="badge @(Model.LocalReachable ? "badge-on" : "badge-off")">@(Model.LocalReachable ? T["nodes.online"] : T["settings.dockerUnreachable"])</span></td>
+                <td><span class="badge @(Model.LocalReachable ? "badge-on" : "badge-off")">@(Model.LocalReachable ? T["nodes.online"] : T[Model.LocalConfigured ? "settings.dockerUnreachable" : "settings.dockerOff"])</span></td>
                 <td class="muted">@T["nodes.thisHostHint"]</td>
                 <td class="muted">—</td>
                 <td class="muted">—</td>

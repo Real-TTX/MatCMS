@@ -74,9 +74,13 @@
             <div class="kv"><div class="kv-label">@T["settings.dockerEndpoint"]</div><div class="kv-value mono">@(Model.Endpoint ?? "—")</div></div>
         }
         <div class="kv"><div class="kv-label">@T["nodes.docker"]</div><div class="kv-value mono">@(h?.DockerVersion ?? n?.DockerVersion ?? "—")</div></div>
-        @if (!string.IsNullOrEmpty(n?.DockerError ?? h?.Error))
+        @if (n is null && h?.Error is "off" or "unreachable")
         {
-            <div class="kv"><div class="kv-label">@T["nodes.dockerError"]</div><div class="kv-value"><span class="badge badge-err">@(n?.DockerError ?? h?.Error)</span></div></div>
+            <div class="kv"><div class="kv-label">@T["settings.docker"]</div><div class="kv-value"><span class="badge @(h.Error == "off" ? "badge-off" : "badge-err")">@T[h.Error == "off" ? "settings.dockerOff" : "settings.dockerUnreachable"]</span></div></div>
+        }
+        else if (!string.IsNullOrEmpty(n?.DockerError))
+        {
+            <div class="kv"><div class="kv-label">@T["nodes.dockerError"]</div><div class="kv-value"><span class="badge badge-err">@n.DockerError</span></div></div>
         }
         @if (h is not null)
         {

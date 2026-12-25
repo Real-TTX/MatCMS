@@ -302,7 +302,7 @@ public class ProxyService
             if (baseDomain is null) return await RecordWildcardAsync(node, cfg.RouteId, "Erst automatische Adressen mit einer Basis-Domain einschalten.");
             if (kind == ProxyKinds.None) return await RecordWildcardAsync(node, cfg.RouteId, "Auf diesem Host ist kein Proxy eingerichtet.");
             if (string.IsNullOrWhiteSpace(cfg.DnsProvider)) return await RecordWildcardAsync(node, cfg.RouteId, "Bitte den DNS-Anbieter angeben.");
-            var fallback = _cloud.Get(SettingKeys.CanonicalUrl) is { Length: > 0 } u ? u : "https://" + baseDomain;
+            var fallback = _cloud.PublicUrl ?? "https://" + baseDomain;
             var creds = CredentialsOf(node);
             r = await RunAsync(node, x => new ProxyOp("wildcard", x, Host: baseDomain, RouteId: cfg.RouteId, Upstream: fallback,
                 DnsProvider: cfg.DnsProvider, Dns: creds), null, ct);

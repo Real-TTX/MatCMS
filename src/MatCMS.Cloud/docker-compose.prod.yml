@@ -8,6 +8,7 @@ services:
       - MatCmsCloud__Docker__Endpoint=unix:///var/run/docker.sock
       # The platform contract of the Mat apps (MatOS sets these; none is required, see README "MatOS"):
       # - MAT_API_KEY=                     # the key of /api/*
+      # - MAT_PUBLIC_URL=                  # https://cloud.example.com: holds while Settings → General names no address
       # - MATIDENTITY_AUTHORITY=           # https://id.example.com: sign-in through MatIdentity (/login?local=1 stays)
       # - MATIDENTITY_CLIENT_ID=matcmscloud
       # - MATIDENTITY_CLIENT_SECRET=

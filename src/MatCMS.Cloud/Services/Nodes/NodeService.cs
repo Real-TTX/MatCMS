@@ -183,8 +183,7 @@ public class NodeService
                "  ghcr.io/real-ttx/matcms-cloud:latest dotnet MatCMS.Cloud.dll --node-agent";
     }
 
-    private string CloudUrlForAgent() =>
-        _cloud.Get(SettingKeys.CanonicalUrl) is { Length: > 0 } u ? u.TrimEnd('/') : "<CLOUD-URL>";
+    private string CloudUrlForAgent() => _cloud.PublicUrl ?? "<CLOUD-URL>";
 
     /// <summary>The whole node stack — agent, Matcad and Caddy — as a compose file to paste on the host. It is
     /// <c>docker-compose.node.yaml</c> itself (embedded in this assembly, so the page and the file cannot drift apart) from its

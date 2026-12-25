@@ -213,13 +213,15 @@ these variables is required**; without them the cloud behaves exactly as before.
 | Variable | Meaning |
 | --- | --- |
 | `MAT_API_KEY` | the key of `/api/*` (MatOS sets it): `/api`, `/api/health`, `/api/state`, `/api/bindings` |
+| `MAT_PUBLIC_URL` | the address people open the cloud at, as long as *Settings → General* names none: connected sites and nodes get it |
+| `MAT_INTERNAL_URL` | the address of the cloud inside Docker, for the sites a broker binds |
 | `MATIDENTITY_AUTHORITY` | MatIdentity's address: set = `/login` goes straight on to MatIdentity (redirect `/signin-oidc`, signed out `/signout-callback-oidc`, back-channel logout `/signout-backchannel`); the own form stays at `/login?local=1` |
 | `MATIDENTITY_CLIENT_ID` | the client at MatIdentity (default `matcmscloud`) |
 | `MATIDENTITY_CLIENT_SECRET` | its secret |
 | `MATIDENTITY_INTERNAL_URL` | where the cloud reaches MatIdentity inside Docker |
 | `MATSMTP_HOST`, `_PORT`, `_USERNAME`, `_PASSWORD`, `_FROM`, `_TLS` | set = every mail of the cloud (notifications, relayed site mail) goes through MatSMTP; *Settings → SMTP* shows it as fixed (only the sender name stays editable) |
 | `MAT_FRAME_ANCESTORS` | the origins that may show the cloud in a frame (MatOS's window) |
-| `MATCMSCLOUD_ADMIN_PASSWORD` | the password of the account `admin` of an EMPTY database (else `admin`); MatOS generates it |
+| `MATCMSCLOUD_ADMIN_PASSWORD` | the password of the account `admin` of an EMPTY database (else `admin`); MatOS generates it, MatHosting asks for it |
 
 - **Who is who with MatIdentity:** the first person who comes through MatIdentity becomes an
   *Admin*, everyone after an *Operator* (who sees only the sites given to them); when MatIdentity

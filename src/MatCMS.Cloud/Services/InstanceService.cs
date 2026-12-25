@@ -356,7 +356,7 @@ public class InstanceService
             Status = instance.Status.ToString(),
             // What the operator types into a browser — the instance cannot know it, and needs it to
             // allow the embedding. Empty means "same as the address you already use".
-            CloudPublicUrl = _cloud.Get(SettingKeys.CanonicalUrl),
+            CloudPublicUrl = _cloud.PublicUrl,
             LatestVersion = _releases.LatestVersion,
             UpdateAvailable = IsUpdateAvailable(instance),
             CloudCanUpdate = instance.Hosting is InstanceHosting.Local or InstanceHosting.Node,

@@ -71,6 +71,7 @@
                             <div class="nowrap">
                                 @if (h.Revoked) { <span class="badge badge-err">@T["nodes.revoked"]</span> }
                                 else if (h.Online) { <span class="badge badge-on">@T["nodes.online"]</span> }
+                                else if (h.Error == "off") { <span class="badge badge-off">@T["settings.dockerOff"]</span> }
                                 else { <span class="badge badge-err">@(h.NodeId is null ? T["settings.dockerUnreachable"] : T["nodes.offline"])</span> }
                                 @if (h.AgentOutdated) { <span class="badge badge-new">@T["nodes.outdated"]</span> }
                                 <span class="muted mono">@(h.DockerVersion ?? "")</span>

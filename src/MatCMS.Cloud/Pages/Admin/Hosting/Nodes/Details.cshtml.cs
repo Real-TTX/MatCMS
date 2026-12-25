@@ -74,7 +74,7 @@ public class DetailsModel : PageModel
     /// <summary>The IPs the cloud's own name resolves to — the reference every other name should match.</summary>
     public string? ServerIps { get; private set; }
     /// <summary>The cloud's host name (from its public address), for the "same name" hint under the base domain.</summary>
-    public string? CloudHost => Uri.TryCreate(_cloud.Get(SettingKeys.CanonicalUrl) ?? "", UriKind.Absolute, out var u) ? u.Host : null;
+    public string? CloudHost => Uri.TryCreate(_cloud.PublicUrl ?? "", UriKind.Absolute, out var u) ? u.Host : null;
     /// <summary>A real slug from this host, so the base-domain preview shows a name the operator recognises.</summary>
     public string ExampleSlug { get; private set; }
 
